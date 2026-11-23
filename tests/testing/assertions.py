@@ -390,10 +390,9 @@ def check_jit_serializable[M: Module | Func](arg: M, /) -> M:
         except Exception as exc:
             raise AssertionError("Model loading failed!") from exc
 
-        # move parameters/buffers to the same device
-        device = get_device(scripted)
-        loaded = to_device(loaded, device=device)
-    return loaded
+    # move parameters/buffers to the same device
+    device = get_device(scripted)
+    return to_device(loaded, device=device)
 
 
 def assert_jit_compatible(
