@@ -194,11 +194,6 @@ docstring-code-line-length = "dynamic"
 
 
 [tool.ruff.lint]
-# Allow fix for all enabled rules (when `--fix`) is provided.
-fixable = ["ALL"]
-unfixable = []
-
-
 select = ["ALL"]
 ignore = [
     "FBT003",
@@ -207,13 +202,11 @@ ignore = [
     "C90", # too-complex
     "COM", # comma
     "CPY", # missing-copyright
-    "DTZ", # timezone-naive-datetime
     "EM", # error-messages
     "ERA", # commented-out-code
     "FIX", # fixme
     "T20", # flake8-print
     "TD", # todo
-    # partially ignored:
     # blind-except
     "BLE001",
     # pydocstyle
@@ -234,13 +227,9 @@ ignore = [
     "E731", # Do not assign a lambda expression, use a def
     "E741", # Ambiguous variable name (like l, O, or I)
     "E701", # Multiple statements on one line (colon)
-    # "E226",   # Missing whitespace around arithmetic operator
-    # "E231",   # Missing whitespace after ','
     "E241", # Multiple spaces after comma
     "E271", # Multiple spaces after keyword
     "E272", # Multiple spaces before keyword
-    # flake8-logging
-    "G004", # Logging statement uses f-string
     # naming
     "N801", # class names should use CapWords convention
     "N803", # argument name should be lowercase
@@ -281,8 +270,6 @@ ignore = [
     "RUF001", # ambiguous-unicode-character-string
     "RUF002", # ambiguous-unicode-character-docstring
     "RUF003", # ambiguous-unicode-character-comment
-    "RUF012", # Mutable class attributes should be annotated with typing.ClassVar # FIXME: PEP 603
-    "RUF013", # PEP 484 prohibits implicit Optional
     "RUF022", # __all__ not sorted
     "RUF036", # None not at the end of type annotation
     "RUF067", # non-empty-init-module
@@ -304,16 +291,18 @@ ignore = [
 
 [tool.ruff.lint.per-file-ignores]
 "**/test*" = [
-    "FBT001",
     "D100",
     "D101",
     "D104",
     "D106",
+    "FBT001",
+    "G004",
+    "RUF012",
+    "RUF046",
     "S101",
     "SIM300",
     "T20",
     "UP018",
-    "RUF046",
 ]
 
 [tool.ruff.lint.pylint]

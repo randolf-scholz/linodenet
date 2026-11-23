@@ -7,7 +7,7 @@ def pad(
     value: float,
     padding_size: int,
     dim: int = -1,
-    prepend: bool = False,
+    prepend: bool = False,  # ruff: ignore[FBT002]
 ) -> Tensor:
     r"""Pad a tensor with a constant value along a given dimension."""
     shape = list(x.shape)

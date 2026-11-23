@@ -1,9 +1,9 @@
+import datetime as dt
 import itertools
 import math
 from collections import defaultdict
 from collections.abc import Iterator
 from dataclasses import dataclass
-from datetime import datetime
 from functools import cached_property
 
 import matplotlib as mpl
@@ -976,7 +976,9 @@ class TestVisualizations(TestTraceEstimator):
         fig.text(
             0.01,
             0.01,
-            datetime.now().replace(tzinfo=None).isoformat(timespec="seconds"),
+            dt.datetime.now(tz=dt.UTC)
+            .replace(tzinfo=None)
+            .isoformat(timespec="seconds"),
             ha="left",
             va="bottom",
             fontsize=8,

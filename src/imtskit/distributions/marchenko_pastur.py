@@ -54,10 +54,12 @@ class Union(constraints.Constraint):
 class MarchenkoPastur(DistributionBase):
     r"""Marchenko-Pastur distribution with positive parameters $γ$ and $σ²$."""
 
-    arg_constraints = {
-        "gamma": constraints.positive,
-        "sigma2": constraints.positive,
-    }
+    arg_constraints = frozendict(
+        {
+            "gamma": constraints.positive,
+            "sigma2": constraints.positive,
+        }
+    )
     has_rsample = False
 
     def __init__(
