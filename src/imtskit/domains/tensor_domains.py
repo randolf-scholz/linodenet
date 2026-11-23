@@ -71,7 +71,11 @@ class Empty(Tensor):
     r"""Domain of tensors with no admissible values."""
 
     def check(self, value: TorchTensor, /) -> TorchTensor:
-        return value.new_full(Tensor.check(self, value).shape, False, dtype=torch.bool)
+        return value.new_full(
+            Tensor.check(self, value).shape,
+            fill_value=False,
+            dtype=torch.bool,
+        )
 
 
 @dataclass(frozen=True)

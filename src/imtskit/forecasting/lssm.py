@@ -20,7 +20,7 @@ class LSSM[State](nn.Module):
     update_state: Callable[[State, Tensor], State]
     initial_state: State
 
-    def __init__(self, batch_first: bool = True) -> None:
+    def __init__(self, *, batch_first: bool = True) -> None:
         super().__init__()
         self.batch_first = batch_first
 
@@ -94,7 +94,7 @@ class EncoderDecoderLSSM[State](nn.Module):
 
     initial_state: State
 
-    def __init__(self, batch_first: bool = True) -> None:
+    def __init__(self, *, batch_first: bool = True) -> None:
         super().__init__()
         self.batch_first = batch_first
 

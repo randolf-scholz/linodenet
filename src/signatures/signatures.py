@@ -797,7 +797,7 @@ class signature:
     `**xs` are not supported.
     """
 
-    def __init__(self, sig_string: str, /, lazy: bool = LAZY_EVAL) -> None:
+    def __init__(self, sig_string: str, /, *, lazy: bool = LAZY_EVAL) -> None:
         self.original_signature = sig_string
         if not lazy:
             self._parse()

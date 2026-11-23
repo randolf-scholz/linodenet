@@ -93,7 +93,7 @@ class Matrix(MatrixDomain):
     def check(self, value: Tensor, /) -> Tensor:
         *batch_shape, m, n = value.shape
         if self.shape is None:
-            return value.new_full(batch_shape, True, dtype=torch.bool)
+            return value.new_full(batch_shape, fill_value=True, dtype=torch.bool)
         return value.new_full(batch_shape, self.shape == (m, n), dtype=torch.bool)
 
 
@@ -102,7 +102,7 @@ class Empty(Matrix):
     r"""Domain of matrices with no admissible values."""
 
     def check(self, value: Tensor, /) -> Tensor:
-        return value.new_full(value.shape[:-2], False, dtype=torch.bool)
+        return value.new_full(value.shape[:-2], fill_value=False, dtype=torch.bool)
 
 
 @dataclass(frozen=True)

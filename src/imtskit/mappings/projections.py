@@ -574,7 +574,7 @@ class Masked(nn.Module, Projection):
     mask: Tensor
     r"""CONST: Boolean mask defining the retained entries."""
 
-    def __init__(self, mask: bool | Tensor) -> None:
+    def __init__(self, *, mask: bool | Tensor) -> None:
         super().__init__()
         self.mask = torch.as_tensor(mask, dtype=torch.bool)
 

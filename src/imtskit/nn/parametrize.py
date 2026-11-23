@@ -504,6 +504,7 @@ def assert_is_safe_parametrization(module: nn.Module, tensor: Tensor) -> None:
 def remove_parametrizations(
     module: nn.Module,
     tensor_name: str,
+    *,
     leave_parametrized: bool = True,
 ) -> nn.Module:
     r"""Remove parametrizations from a module parameter.

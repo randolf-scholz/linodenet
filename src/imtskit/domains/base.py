@@ -160,7 +160,9 @@ class Meet[D: DomainLike](Domain):
             factor_result = factor.check(item)
             result = factor_result if result is None else result & factor_result
         return (
-            result if result is not None else item.new_full((), True, dtype=torch.bool)
+            result
+            if result is not None
+            else item.new_full((), fill_value=True, dtype=torch.bool)
         )
 
     def __len__(self) -> int:
@@ -259,7 +261,9 @@ class Join[D: DomainLike](Domain):
             member_result = member.check(item)
             result = member_result if result is None else result | member_result
         return (
-            result if result is not None else item.new_full((), False, dtype=torch.bool)
+            result
+            if result is not None
+            else item.new_full((), fill_value=False, dtype=torch.bool)
         )
 
     def __len__(self) -> int:

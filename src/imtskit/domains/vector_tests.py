@@ -110,7 +110,7 @@ def is_complex_vector(
     atol: float = 0.0,  # ruff: ignore[ARG001]
 ) -> Tensor:
     r"""Check whether the given tensor can be interpreted as complex-valued."""
-    return x.new_full(_vector_batch_shape(x, dim), True, dtype=torch.bool)
+    return x.new_full(_vector_batch_shape(x, dim), fill_value=True, dtype=torch.bool)
 
 
 @signature("(..., n) -> bool[(...)]")

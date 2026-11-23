@@ -85,7 +85,10 @@ def _matrix_batch_shape(x: Tensor, dim: tuple[int, int], /) -> tuple[int, ...]:
 def _full_false(x: Tensor, dim: tuple[int, int], /) -> Tensor:
     r"""Return a boolean tensor filled with `False` over the batch shape."""
     return torch.full(
-        _matrix_batch_shape(x, dim), False, dtype=torch.bool, device=x.device
+        _matrix_batch_shape(x, dim),
+        fill_value=False,
+        dtype=torch.bool,
+        device=x.device,
     )
 
 

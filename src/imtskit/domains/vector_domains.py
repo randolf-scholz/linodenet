@@ -48,7 +48,7 @@ class Vector(VectorDomain):
     def check(self, value: Tensor, /) -> Tensor:
         *batch_shape, n = value.shape
         if self.size is None:
-            return value.new_full(batch_shape, True, dtype=torch.bool)
+            return value.new_full(batch_shape, fill_value=True, dtype=torch.bool)
         return value.new_full(batch_shape, n == self.size, dtype=torch.bool)
 
     @overload
@@ -96,7 +96,7 @@ class Empty(Vector):
     r"""Domain of vectors with no admissible values."""
 
     def check(self, value: Tensor, /) -> Tensor:
-        return value.new_full(value.shape[:-1], False, dtype=torch.bool)
+        return value.new_full(value.shape[:-1], fill_value=False, dtype=torch.bool)
 
 
 @dataclass(frozen=True)
