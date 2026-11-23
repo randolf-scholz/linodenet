@@ -198,12 +198,10 @@ docstring-code-line-length = "dynamic"
 fixable = ["ALL"]
 unfixable = []
 
+
 select = ["ALL"]
 ignore = [
-    # FIXME: temporary
-    "FBT001", # JIT does not support KW-only with defaults
-    "FBT002", # JIT does not support KW-only with defaults
-    "FBT003", # JIT does not support KW-only with defaults
+    "FBT003",
     # fully ignored:
     "ANN", # missing-annotations
     "C90", # too-complex
@@ -306,6 +304,7 @@ ignore = [
 
 [tool.ruff.lint.per-file-ignores]
 "**/test*" = [
+    "FBT001",
     "D100",
     "D101",
     "D104",
