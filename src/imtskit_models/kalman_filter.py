@@ -14,7 +14,7 @@ from typing import Final
 import torch
 from numpy.typing import ArrayLike
 from torch import Generator, Tensor, einsum, nan, nn, stack
-from torch.linalg import matrix_exp
+from torch.linalg import eigvalsh, matrix_exp
 
 from .utils import DiscreteTimeEventBatch, EventBatch
 
@@ -371,15 +371,9 @@ class ContinuousTimeKalmanFilter(nn.Module):
         assert torch.allclose(Q, Q.mT), "Process noise Q not symmetric"
         assert torch.allclose(R, R.mT), "Measurement noise R not symmetric"
         assert torch.allclose(P, P.mT), "Initial covariance P0 not symmetric"
-        assert torch.linalg.eigvalsh(Q).min() >= 0, (
-            "Process noise Q not positive semidefinite"
-        )
-        assert torch.linalg.eigvalsh(R).min() > 0, (
-            "Measurement noise R not positive definite"
-        )
-        assert torch.linalg.eigvalsh(P).min() > 0, (
-            "Initial covariance P0 not positive definite"
-        )
+        assert eigvalsh(Q).min() >= 0, "Process noise Q not positive semidefinite"
+        assert eigvalsh(R).min() > 0, "Measurement noise R not positive definite"
+        assert eigvalsh(P).min() > 0, "Initial covariance P0 not positive definite"
 
     def validate_persistent_buffers(self) -> None:
         r"""Validate dimensions of persistent buffers."""
@@ -981,15 +975,9 @@ class DiscreteTimeKalmanFilter(nn.Module):
         assert torch.allclose(Q, Q.mT), "Process noise Q not symmetric"
         assert torch.allclose(R, R.mT), "Measurement noise R not symmetric"
         assert torch.allclose(P, P.mT), "Initial covariance P0 not symmetric"
-        assert torch.linalg.eigvalsh(Q).min() >= 0, (
-            "Process noise Q not positive semidefinite"
-        )
-        assert torch.linalg.eigvalsh(R).min() > 0, (
-            "Measurement noise R not positive definite"
-        )
-        assert torch.linalg.eigvalsh(P).min() > 0, (
-            "Initial covariance P0 not positive definite"
-        )
+        assert eigvalsh(Q).min() >= 0, "Process noise Q not positive semidefinite"
+        assert eigvalsh(R).min() > 0, "Measurement noise R not positive definite"
+        assert eigvalsh(P).min() > 0, "Initial covariance P0 not positive definite"
 
     def validate_buffers(self) -> None:
         r"""Validate dimensions of buffers populated by the last forward pass."""

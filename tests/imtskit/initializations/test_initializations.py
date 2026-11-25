@@ -98,9 +98,7 @@ class TestCorrectness(TestSuite):
         ones = torch.ones_like(stdvs)
         valid_stdv = torch.isclose(stdvs, ones, rtol=1e-2, atol=1e-2).float().mean()
         threshold = 0.8 if name == "low_rank" else 0.9
-        assert valid_stdv > threshold, (
-            f"Only {valid_stdv=:.2%} of stdvs were close to 1!"
-        )
+        assert valid_stdv > threshold, f"{valid_stdv=:.2%} of stdvs are close to 1!"
         logger.info("%s of stdvs are close to 1 ✔ ", f"{valid_stdv=:.2%}")
 
     @pytest.mark.parametrize("batch_size", [10])

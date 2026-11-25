@@ -82,9 +82,7 @@ class TestModuleSequence:
                 # NOTE: Does not call super().__init__() !
                 # Should only be called once
                 # must be called before setting variables!
-                assert getattr(self, "initialized", False) is False, (
-                    "A already initialized!"
-                )
+                assert getattr(self, "initialized", False) is False
                 super().__setattr__("initialized", True)
 
             def __setattr__(self, name: str, value: object) -> None:

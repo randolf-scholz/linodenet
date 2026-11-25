@@ -259,12 +259,8 @@ class BasicTest:
         avgerr_vals = sum(err_vals) / len(err_vals)
         avgerr_grad = sum(err_grad) / len(err_grad)
         print(f"Average Error:: {avgerr_vals:.3e}, grad: {avgerr_grad:.3e}")
-        assert avgerr_vals < value_tol, (
-            f"Value error too large! {avgerr_vals:.3e} > {value_tol=}"
-        )
-        assert avgerr_grad < grads_tol, (
-            f"Grads error too large! {avgerr_grad:.3e} > {grads_tol=}"
-        )
+        assert avgerr_vals < value_tol, f"Value error {avgerr_vals:.3e} > {value_tol=}"
+        assert avgerr_grad < grads_tol, f"Grad error {avgerr_grad:.3e} > {grads_tol=}"
         print("All tests passed.")
 
 

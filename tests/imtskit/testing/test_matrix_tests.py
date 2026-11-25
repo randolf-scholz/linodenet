@@ -156,9 +156,8 @@ def test_matrix_tests_support_non_default_matrix_dims() -> None:
             [[2.0, 0.0, 0.0], [0.0, 3.0, 0.0], [0.0, 0.0, 6.0]],
         ]
     ).movedim((-2, -1), (0, 2))
-    assert is_block_diagonal(
-        block_diagonal, block_sizes=(2, 1), size=3, dim=(0, 2)
-    ).all()
+    result = is_block_diagonal(block_diagonal, block_sizes=(2, 1), size=3, dim=(0, 2))
+    assert result.all()
 
     centered = torch.tensor(
         [
@@ -310,10 +309,8 @@ def test_low_rank_symmetric_matrix_test() -> None:
         [[0.0, 1.0, 0.0], [0.0, 0.0, 0.0], [0.0, 0.0, 0.0]],
     ])  # fmt: skip
 
-    assert torch.equal(
-        is_low_rank_symmetric(matrices, 1),
-        torch.tensor([True, False, False]),
-    )
+    expected = torch.tensor([True, False, False])
+    assert torch.equal(is_low_rank_symmetric(matrices, 1), expected)
 
 
 def test_low_rank_square_matrix_test() -> None:
@@ -362,15 +359,9 @@ class TestDefiniteness:
             [[1.0, 0.0], [0.0, 0.0]],
             [[1.0, 0.0], [0.0, -1.0]],
         ])  # fmt: skip
-
-        assert torch.equal(
-            is_positive_definite(matrices),
-            torch.tensor([True, False, False]),
-        )
-        assert torch.equal(
-            is_negative_definite(-matrices),
-            torch.tensor([True, False, False]),
-        )
+        expected = torch.tensor([True, False, False])
+        assert torch.equal(is_positive_definite(matrices), expected)
+        assert torch.equal(is_negative_definite(-matrices), expected)
 
     def test_semidefinite(self) -> None:
         matrices = torch.tensor([
@@ -378,31 +369,21 @@ class TestDefiniteness:
             [[1.0, 0.0], [0.0, 0.0]],
             [[1.0, 0.0], [0.0, -1.0]],
         ])  # fmt: skip
-        assert torch.equal(
-            is_positive_semidefinite(matrices),
-            torch.tensor([True, True, False]),
-        )
-        assert torch.equal(
-            is_negative_semidefinite(-matrices),
-            torch.tensor([True, True, False]),
-        )
+        expected = torch.tensor([True, True, False])
+        assert torch.equal(is_positive_semidefinite(matrices), expected)
+        assert torch.equal(is_negative_semidefinite(-matrices), expected)
 
 
 def test_positive_scalar_matrix_test() -> None:
-    matrices = torch.tensor(
-        [
-            [[2.0, 0.0], [0.0, 2.0]],
-            [[0.5, 0.0], [0.0, 0.5]],
-            [[2.0, 0.0], [0.0, 1.0]],
-            [[-1.0, 0.0], [0.0, -1.0]],
-            [[1.0, 1.0], [0.0, 1.0]],
-        ]
-    )
-
-    assert torch.equal(
-        is_positive_scalar_matrix(matrices),
-        torch.tensor([True, True, False, False, False]),
-    )
+    matrices = torch.tensor([
+        [[ 2.0, 0.0], [0.0,  2.0]],
+        [[ 0.5, 0.0], [0.0,  0.5]],
+        [[ 2.0, 0.0], [0.0,  1.0]],
+        [[-1.0, 0.0], [0.0, -1.0]],
+        [[ 1.0, 1.0], [0.0,  1.0]],
+    ])  # fmt: skip
+    expected = torch.tensor([True, True, False, False, False])
+    assert torch.equal(is_positive_scalar_matrix(matrices), expected)
 
 
 def test_positive_diagonal_test() -> None:
@@ -415,11 +396,8 @@ def test_positive_diagonal_test() -> None:
             [[1.0, 1.0], [0.0, 1.0]],
         ]
     )
-
-    assert torch.equal(
-        is_positive_diagonal(matrices),
-        torch.tensor([True, True, False, False, False]),
-    )
+    expected = torch.tensor([True, True, False, False, False])
+    assert torch.equal(is_positive_diagonal(matrices), expected)
 
 
 def test_negative_diagonal_test() -> None:
@@ -432,8 +410,5 @@ def test_negative_diagonal_test() -> None:
             [[-1.0, 1.0], [0.0, -1.0]],
         ]
     )
-
-    assert torch.equal(
-        is_negative_diagonal(matrices),
-        torch.tensor([True, True, False, False, False]),
-    )
+    expected = torch.tensor([True, True, False, False, False])
+    assert torch.equal(is_negative_diagonal(matrices), expected)

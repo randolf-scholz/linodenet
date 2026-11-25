@@ -410,15 +410,11 @@ class TestBimodalToGaussian(BimodalTest):
 
         y = impl(x, μ, σ)
         assert y.dtype == dtype
-        assert y.isfinite().all(), (
-            "bimodal_to_gaussian should produce finite outputs for finite inputs"
-        )
+        assert y.isfinite().all(), "bimodal_to_gaussian returned non-finite outputs"
 
         y_approx = hard_bend(x, λ, μ / σ, 1 / σ)
         assert y_approx.dtype == dtype
-        assert y_approx.isfinite().all(), (
-            "Hard-contract approximation should produce finite outputs"
-        )
+        assert y_approx.isfinite().all(), "Non-finite hard-contract approximation"
         # y = y_approx + O(\log(2)((x-μ⋅\sign(x))/σ)⁻¹)
         atol, rtol = self.TOL[dtype]
         error = (y - y_approx).abs()
@@ -588,15 +584,11 @@ class TestGaussianToBimodal(BimodalTest):
 
         x = impl(y, μ, σ)
         assert x.dtype == dtype
-        assert x.isfinite().all(), (
-            "gaussian_to_bimodal should produce finite outputs for finite inputs"
-        )
+        assert x.isfinite().all(), "gaussian_to_bimodal returned non-finite outputs"
 
         x_approx = hard_bend(y, λ, μ, σ)
         assert x_approx.dtype == dtype
-        assert x_approx.isfinite().all(), (
-            "Hard-expand approximation should produce finite outputs"
-        )
+        assert x_approx.isfinite().all(), "Non-finite hard-expand approximation"
         # x = x_approx - \log(2)σ/y + O(y⁻³)
         atol, rtol = self.TOL[dtype]
         error = (x - x_approx).abs()

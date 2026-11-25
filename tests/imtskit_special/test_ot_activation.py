@@ -331,9 +331,7 @@ class TestImplementation:
             y + torch.sign(y) * μ,
         )
         assert x_approx.dtype == dtype
-        assert x_approx.isfinite().all(), (
-            "Approximation should produce finite outputs for finite inputs"
-        )
+        assert x_approx.isfinite().all(), "non-finite outputs for finite inputs"
         assert (x_approx - x).abs().max() < μ.abs()
 
     @pytest.mark.parametrize("sigma", [0.1, 0.5, 1, 2, 10], ids=lambda x: f"s={x}")

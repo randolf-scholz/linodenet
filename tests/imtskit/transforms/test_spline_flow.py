@@ -260,9 +260,9 @@ class TestSplineFlow(TestTransform):
         )
         center_idx = len(knots.x) // 2
 
-        assert knots.x[center_idx].detach() == pytest.approx(layer.x_center.item())
-        assert shifted_knots[center_idx].detach() == pytest.approx(
-            layer.y_center.item()
+        self.assert_close(knots.x[center_idx], layer.x_center, atol=1e-6, rtol=1e-6)
+        self.assert_close(
+            shifted_knots[center_idx], layer.y_center, atol=1e-6, rtol=1e-6
         )
         self.assert_close(y[:2], left_expected, atol=1e-6, rtol=1e-6)
         self.assert_close(y[-2:], right_expected, atol=1e-6, rtol=1e-6)

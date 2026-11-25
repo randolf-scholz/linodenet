@@ -636,13 +636,11 @@ class CRU(nn.Module):
         has_query = has_query.unsqueeze(-1)  # (..., $N+$K, 1)
 
         # CRU does not support feature-level missingness.
-        assert torch.equal(has_context, context_mask.all(dim=-1)), (
-            "CRU requires all context features present or none per step."
-        )
+        message = "CRU requires all context features present or none per step."
+        assert torch.equal(has_context, context_mask.all(dim=-1)), message
         # Observations must align with finite time stamps.
-        assert (~has_context | timestamps.isfinite()).all(), (
-            "context_mask is True at a time step with non-finite time."
-        )
+        message = "context_mask is True at a time step with non-finite time."
+        assert (~has_context | timestamps.isfinite()).all(), message
 
         *batch_shape, _ = timestamps.shape
 

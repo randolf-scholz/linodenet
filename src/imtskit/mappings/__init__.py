@@ -52,20 +52,6 @@ from .projections import *
 from .surjections import *
 from .transforms import *
 
-assert len(
-    _combined := (
-        abstract.__all__
-        + base.__all__
-        + bijections.__all__
-        + embeddings.__all__
-        + functional.__all__
-        + linear.__all__
-        + projections.__all__
-        + surjections.__all__
-        + transforms.__all__
-    )
-) == len(set(_combined)), "duplicate names in __all__"
-
 __all__ += abstract.__all__
 __all__ += base.__all__
 __all__ += bijections.__all__
@@ -75,6 +61,8 @@ __all__ += linear.__all__
 __all__ += projections.__all__
 __all__ += surjections.__all__
 __all__ += transforms.__all__
+
+assert len(__all__) == len(set(__all__)), "duplicate names in __all__"
 
 
 TRANSFORMS: dict[str, type[Transform]] = {

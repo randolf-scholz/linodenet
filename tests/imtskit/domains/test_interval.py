@@ -344,20 +344,14 @@ class TestRealDomain:
         union = IntervalUnion(Interval("[-2, -1]"), "(1, 2]")
 
         assert union == IntervalUnion("[-2, -1]", "(1, 2]")
-        assert IntervalUnion("(-inf, 0) | (0, +inf)") == IntervalUnion(
-            "(-inf, 0)",
-            "(0, +inf)",
-        )
-        assert IntervalUnion("[-2, -1] | (1, 2]") == IntervalUnion(
-            "[-2, -1]",
-            "(1, 2]",
-        )
+        expected = IntervalUnion("(-inf, 0)", "(0, +inf)")
+        assert IntervalUnion("(-inf, 0) | (0, +inf)") == expected
+        expected = IntervalUnion("[-2, -1]", "(1, 2]")
+        assert IntervalUnion("[-2, -1] | (1, 2]") == expected
 
     def test_parse(self) -> None:
-        assert IntervalUnion.parse("[-2, -1] | (1, 2]") == IntervalUnion(
-            "[-2, -1]",
-            "(1, 2]",
-        )
+        expected = IntervalUnion("[-2, -1]", "(1, 2]")
+        assert IntervalUnion.parse("[-2, -1] | (1, 2]") == expected
         assert IntervalUnion.parse("[0, 1] | ") is None
 
     def test_arithmetic(self) -> None:

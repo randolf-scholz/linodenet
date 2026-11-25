@@ -122,13 +122,9 @@ class TestDiscreteTimeNKF(TestDiscreteTimeModel[DiscreteTimeNKF]):
             query_times=data.query_times,
             query_mask=data.query_mask,
         )
-
-        assert mean.shape == (*data.query_times.shape, model.hidden_size)
-        assert cov.shape == (
-            *data.query_times.shape,
-            model.hidden_size,
-            model.hidden_size,
-        )
+        hidden_size = model.hidden_size
+        assert mean.shape == (*data.query_times.shape, hidden_size)
+        assert cov.shape == (*data.query_times.shape, hidden_size, hidden_size)
         assert mean[data.query_mask.any(dim=-1)].isfinite().all()
         assert cov[data.query_mask.any(dim=-1)].isfinite().all()
         assert_close(mean, model.pred_latent_means, equal_nan=True)
@@ -314,13 +310,9 @@ class TestContinuousTimeNKF(TestContinuousTimeModel[ContinuousTimeNKF]):
             query_times=data.query_times,
             query_mask=data.query_mask,
         )
-
-        assert mean.shape == (*data.query_times.shape, model.hidden_size)
-        assert cov.shape == (
-            *data.query_times.shape,
-            model.hidden_size,
-            model.hidden_size,
-        )
+        hidden_size = model.hidden_size
+        assert mean.shape == (*data.query_times.shape, hidden_size)
+        assert cov.shape == (*data.query_times.shape, hidden_size, hidden_size)
         assert mean[data.query_mask.any(dim=-1)].isfinite().all()
         assert cov[data.query_mask.any(dim=-1)].isfinite().all()
         assert_close(mean, model.pred_latent_means, equal_nan=True)

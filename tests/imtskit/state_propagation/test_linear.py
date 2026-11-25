@@ -293,10 +293,11 @@ class TestLinearGaussian:
         )
 
         eigenvalues = torch.linalg.eigvalsh(actual_sigma_tensor)
-        assert torch.all(eigenvalues > 1e-5), (
+        message = (
             "Expected propagated covariance to be positive definite, "
             f"got min eigenvalue {eigenvalues.min().item():.3e}."
         )
+        assert torch.all(eigenvalues > 1e-5), message
 
         torch.testing.assert_close(actual_mu_tensor, expected_mu, atol=3e-5, rtol=3e-4)
         torch.testing.assert_close(

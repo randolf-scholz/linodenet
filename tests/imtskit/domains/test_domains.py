@@ -179,27 +179,18 @@ class TestVectorDomains:
         assert set(V.__members__.values()) <= set(V.ALIASES.values())
 
     def test_none_factorizations(self) -> None:
-        assert V.EMPTY.factorizations == frozenset(
-            {
-                V.NEGATIVE & V.NONNEGATIVE,
-                V.NONZERO & V.ZERO,
-                V.POSITIVE & V.NONPOSITIVE,
-                V.POSITIVE & V.NEGATIVE,
-            }
-        )
+        expected = {
+            V.NEGATIVE & V.NONNEGATIVE,
+            V.NONZERO & V.ZERO,
+            V.POSITIVE & V.NONPOSITIVE,
+            V.POSITIVE & V.NEGATIVE,
+        }
+        assert V.EMPTY.factorizations == expected
 
     def test_factorizations(self) -> None:
-        assert V.ONE_HOT.factorizations == frozenset(
-            {
-                V.BOOLEAN & V.STOCHASTIC,
-                V.STOCHASTIC & V.UNIT_VECTOR,
-            }
-        )
-        assert V.ZERO.factorizations == frozenset(
-            {
-                V.NONNEGATIVE & V.NONPOSITIVE,
-            }
-        )
+        expected = {V.BOOLEAN & V.STOCHASTIC, V.STOCHASTIC & V.UNIT_VECTOR}
+        assert V.ONE_HOT.factorizations == expected
+        assert V.ZERO.factorizations == {V.NONNEGATIVE & V.NONPOSITIVE}
 
     def test_partial_order_and_representation(self) -> None:
         assert V.REAL <= V.REAL
@@ -388,14 +379,9 @@ class TestMatrixDomains:
         meet = M.TALL & M.WIDE & M.SQUARE
         assert isinstance(meet, Meet)
         assert len(meet) == 3
-        assert set(meet) == {
-            M.TALL,
-            M.WIDE,
-            M.SQUARE,
-        }
-        assert M.SQUARE.factorizations == frozenset(
-            {M.TALL & M.WIDE, M.ROW_STOCHASTIC & M.COLUMN_STOCHASTIC}
-        )
+        assert set(meet) == {M.TALL, M.WIDE, M.SQUARE}
+        expected = {M.TALL & M.WIDE, M.ROW_STOCHASTIC & M.COLUMN_STOCHASTIC}
+        assert M.SQUARE.factorizations == expected
         assert M.ROW_STOCHASTIC & M.COLUMN_STOCHASTIC <= M.SQUARE
         assert M.DOUBLY_STOCHASTIC <= M.SQUARE
 
@@ -403,11 +389,7 @@ class TestMatrixDomains:
         join = M.TALL | M.WIDE | M.SQUARE
         assert isinstance(join, Join)
         assert len(join) == 3
-        assert set(join) == {
-            M.TALL,
-            M.WIDE,
-            M.SQUARE,
-        }
+        assert set(join) == {M.TALL, M.WIDE, M.SQUARE}
         assert M.SQUARE <= join
         assert join <= M.RECTANGULAR
         with pytest.raises(TypeError, match="could not be determined"):

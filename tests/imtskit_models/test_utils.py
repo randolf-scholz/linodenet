@@ -56,32 +56,28 @@ def test_discrete_time_event_batch_uses_zero_step_padding() -> None:
     )
 
     assert_close(batch.steps, torch.tensor([1, 2, 3, 3, 0, 0]))
-    assert torch.equal(
-        batch.context_mask,
-        torch.tensor(
-            [
-                [True, False],
-                [False, False],
-                [False, True],
-                [False, False],
-                [False, False],
-                [False, False],
-            ]
-        ),
+    expected_context_mask = torch.tensor(
+        [
+            [True, False],
+            [False, False],
+            [False, True],
+            [False, False],
+            [False, False],
+            [False, False],
+        ]
     )
-    assert torch.equal(
-        batch.query_mask,
-        torch.tensor(
-            [
-                [False, False],
-                [True, False],
-                [False, False],
-                [True, True],
-                [False, False],
-                [False, False],
-            ]
-        ),
+    assert torch.equal(batch.context_mask, expected_context_mask)
+    expected_query_mask = torch.tensor(
+        [
+            [False, False],
+            [True, False],
+            [False, False],
+            [True, True],
+            [False, False],
+            [False, False],
+        ]
     )
+    assert torch.equal(batch.query_mask, expected_query_mask)
     assert_close(batch.query_mask[batch.query_indices], query_mask)
 
 
@@ -1252,20 +1248,22 @@ class TestSplitTimeData:
         assert_close(arg.context_values, torch.tensor([[10.0, nan]]), equal_nan=True)
 
     def test_is_trimmed(self) -> None:
-        assert SplitTimeData(
+        sample1 = SplitTimeData(
             context_times=torch.tensor([[1.0, 2.0], [3.0, nan]]),
             context_values=torch.tensor([[[10.0], [20.0]], [[30.0], [nan]]]),
             context_mask=torch.tensor([[[True], [True]], [[True], [False]]]),
             query_times=torch.tensor([[4.0], [5.0]]),
             query_mask=torch.tensor([[[True]], [[True]]]),
-        ).is_trimmed()
-        assert not SplitTimeData(
+        )
+        sample2 = SplitTimeData(
             context_times=torch.tensor([[1.0, nan], [2.0, nan]]),
             context_values=torch.tensor([[[10.0], [nan]], [[20.0], [nan]]]),
             context_mask=torch.tensor([[[True], [False]], [[True], [False]]]),
             query_times=torch.tensor([[3.0], [4.0]]),
             query_mask=torch.tensor([[[True]], [[True]]]),
-        ).is_trimmed()
+        )
+        assert sample1.is_trimmed()
+        assert not sample2.is_trimmed()
 
     @BATCH_PARAMETERS
     def test_to_split(self, batch_shape: tuple[int, ...], batch_first: bool) -> None:
@@ -1720,7 +1718,7 @@ class TestMergedTimeData:
             )  # fmt: skip
 
     def test_is_trimmed(self) -> None:
-        assert MergedTimeData(
+        trimmed = MergedTimeData(
             timestamps=torch.tensor([[1.0, 2.0], [3.0, nan]]),
             context_values=torch.tensor(
                 [
@@ -1740,8 +1738,9 @@ class TestMergedTimeData:
                     [[False], [False]],
                 ]
             ),
-        ).is_trimmed()
-        assert not MergedTimeData(
+        )
+        assert trimmed.is_trimmed()
+        untrimmed = MergedTimeData(
             timestamps=torch.tensor([[1.0, nan], [2.0, nan]]),
             context_values=torch.tensor(
                 [
@@ -1761,7 +1760,8 @@ class TestMergedTimeData:
                     [[False], [False]],
                 ]
             ),
-        ).is_trimmed()
+        )
+        assert not untrimmed.is_trimmed()
 
     @BATCH_PARAMETERS
     def test_to_split(self, batch_shape: tuple[int, ...], batch_first: bool) -> None:
@@ -2045,22 +2045,24 @@ class TestTripletTimeData:
         assert_close(actual, split.target_values, atol=0.0, rtol=0.0, equal_nan=True)
 
     def test_is_trimmed(self) -> None:
-        assert TripletTimeData(
+        trimmed = TripletTimeData(
             context_times=torch.tensor([[1.0, 2.0], [3.0, nan]]),
             context_channels=torch.tensor([[0, 0], [1, -1]]),
             context_values=torch.tensor([[10.0, 20.0], [30.0, nan]]),
             query_times=torch.tensor([[4.0], [5.0]]),
             query_channels=torch.tensor([[0], [1]]),
             target_values=torch.tensor([[40.0], [50.0]]),
-        ).is_trimmed()
-        assert not TripletTimeData(
+        )
+        assert trimmed.is_trimmed()
+        untrimmed = TripletTimeData(
             context_times=torch.tensor([[1.0, nan], [2.0, nan]]),
             context_channels=torch.tensor([[0, -1], [1, -1]]),
             context_values=torch.tensor([[10.0, nan], [20.0, nan]]),
             query_times=torch.tensor([[3.0], [4.0]]),
             query_channels=torch.tensor([[0], [1]]),
             target_values=torch.tensor([[30.0], [40.0]]),
-        ).is_trimmed()
+        )
+        assert not untrimmed.is_trimmed()
 
     @BATCH_PARAMETERS
     def test_to_split(self, batch_shape: tuple[int, ...], batch_first: bool) -> None:

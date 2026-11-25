@@ -129,16 +129,18 @@ def test_matrix_construction_from_marchenko_pastur(
     mean_diff = (mean - expected_mean).abs()
     std_diff = (std - expected_std).abs()
 
-    assert torch.all(mean_diff <= mean_tol), (
+    mean_message = (
         "Mean out of range: "
         f"max_mean={mean.max().item():.4e}, min_mean={mean.min().item():.4e}, "
         f"max_diff={mean_diff.max().item():.4e}, tol={mean_tol:.4e}"
     )
-    assert torch.all(std_diff <= std_tol), (
+    assert torch.all(mean_diff <= mean_tol), mean_message
+    std_message = (
         "Std out of range: "
         f"max_std={std.max().item():.4e}, min_std={std.min().item():.4e}, "
         f"max_diff={std_diff.max().item():.4e}, tol={std_tol:.4e}"
     )
+    assert torch.all(std_diff <= std_tol), std_message
 
 
 @pytest.mark.parametrize(
@@ -162,10 +164,11 @@ def test_marchenko_pastur_xxt_eigenvalues(m: int, n: int, dtype) -> None:
     eps = 1e-12
     empirical_mass = (s2 <= eps).to(dtype=dtype).mean().item()
     mass_tol = 0.05 if point_mass > 0 else 0.02
-    assert abs(empirical_mass - point_mass) <= mass_tol, (
+    mass_message = (
         "Point mass mismatch: "
         f"empirical={empirical_mass:.4f}, expected={point_mass:.4f}, tol={mass_tol:.4f}"
     )
+    assert abs(empirical_mass - point_mass) <= mass_tol, mass_message
 
     empirical_mean = s2.mean()
     empirical_var = s2.var(unbiased=False)
@@ -174,13 +177,15 @@ def test_marchenko_pastur_xxt_eigenvalues(m: int, n: int, dtype) -> None:
     mean_tol = max(5e-3, 5.0 * math.sqrt(expected_var.item() / m))
     var_tol = 0.25 * expected_var.item() + 5e-4
 
-    assert (empirical_mean - expected_mean).abs().item() <= mean_tol, (
+    mean_message = (
         "Mean out of range: "
         f"mean={empirical_mean.item():.4e}, expected={expected_mean.item():.4e}, "
         f"tol={mean_tol:.4e}"
     )
-    assert (empirical_var - expected_var).abs().item() <= var_tol, (
+    assert (empirical_mean - expected_mean).abs().item() <= mean_tol, mean_message
+    var_message = (
         "Variance out of range: "
         f"var={empirical_var.item():.4e}, expected={expected_var.item():.4e}, "
         f"tol={var_tol:.4e}"
     )
+    assert (empirical_var - expected_var).abs().item() <= var_tol, var_message

@@ -241,10 +241,7 @@ def wide_angle_sphere_init(
     result = result / vector_norm(result, dim=-1, keepdim=True)
 
     # ensure points are on the sphere
-    assert torch.allclose(
-        vector_norm(result, dim=-1),
-        torch.ones(num, dtype=dtype, device=device),
-    )
+    assert torch.allclose(vector_norm(result, dim=-1), result.new_ones(num))
 
     # finally, apply a random rotation to avoid axis-alignment
     return _randomize_orientation(result)

@@ -179,7 +179,7 @@ class TestFixpointSolveFunctional(TestFixpoint):
 
         impl = func if eager else torch.compile(func)
 
-        assert torch.autograd.gradcheck(
+        passed = torch.autograd.gradcheck(
             impl,
             (x, weight, bias),
             eps=1e-6,
@@ -187,6 +187,7 @@ class TestFixpointSolveFunctional(TestFixpoint):
             rtol=1e-6,
             fast_mode=True,
         )
+        assert passed
 
     def test_cosine_forward_and_backward(self) -> None:
         r"""Check value and gradient for the fixed point near $x = \cos(x)$."""
@@ -371,7 +372,7 @@ class TestFixpointSolve(TestFixpoint):
 
         impl = func if eager else torch.compile(func)
 
-        assert torch.autograd.gradcheck(
+        passed = torch.autograd.gradcheck(
             impl,
             (x, *args),
             eps=1e-6,
@@ -379,6 +380,7 @@ class TestFixpointSolve(TestFixpoint):
             rtol=1e-6,
             fast_mode=True,
         )
+        assert passed
 
     @pytest.mark.parametrize("module", [False, True], ids=["functional", "module"])
     def test_linear_closed_form(self, module: bool) -> None:

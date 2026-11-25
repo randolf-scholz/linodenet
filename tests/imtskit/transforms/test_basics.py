@@ -52,13 +52,9 @@ def test_preactivation(activation: str) -> None:
             assert torch.all(torch.linalg.vector_norm(A.grad, dim=1) > 0)
         case "relu":
             inactive = slopes == 0
+            grads = A.grad[inactive]
             assert torch.any(inactive)
-            assert torch.allclose(
-                A.grad[inactive],
-                torch.zeros_like(A.grad[inactive]),
-                atol=0.0,
-                rtol=0.0,
-            )
+            assert torch.allclose(grads, torch.zeros_like(grads), atol=0.0, rtol=0.0)
             assert torch.linalg.norm(A.grad[~inactive]) > 0
         case "tanh":
             assert torch.all(slopes > 0)
@@ -102,13 +98,9 @@ def test_postactivation(activation: str) -> None:
             assert torch.all(torch.linalg.vector_norm(A.grad, dim=0) > 0)
         case "relu":
             inactive = slopes == 0
+            grads = A.grad[:, inactive]
             assert torch.any(inactive)
-            assert torch.allclose(
-                A.grad[:, inactive],
-                torch.zeros_like(A.grad[:, inactive]),
-                atol=0.0,
-                rtol=0.0,
-            )
+            assert torch.allclose(grads, torch.zeros_like(grads), atol=0.0, rtol=0.0)
             assert torch.linalg.norm(A.grad[:, ~inactive]) > 0
         case "tanh":
             assert torch.all(slopes > 0)

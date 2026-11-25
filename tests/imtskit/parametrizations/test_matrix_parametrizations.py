@@ -186,23 +186,21 @@ class TestParametrization(TestSuite):
         register_parametrization(layer, "weight", self.get_parametrization(name))
         optimizer = SGD(model.parameters(), lr=0.1)
         register_optimizer_hook(optimizer, model)
-        parametrization = self.get_weight_parametrization(layer)
-        self.assert_stale(parametrization, False)
-        original_parameter = parametrization.original_parameter.detach().clone()
+        P = self.get_weight_parametrization(layer)
+        self.assert_stale(P, False)
+        original_parameter = P.original_parameter.detach().clone()
         original_output = model(x).detach().clone()
 
         for _ in range(self.NUM_ITERATIONS):
             model.zero_grad(set_to_none=True)
             loss = mse_loss(model(x), y)
             loss.backward()
-            self.assert_stale(parametrization, True)
+            self.assert_stale(P, True)
             optimizer.step()
-            self.assert_stale(parametrization, False)
+            self.assert_stale(P, False)
             self.check_parametrization(name, model)
 
-        assert not torch.allclose(
-            parametrization.original_parameter, original_parameter
-        )
+        assert not torch.allclose(P.original_parameter, original_parameter)
         assert not torch.allclose(model(x), original_output)
 
     @pytest_xfail(raises=NotImplementedError, strict=False)
@@ -246,23 +244,21 @@ class TestParametrization(TestSuite):
 
         optimizer = SGD(compiled_model.parameters(), lr=0.1)
         compiled_layer = self.get_parametrized_layer(compiled_model)
-        parametrization = self.get_weight_parametrization(compiled_layer)
-        self.assert_stale(parametrization, False)
-        original_parameter = parametrization.original_parameter.detach().clone()
+        P = self.get_weight_parametrization(compiled_layer)
+        self.assert_stale(P, False)
+        original_parameter = P.original_parameter.detach().clone()
 
         for _ in range(self.NUM_ITERATIONS):
             compiled_model.zero_grad(set_to_none=True)
             loss = mse_loss(compiled_model(x), y)
             loss.backward()
-            self.assert_stale(parametrization, True)
+            self.assert_stale(P, True)
             optimizer.step()
             update_parametrizations(compiled_model)
-            self.assert_stale(parametrization, False)
+            self.assert_stale(P, False)
             self.check_parametrization(name, compiled_model)
 
-        assert not torch.allclose(
-            parametrization.original_parameter, original_parameter
-        )
+        assert not torch.allclose(P.original_parameter, original_parameter)
 
     @pytest.mark.xfail
     def test_exported_trainable(self, name: str, device: str) -> None:
@@ -271,26 +267,24 @@ class TestParametrization(TestSuite):
         model, x, y = self.make_test_case(shape, rng=self.SEED, device=device)
         layer = self.get_parametrized_layer(model)
         register_parametrization(layer, "weight", self.get_parametrization(name))
-        parametrization = self.get_weight_parametrization(layer)
-        self.assert_stale(parametrization, False)
+        P = self.get_weight_parametrization(layer)
+        self.assert_stale(P, False)
 
         exported_model = torch.export.export(model, args=(x,)).module()
         optimizer = SGD(exported_model.parameters(), lr=0.1)
         exported_layer = self.get_parametrized_layer(exported_model)
-        parametrization = self.get_weight_parametrization(exported_layer)
-        self.assert_stale(parametrization, False)
-        original_parameter = parametrization.original_parameter.detach().clone()
+        P = self.get_weight_parametrization(exported_layer)
+        self.assert_stale(P, False)
+        original_parameter = P.original_parameter.detach().clone()
 
         for _ in range(self.NUM_ITERATIONS):
             exported_model.zero_grad(set_to_none=True)
             loss = mse_loss(exported_model(x), y)
             loss.backward()
-            self.assert_stale(parametrization, True)
+            self.assert_stale(P, True)
             optimizer.step()
             update_parametrizations(exported_model)
-            self.assert_stale(parametrization, False)
+            self.assert_stale(P, False)
             self.check_parametrization(name, exported_model)
 
-        assert not torch.allclose(
-            parametrization.original_parameter, original_parameter
-        )
+        assert not torch.allclose(P.original_parameter, original_parameter)

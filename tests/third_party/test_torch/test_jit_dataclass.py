@@ -51,6 +51,5 @@ def test_serializable() -> None:
     input_tensor = torch.tensor(3.0)
     original_output = scripted_module(input_tensor)
     loaded_output = loaded_module(input_tensor)
-    assert torch.allclose(original_output, loaded_output), (
-        "Serialized module output mismatch"
-    )
+    message = "Serialized module output mismatch"
+    assert torch.allclose(original_output, loaded_output), message

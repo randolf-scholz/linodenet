@@ -665,12 +665,13 @@ class TestSeparableEncoder:
         h_obs, h_mix = model(**inputs)
 
         assert h_obs.shape == (*batch_shape, self.CONTEXT_SIZE, self.DIM_HIDDEN)
-        assert h_mix.shape == (
+        expected_shape = (
             *batch_shape,
             self.NUM_COMPONENTS,
             self.QUERY_SIZE,
             self.DIM_HIDDEN,
         )
+        assert h_mix.shape == expected_shape
 
         context_valid = inputs["context_times"].isfinite()
         query_valid = inputs["query_times"].isfinite()

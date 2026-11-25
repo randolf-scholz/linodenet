@@ -449,9 +449,9 @@ class LinodenetProbabilistic(nn.Module):
             initial_time=initial_time,
         )
         mask = query_mask.expand(*values.shape)
-        assert torch.equal(mask.any(dim=-1), mask.all(dim=-1)), (
-            "LinodenetProbabilistic requires all query features present or none."
-        )
+        message = "LinodenetProbabilistic requires all query features present or none."
+        assert torch.equal(mask.any(dim=-1), mask.all(dim=-1)), message
+
         safe_values = torch.where(mask, values, 0.0)
         z, ldj = self.decoder.encode_and_logabsdet(safe_values)
         base_log_prob = marginal_gaussian_log_prob(
@@ -486,9 +486,8 @@ class LinodenetProbabilistic(nn.Module):
             initial_state=initial_state,
             initial_time=initial_time,
         )
-        assert torch.equal(query_mask.any(dim=-1), query_mask.all(dim=-1)), (
-            "LinodenetProbabilistic requires all query features present or none."
-        )
+        message = "LinodenetProbabilistic requires all query features present or none."
+        assert torch.equal(query_mask.any(dim=-1), query_mask.all(dim=-1)), message
         z = marginal_gaussian_sample(
             sample_shape, mean=mean, cov=cov, mask=query_mask, rng=rng
         )

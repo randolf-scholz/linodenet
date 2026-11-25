@@ -308,9 +308,8 @@ class TestCRU(TestProbabilisticModel[CRU]):
         query_valid = args.query_mask.any(dim=-1)
         context_mask = args.context_times.isfinite().unsqueeze(-1)
         assert torch.equal(args.context_mask, context_mask.expand_as(args.context_mask))
-        assert torch.equal(
-            args.query_mask, query_valid.unsqueeze(-1).expand_as(args.query_mask)
-        )
+        expected_query_mask = query_valid.unsqueeze(-1).expand_as(args.query_mask)
+        assert torch.equal(args.query_mask, expected_query_mask)
 
         log_prob = model.log_prob(
             args.target_values,
@@ -363,14 +362,10 @@ class TestCRU(TestProbabilisticModel[CRU]):
         assert model.num_basis == config.num_basis
         assert model.initial_variance == config.initial_variance
         assert model.validate_args is config.validate_args
-        assert model.initial_covariance.shape == (
-            2 * config.latent_size,
-            2 * config.latent_size,
-        )
-        assert torch.equal(
-            model.initial_covariance,
-            config.initial_variance * torch.eye(2 * config.latent_size),
-        )
+        state_size = 2 * config.latent_size
+        assert model.initial_covariance.shape == (state_size, state_size)
+        expected = config.initial_variance * torch.eye(state_size)
+        assert torch.equal(model.initial_covariance, expected)
 
         assert isinstance(model.encoder, Encoder)
         assert model.encoder.input_size == config.encoder.input_size
@@ -449,14 +444,10 @@ def test_build_cru_instantiates_from_dataclass_config() -> None:
     assert model.num_basis == config.num_basis
     assert model.initial_variance == config.initial_variance
     assert model.validate_args is config.validate_args
-    assert model.initial_covariance.shape == (
-        2 * config.latent_size,
-        2 * config.latent_size,
-    )
-    assert torch.equal(
-        model.initial_covariance,
-        config.initial_variance * torch.eye(2 * config.latent_size),
-    )
+    state_size = 2 * config.latent_size
+    assert model.initial_covariance.shape == (state_size, state_size)
+    expected = config.initial_variance * torch.eye(state_size)
+    assert torch.equal(model.initial_covariance, expected)
 
     assert isinstance(model.encoder, Encoder)
     assert model.encoder.input_size == config.encoder.input_size
