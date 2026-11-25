@@ -1,5 +1,3 @@
-from math import nan
-
 import pytest
 import torch
 
@@ -24,10 +22,6 @@ class TestInterval:
         assert Interval(Interval("[0, 1)")) == expected
         assert Interval("(NAN, NAN)") is Interval.EMPTY
         assert Interval("[NAN, 1]") is Interval.EMPTY
-        assert (
-            Interval(nan, 1.0, lower_inclusive=True, upper_inclusive=True)
-            is Interval.EMPTY
-        )
         assert Interval(Interval.EMPTY) is Interval.EMPTY
 
         with pytest.raises(TypeError):

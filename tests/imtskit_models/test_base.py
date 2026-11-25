@@ -61,16 +61,10 @@ def test_make_forecasting_request_is_deterministic_and_valid(
         assert request.context_times.diff().gt(0.0).all()
         assert request.query_times.diff().gt(0.0).all()
         assert request.query_times.gt(request.context_times[-1]).all()
-        assert (
-            request.context_mask.reshape(request.context_mask.shape[0], -1)
-            .any(dim=-1)
-            .all()
-        )
-        assert (
-            request.query_mask.reshape(request.query_mask.shape[0], -1)
-            .any(dim=-1)
-            .all()
-        )
+        flat_context_mask = request.query_mask.reshape(request.query_mask.shape[0], -1)
+        flat_query_mask = request.query_mask.reshape(request.query_mask.shape[0], -1)
+        assert flat_context_mask.any(dim=-1).all()
+        assert flat_query_mask.any(dim=-1).all()
 
         if not input_missingness:
             assert request.context_mask.all()

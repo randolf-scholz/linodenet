@@ -426,12 +426,9 @@ class NCDSSM(nn.Module):
         valid_steps = timestamps.isfinite() & (has_context | has_query)  # (..., T)
 
         if self.validate_args:
-            assert (
-                context_values.shape[:-1] == context_mask.shape[:-1] == timestamps.shape
-            )
-            assert context_values.shape[-1] == context_mask.shape[-1] == self.input_size
-            assert query_mask.shape[:-1] == timestamps.shape
-            assert query_mask.shape[-1] == self.output_size
+            assert context_values.shape == (*timestamps.shape, self.input_size)
+            assert context_mask.shape == (*timestamps.shape, self.input_size)
+            assert query_mask.shape == (*timestamps.shape, self.output_size)
             assert torch.equal(context_values.isfinite(), context_mask)
             assert torch.equal(timestamps.isfinite(), valid_steps)
 

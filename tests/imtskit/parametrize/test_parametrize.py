@@ -59,9 +59,7 @@ def assert_update_refreshes_parametrized_weight(model: nn.Module) -> None:
     optimizer.step()
 
     weight_after_step = model.weight.detach().clone()
-    assert (
-        torch.equal(weight_after_step, weight_before) or weight_after_step.isnan().all()
-    )
+    assert weight_after_step.equal(weight_before) or weight_after_step.isnan().all()
 
     update_parametrizations(model)
 
