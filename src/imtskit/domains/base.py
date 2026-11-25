@@ -616,7 +616,7 @@ class PosetEnum(Enum, metaclass=_PosetType):
                 for factors in (frozenset(subtype),)
             )
 
-        all_factors = frozenset().union(*(factors for _, factors in subtype_meets))
+        all_factors = frozenset(*factors for _, factors in subtype_meets)  # pyrefly: ignore[not-a-type]
         if bad_factors := {factor for factor in all_factors if factor not in members}:
             raise TypeError(
                 f"Expected {cls.__name__} subtype-meet factors, got {bad_factors!r}."
@@ -662,7 +662,7 @@ class PosetEnum(Enum, metaclass=_PosetType):
             for node, factors in cls.KNOWN_MEETS
         )
 
-        all_factors = frozenset().union(*(factors for _, factors in meets))
+        all_factors = frozenset(*factors for _, factors in meets)  # pyrefly: ignore[not-a-type]
         if bad_factors := {factor for factor in all_factors if factor not in members}:
             raise TypeError(
                 f"Expected {cls.__name__} meet factors, got {bad_factors!r}."
@@ -723,7 +723,7 @@ class PosetEnum(Enum, metaclass=_PosetType):
         if bad_keys := {node for node in supertypes if node not in members}:
             raise TypeError(f"Expected {cls.__name__} nodes, got {bad_keys!r}.")
 
-        all_targets = frozenset().union(*supertypes.values())
+        all_targets = frozenset(*vals for vals in supertypes.values())  # pyrefly: ignore[not-a-type]
         if bad_targets := {target for target in all_targets if target not in members}:
             raise TypeError(f"Expected {cls.__name__} targets, got {bad_targets!r}.")
 

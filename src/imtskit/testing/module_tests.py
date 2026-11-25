@@ -228,9 +228,10 @@ def is_backward_stable(
     if check_params:
         if not isinstance(func, nn.Module):
             raise TypeError(f"Expected a module, got {type(func)}")
-        param_grads = (p.grad for p in func.parameters() if p.grad is not None)
         passed &= all(
-            is_standardized(g, dim=g.shape, tol=tol).item() for g in param_grads
+            is_standardized(g, dim=g.shape, tol=tol).item()
+            for p in func.parameters()
+            if (g := p.grad) is not None
         )
 
     return passed
