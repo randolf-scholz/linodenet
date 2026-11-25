@@ -17,7 +17,6 @@ __all__ = [
     "projections",
     "registry",
     "regularizations",
-    "signatures",
     "special",
     "state_propagation",
     "state_update",
@@ -31,9 +30,7 @@ __all__ = [
     "utils",
 ]
 
-import signatures
-
-from . import (
+lazy from . import (
     constants,
     distributions,
     domains,
@@ -52,12 +49,12 @@ from . import (
     types,
     utils,
 )
-from .constants import __version__
-from .mappings import (
+lazy from .constants import __version__
+lazy from .mappings import (
     bijections,
     embeddings,
     projections,
     surjections,
     transforms,
 )
-from .state_update import imputation
+lazy from .state_update import imputation
