@@ -401,17 +401,21 @@ class DomainMapping[D: Domain](Mapping[D, D]):
         return self.domains[lub]
 
 
-def _gt(a, b, /) -> bool | Indeterminate | NotImplementedType:
-    try:
-        result = a > b
-    except TypeError:
-        return NotImplemented
-    assert (
+def _is_valid(result) -> bool:
+    return (
         result is NotImplemented
         or result is True
         or result is False
         or isinstance(result, Indeterminate)
     )
+
+
+def _gt(a, b, /) -> bool | Indeterminate | NotImplementedType:
+    try:
+        result = a > b
+    except TypeError:
+        return NotImplemented
+    assert _is_valid(result)
     return result
 
 
@@ -420,12 +424,7 @@ def _lt(a, b, /) -> bool | Indeterminate | NotImplementedType:
         result = a < b
     except TypeError:
         return NotImplemented
-    assert (
-        result is NotImplemented
-        or result is True
-        or result is False
-        or isinstance(result, Indeterminate)
-    )
+    assert _is_valid(result)
     return result
 
 
@@ -434,12 +433,7 @@ def _ge(a, b, /) -> bool | Indeterminate | NotImplementedType:
         result = a >= b
     except TypeError:
         return NotImplemented
-    assert (
-        result is NotImplemented
-        or result is True
-        or result is False
-        or isinstance(result, Indeterminate)
-    )
+    assert _is_valid(result)
     return result
 
 
@@ -448,12 +442,7 @@ def _le(a, b, /) -> bool | Indeterminate | NotImplementedType:
         result = a <= b
     except TypeError:
         return NotImplemented
-    assert (
-        result is NotImplemented
-        or result is True
-        or result is False
-        or isinstance(result, Indeterminate)
-    )
+    assert _is_valid(result)
     return result
 
 
