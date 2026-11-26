@@ -137,8 +137,24 @@ class timer(ContextDecorator):
         return False
 
     @property
+    def elapsed_time(self) -> float:
+        r"""Elapsed time in seconds (float)."""
+        return self.elapsed_nanos / 1_000_000_000
+
+    @property
+    def remaining_time(self) -> float | None:
+        r"""Remaining time in seconds (float)."""
+        if self.timeout is None:
+            return None
+        return self.timeout - self.elapsed_seconds
+
+    @property
     def elapsed_nanos(self) -> int:
-        r"""Elapsed time in nanoseconds."""
+        r"""Elapsed time in nanoseconds.
+
+        Raises:
+            RuntimeError: If run before the timer starts (at the end of `__enter__`)
+        """
         if self.start_time is None:
             raise RuntimeError("Timer has not been started!")
         if self.end_time is None:
@@ -146,52 +162,35 @@ class timer(ContextDecorator):
         return self.end_time - self.start_time
 
     @property
-    def elapsed_time(self) -> float:
-        r"""Elapsed time in seconds (float)."""
-        return self.elapsed_nanos / 1_000_000_000
-
-    @property
     def elapsed_seconds(self) -> int:
         r"""Elapsed time in seconds (rounded)."""
         return self.elapsed_nanos // 1_000_000_000
 
     @property
-    def remaining_time(self) -> float | None:
-        r"""Remaining time in seconds (float)."""
-        if self.timeout is None:
-            return None
-        return self.timeout - self.elapsed_time
+    def elapsed_milliseconds(self) -> int:
+        r"""Elapsed time in milliseconds (rounded)."""
+        return self.elapsed_nanos // 1_000_000
 
     @property
-    def remaining_seconds(self) -> int | None:
-        r"""Remaining time in seconds (rounded)."""
-        if self.timeout is None:
-            return None
-        return self.timeout - self.elapsed_seconds
+    def elapsed_microseconds(self) -> int:
+        r"""Elapsed time in microseconds (rounded)."""
+        return self.elapsed_nanos // 1_000
 
-    def tick(self) -> None:
-        r"""Update the progress bar periodically until the timer stops."""
-        assert self._tick_stop is not None
-        assert self._progress_bar is not None
-        while not self._tick_stop.wait(self._tick_interval):
-            remaining = self.remaining_time
-            assert remaining is not None
-            self._progress_bar.n = round(remaining, 2)
-            self._progress_bar.refresh()
-
+    @property
     def value(self) -> str:
         r"""Formatted elapsed time."""
-        return self._format_ns(self.elapsed_nanos)
+        ns = self.elapsed_nanos
 
-    @staticmethod
-    def _format_ns(ns: int, /) -> str:
-        r"""Format nanoseconds into a human-readable string."""
-        hours, remainder = divmod(ns, 3_600_000_000_000)
+        # Format nanoseconds into a human-readable string.
+        days, remainder = divmod(ns, 86_400_000_000_000)
+        hours, remainder = divmod(remainder, 3_600_000_000_000)
         minutes, remainder = divmod(remainder, 60_000_000_000)
         seconds, remainder = divmod(remainder, 1_000_000_000)
         milliseconds, remainder = divmod(remainder, 1_000_000)
         microseconds = remainder // 1_000
 
+        if days:
+            return f"{days}d {hours}h"
         if hours:
             return f"{hours}h {minutes}m"
         if minutes:
