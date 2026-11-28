@@ -36,7 +36,7 @@ from torch import Tensor
 
 from signatures import signature
 
-from .base import ATOL, RTOL
+from .base import Tolerance
 
 
 class VectorTest(Protocol):
@@ -49,8 +49,8 @@ class VectorTest(Protocol):
         /,
         *,
         dim: int = -1,
-        rtol: float = RTOL,
-        atol: float = ATOL,
+        rtol: float | None = None,
+        atol: float | None = None,
     ) -> Tensor: ...
 
 
@@ -133,10 +133,11 @@ def is_unit_vector(
     /,
     *,
     dim: int = -1,
-    rtol: float = RTOL,
-    atol: float = ATOL,
+    rtol: float | None = None,
+    atol: float | None = None,
 ) -> Tensor:
     r"""Check whether the given tensor has unit norm."""
+    rtol, atol = Tolerance.infer(x, rtol=rtol, atol=atol)
     return torch.isclose(
         torch.linalg.vector_norm(x, dim=dim),
         torch.ones((), dtype=x.dtype, device=x.device),
@@ -203,10 +204,11 @@ def is_nonzero_vector(
     /,
     *,
     dim: int = -1,
-    rtol: float = RTOL,
-    atol: float = ATOL,
+    rtol: float | None = None,
+    atol: float | None = None,
 ) -> Tensor:
     r"""Check whether the given tensor is not identically zero."""
+    rtol, atol = Tolerance.infer(x, rtol=rtol, atol=atol)
     return ~torch.isclose(
         x,
         torch.zeros((), dtype=x.dtype, device=x.device),
@@ -247,10 +249,11 @@ def is_one_hot_vector(
     /,
     *,
     dim: int = -1,
-    rtol: float = RTOL,
-    atol: float = ATOL,
+    rtol: float | None = None,
+    atol: float | None = None,
 ) -> Tensor:
     r"""Check whether the given tensor has exactly one 1 and zeros elsewhere."""
+    rtol, atol = Tolerance.infer(x, rtol=rtol, atol=atol)
     is_one = torch.isclose(
         x,
         torch.ones((), dtype=x.dtype, device=x.device),
@@ -289,10 +292,11 @@ def is_stochastic_vector(
     /,
     *,
     dim: int = -1,
-    rtol: float = RTOL,
-    atol: float = ATOL,
+    rtol: float | None = None,
+    atol: float | None = None,
 ) -> Tensor:
     r"""Check whether the given tensor lies on the probability simplex."""
+    rtol, atol = Tolerance.infer(x, rtol=rtol, atol=atol)
     return is_nonnegative_vector(x, dim=dim) & torch.isclose(
         x.sum(dim=dim),
         torch.ones((), dtype=x.dtype, device=x.device),
@@ -307,10 +311,11 @@ def is_zero_mean_vector(
     /,
     *,
     dim: int = -1,
-    rtol: float = RTOL,
-    atol: float = ATOL,
+    rtol: float | None = None,
+    atol: float | None = None,
 ) -> Tensor:
     r"""Check whether the given tensor has zero mean."""
+    rtol, atol = Tolerance.infer(x, rtol=rtol, atol=atol)
     return torch.isclose(
         x.mean(dim=dim),
         torch.zeros((), dtype=x.dtype, device=x.device),
@@ -325,10 +330,11 @@ def is_standardized_vector(
     /,
     *,
     dim: int = -1,
-    rtol: float = RTOL,
-    atol: float = ATOL,
+    rtol: float | None = None,
+    atol: float | None = None,
 ) -> Tensor:
     r"""Check whether the given tensor has zero mean and unit variance."""
+    rtol, atol = Tolerance.infer(x, rtol=rtol, atol=atol)
     return is_zero_mean_vector(x, dim=dim, rtol=rtol, atol=atol) & torch.isclose(
         x.var(dim=dim, correction=0),
         torch.ones((), dtype=x.dtype, device=x.device),
@@ -343,10 +349,11 @@ def is_unit_ball_vector(
     /,
     *,
     dim: int = -1,
-    rtol: float = RTOL,
-    atol: float = ATOL,
+    rtol: float | None = None,
+    atol: float | None = None,
 ) -> Tensor:
     r"""Check whether the given tensor has Euclidean norm at most one."""
+    rtol, atol = Tolerance.infer(x, rtol=rtol, atol=atol)
     norm = torch.linalg.vector_norm(x, dim=dim)
     return (norm <= 1) | torch.isclose(
         norm,
@@ -362,10 +369,11 @@ def is_unit_cube_vector(
     /,
     *,
     dim: int = -1,
-    rtol: float = RTOL,
-    atol: float = ATOL,
+    rtol: float | None = None,
+    atol: float | None = None,
 ) -> Tensor:
     r"""Check whether the given tensor lies in the ℓ∞ unit ball."""
+    rtol, atol = Tolerance.infer(x, rtol=rtol, atol=atol)
     abs_x = x.abs()
     return (
         (abs_x <= 1)
@@ -384,10 +392,11 @@ def is_unit_l1_ball_vector(
     /,
     *,
     dim: int = -1,
-    rtol: float = RTOL,
-    atol: float = ATOL,
+    rtol: float | None = None,
+    atol: float | None = None,
 ) -> Tensor:
     r"""Check whether the given tensor has ℓ¹ norm at most one."""
+    rtol, atol = Tolerance.infer(x, rtol=rtol, atol=atol)
     norm = torch.linalg.vector_norm(x, ord=1, dim=dim)
     return (norm <= 1) | torch.isclose(
         norm,
@@ -403,10 +412,11 @@ def is_unit_l1_sphere_vector(
     /,
     *,
     dim: int = -1,
-    rtol: float = RTOL,
-    atol: float = ATOL,
+    rtol: float | None = None,
+    atol: float | None = None,
 ) -> Tensor:
     r"""Check whether the given tensor has ℓ¹ norm equal to one."""
+    rtol, atol = Tolerance.infer(x, rtol=rtol, atol=atol)
     return torch.isclose(
         torch.linalg.vector_norm(x, ord=1, dim=dim),
         torch.ones((), dtype=x.dtype, device=x.device),

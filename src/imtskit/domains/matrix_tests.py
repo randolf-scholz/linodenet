@@ -74,7 +74,7 @@ from torch import Tensor
 
 from signatures import signature
 
-from .base import ATOL, RTOL
+from .base import Tolerance
 
 
 def _matrix_batch_shape(x: Tensor, dim: tuple[int, int], /) -> tuple[int, ...]:
@@ -114,8 +114,8 @@ class MatrixTest(Protocol):
         /,
         *,
         dim: tuple[int, int] = (-2, -1),
-        rtol: float = RTOL,
-        atol: float = ATOL,
+        rtol: float | None = None,
+        atol: float | None = None,
     ) -> Tensor:
         r"""Check a matrix property for each matrix in a batch.
 
@@ -139,10 +139,11 @@ def is_low_rank(
     shape: tuple[int, int] | None = None,
     *,
     dim: tuple[int, int] = (-2, -1),
-    rtol: float = RTOL,
-    atol: float = ATOL,
+    rtol: float | None = None,
+    atol: float | None = None,
 ) -> Tensor:
     r"""Check whether the given tensor is low-rank."""
+    rtol, atol = Tolerance.infer(x, rtol=rtol, atol=atol)
     if shape is not None and not _has_shape(x, shape, dim):
         return _full_false(x, dim)
     # move target dims to -1 and -2
@@ -175,10 +176,11 @@ def is_rank_one(
     shape: tuple[int, int] | None = None,
     *,
     dim: tuple[int, int] = (-2, -1),
-    rtol: float = RTOL,
-    atol: float = ATOL,
+    rtol: float | None = None,
+    atol: float | None = None,
 ) -> Tensor:
     r"""Check whether the given tensor is rank-1."""
+    rtol, atol = Tolerance.infer(x, rtol=rtol, atol=atol)
     if shape is not None and not _has_shape(x, shape, dim):
         return _full_false(x, dim)
     # move target dims to -1 and -2
@@ -195,10 +197,11 @@ def is_low_rank_square(
     size: int | None = None,
     *,
     dim: tuple[int, int] = (-2, -1),
-    rtol: float = RTOL,
-    atol: float = ATOL,
+    rtol: float | None = None,
+    atol: float | None = None,
 ) -> Tensor:
     r"""Check whether the given tensor is square with rank at most `rank`."""
+    rtol, atol = Tolerance.infer(x, rtol=rtol, atol=atol)
     if size is not None and not _has_size(x, size, dim):
         return _full_false(x, dim)
 
@@ -218,10 +221,11 @@ def is_low_rank_symmetric(
     size: int | None = None,
     *,
     dim: tuple[int, int] = (-2, -1),
-    rtol: float = RTOL,
-    atol: float = ATOL,
+    rtol: float | None = None,
+    atol: float | None = None,
 ) -> Tensor:
     r"""Check whether the given tensor is symmetric with rank at most `2 * rank`."""
+    rtol, atol = Tolerance.infer(x, rtol=rtol, atol=atol)
     if size is not None and not _has_size(x, size, dim):
         return _full_false(x, dim)
 
@@ -242,10 +246,11 @@ def is_low_rank_skew_symmetric(
     size: int | None = None,
     *,
     dim: tuple[int, int] = (-2, -1),
-    rtol: float = RTOL,
-    atol: float = ATOL,
+    rtol: float | None = None,
+    atol: float | None = None,
 ) -> Tensor:
     r"""Check whether the tensor is skew-symmetric with rank at most `2 * rank`."""
+    rtol, atol = Tolerance.infer(x, rtol=rtol, atol=atol)
     if size is not None and not _has_size(x, size, dim):
         return _full_false(x, dim)
 
@@ -325,22 +330,25 @@ def is_identity(
     size: int | None = None,
     *,
     dim: tuple[int, int] = (-2, -1),
-    rtol: float = RTOL,
-    atol: float = ATOL,
+    rtol: float | None = None,
+    atol: float | None = None,
 ) -> Tensor:
-    r"""Check whether the given tensor is the identity."""
+    r"""Check whether the given tensor is the identity.
+
+    Integral and boolean tensors are compared exactly, ignoring tolerances.
+    """
     if size is not None and not _has_size(x, size, dim):
         return _full_false(x, dim)
     x = x.movedim(dim, (-2, -1))
     if x.shape[-2] != x.shape[-1]:
         return torch.zeros(x.shape[:-2], dtype=torch.bool, device=x.device)
 
-    return torch.isclose(
-        x,
-        torch.eye(x.shape[-1], dtype=x.dtype, device=x.device),
-        rtol=rtol,
-        atol=atol,
-    ).all(dim=(-2, -1))
+    eye = torch.eye(x.shape[-1], dtype=x.dtype, device=x.device)
+    if not (x.is_floating_point() or x.is_complex()):
+        return (x == eye).all(dim=(-2, -1))
+
+    rtol, atol = Tolerance.infer(x, rtol=rtol, atol=atol)
+    return torch.isclose(x, eye, rtol=rtol, atol=atol).all(dim=(-2, -1))
 
 
 @signature("(..., m, n) -> bool[(...)]")
@@ -416,10 +424,11 @@ def is_symmetric(
     size: int | None = None,
     *,
     dim: tuple[int, int] = (-2, -1),
-    rtol: float = RTOL,
-    atol: float = ATOL,
+    rtol: float | None = None,
+    atol: float | None = None,
 ) -> Tensor:
     r"""Check whether the given tensor is symmetric."""
+    rtol, atol = Tolerance.infer(x, rtol=rtol, atol=atol)
     if size is not None and not _has_size(x, size, dim):
         return _full_false(x, dim)
     return torch.isclose(
@@ -437,10 +446,11 @@ def is_skew_symmetric(
     size: int | None = None,
     *,
     dim: tuple[int, int] = (-2, -1),
-    rtol: float = RTOL,
-    atol: float = ATOL,
+    rtol: float | None = None,
+    atol: float | None = None,
 ) -> Tensor:
     r"""Check whether the given tensor is skew-symmetric."""
+    rtol, atol = Tolerance.infer(x, rtol=rtol, atol=atol)
     if size is not None and not _has_size(x, size, dim):
         return _full_false(x, dim)
     return torch.isclose(x, -x.swapaxes(*dim), rtol=rtol, atol=atol).all(dim=dim)
@@ -453,10 +463,11 @@ def is_orthogonal(
     size: int | None = None,
     *,
     dim: tuple[int, int] = (-2, -1),
-    rtol: float = RTOL,
-    atol: float = ATOL,
+    rtol: float | None = None,
+    atol: float | None = None,
 ) -> Tensor:
     r"""Check whether the given tensor is orthogonal."""
+    rtol, atol = Tolerance.infer(x, rtol=rtol, atol=atol)
     if size is not None and not _has_size(x, size, dim):
         return _full_false(x, dim)
     return torch.isclose(
@@ -474,10 +485,11 @@ def is_column_orthogonal(
     shape: tuple[int, int] | None = None,
     *,
     dim: tuple[int, int] = (-2, -1),
-    rtol: float = RTOL,
-    atol: float = ATOL,
+    rtol: float | None = None,
+    atol: float | None = None,
 ) -> Tensor:
     r"""Check whether the given tensor has orthonormal columns."""
+    rtol, atol = Tolerance.infer(x, rtol=rtol, atol=atol)
     if shape is not None and not _has_shape(x, shape, dim):
         return _full_false(x, dim)
 
@@ -497,10 +509,11 @@ def is_row_orthogonal(
     shape: tuple[int, int] | None = None,
     *,
     dim: tuple[int, int] = (-2, -1),
-    rtol: float = RTOL,
-    atol: float = ATOL,
+    rtol: float | None = None,
+    atol: float | None = None,
 ) -> Tensor:
     r"""Check whether the given tensor has orthonormal rows."""
+    rtol, atol = Tolerance.infer(x, rtol=rtol, atol=atol)
     if shape is not None and not _has_shape(x, shape, dim):
         return _full_false(x, dim)
 
@@ -520,10 +533,11 @@ def is_row_stochastic(
     shape: tuple[int, int] | None = None,
     *,
     dim: tuple[int, int] = (-2, -1),
-    rtol: float = RTOL,
-    atol: float = ATOL,
+    rtol: float | None = None,
+    atol: float | None = None,
 ) -> Tensor:
     r"""Check whether rows are nonnegative and sum to one."""
+    rtol, atol = Tolerance.infer(x, rtol=rtol, atol=atol)
     if shape is not None and not _has_shape(x, shape, dim):
         return _full_false(x, dim)
 
@@ -541,10 +555,11 @@ def is_row_centered(
     shape: tuple[int, int] | None = None,
     *,
     dim: tuple[int, int] = (-2, -1),
-    rtol: float = RTOL,
-    atol: float = ATOL,
+    rtol: float | None = None,
+    atol: float | None = None,
 ) -> Tensor:
     r"""Check whether rows sum to zero."""
+    rtol, atol = Tolerance.infer(x, rtol=rtol, atol=atol)
     if shape is not None and not _has_shape(x, shape, dim):
         return _full_false(x, dim)
 
@@ -561,10 +576,11 @@ def is_column_stochastic(
     shape: tuple[int, int] | None = None,
     *,
     dim: tuple[int, int] = (-2, -1),
-    rtol: float = RTOL,
-    atol: float = ATOL,
+    rtol: float | None = None,
+    atol: float | None = None,
 ) -> Tensor:
     r"""Check whether columns are nonnegative and sum to one."""
+    rtol, atol = Tolerance.infer(x, rtol=rtol, atol=atol)
     if shape is not None and not _has_shape(x, shape, dim):
         return _full_false(x, dim)
 
@@ -582,10 +598,11 @@ def is_column_centered(
     shape: tuple[int, int] | None = None,
     *,
     dim: tuple[int, int] = (-2, -1),
-    rtol: float = RTOL,
-    atol: float = ATOL,
+    rtol: float | None = None,
+    atol: float | None = None,
 ) -> Tensor:
     r"""Check whether columns sum to zero."""
+    rtol, atol = Tolerance.infer(x, rtol=rtol, atol=atol)
     if shape is not None and not _has_shape(x, shape, dim):
         return _full_false(x, dim)
 
@@ -602,10 +619,11 @@ def is_doubly_centered(
     shape: tuple[int, int] | None = None,
     *,
     dim: tuple[int, int] = (-2, -1),
-    rtol: float = RTOL,
-    atol: float = ATOL,
+    rtol: float | None = None,
+    atol: float | None = None,
 ) -> Tensor:
     r"""Check whether both rows and columns sum to zero."""
+    rtol, atol = Tolerance.infer(x, rtol=rtol, atol=atol)
     if shape is not None and not _has_shape(x, shape, dim):
         return _full_false(x, dim)
     return is_row_centered(x, dim=dim, rtol=rtol, atol=atol) & is_column_centered(
@@ -620,10 +638,11 @@ def is_doubly_stochastic(
     size: int | None = None,
     *,
     dim: tuple[int, int] = (-2, -1),
-    rtol: float = RTOL,
-    atol: float = ATOL,
+    rtol: float | None = None,
+    atol: float | None = None,
 ) -> Tensor:
     r"""Check whether the matrix is square, row-stochastic, and column-stochastic."""
+    rtol, atol = Tolerance.infer(x, rtol=rtol, atol=atol)
     if size is not None and not _has_size(x, size, dim):
         return _full_false(x, dim)
     return (
@@ -640,10 +659,24 @@ def is_permutation(
     size: int | None = None,
     *,
     dim: tuple[int, int] = (-2, -1),
-    rtol: float = RTOL,
-    atol: float = ATOL,
+    rtol: float | None = None,
+    atol: float | None = None,
 ) -> Tensor:
-    r"""Check whether the given tensor is a permutation matrix."""
+    r"""Check whether the given tensor is a permutation matrix.
+
+    Integral and boolean tensors are checked exactly, ignoring tolerances.
+    """
+    if not (x.is_floating_point() or x.is_complex()):
+        if size is not None and not _has_size(x, size, dim):
+            return _full_false(x, dim)
+        x = x.movedim(dim, (-2, -1))
+        return (
+            is_square(x)
+            & is_boolean(x)
+            & (x.sum(dim=-1) == 1).all(dim=-1)
+            & (x.sum(dim=-2) == 1).all(dim=-1)
+        )
+    rtol, atol = Tolerance.infer(x, rtol=rtol, atol=atol)
     if size is not None and not _has_size(x, size, dim):
         return _full_false(x, dim)
     return is_doubly_stochastic(x, dim=dim, rtol=rtol, atol=atol) & is_boolean(
@@ -658,10 +691,11 @@ def is_left_invertible(
     shape: tuple[int, int] | None = None,
     *,
     dim: tuple[int, int] = (-2, -1),
-    rtol: float = RTOL,
-    atol: float = ATOL,
+    rtol: float | None = None,
+    atol: float | None = None,
 ) -> Tensor:
     r"""Check whether the given tensor has full column rank."""
+    rtol, atol = Tolerance.infer(x, rtol=rtol, atol=atol)
     if shape is not None and not _has_shape(x, shape, dim):
         return _full_false(x, dim)
 
@@ -680,10 +714,11 @@ def is_right_invertible(
     shape: tuple[int, int] | None = None,
     *,
     dim: tuple[int, int] = (-2, -1),
-    rtol: float = RTOL,
-    atol: float = ATOL,
+    rtol: float | None = None,
+    atol: float | None = None,
 ) -> Tensor:
     r"""Check whether the given tensor has full row rank."""
+    rtol, atol = Tolerance.infer(x, rtol=rtol, atol=atol)
     if shape is not None and not _has_shape(x, shape, dim):
         return _full_false(x, dim)
 
@@ -702,10 +737,11 @@ def is_special_orthogonal(
     size: int | None = None,
     *,
     dim: tuple[int, int] = (-2, -1),
-    rtol: float = RTOL,
-    atol: float = ATOL,
+    rtol: float | None = None,
+    atol: float | None = None,
 ) -> Tensor:
     r"""Check whether the given tensor is special orthogonal."""
+    rtol, atol = Tolerance.infer(x, rtol=rtol, atol=atol)
     if size is not None and not _has_size(x, size, dim):
         return _full_false(x, dim)
     x = x.movedim(dim, (-2, -1))
@@ -726,10 +762,11 @@ def is_negative_diagonal(
     size: int | None = None,
     *,
     dim: tuple[int, int] = (-2, -1),
-    rtol: float = RTOL,
-    atol: float = ATOL,
+    rtol: float | None = None,
+    atol: float | None = None,
 ) -> Tensor:
     r"""Check whether the given tensor is diagonal with strictly negative diagonal."""
+    rtol, atol = Tolerance.infer(x, rtol=rtol, atol=atol)
     if size is not None and not _has_size(x, size, dim):
         return _full_false(x, dim)
 
@@ -750,10 +787,11 @@ def is_cholesky_factor(
     size: int | None = None,
     *,
     dim: tuple[int, int] = (-2, -1),
-    rtol: float = RTOL,
-    atol: float = ATOL,
+    rtol: float | None = None,
+    atol: float | None = None,
 ) -> Tensor:
     r"""Check whether the given tensor is lower triangular with positive diagonal."""
+    rtol, atol = Tolerance.infer(x, rtol=rtol, atol=atol)
     if size is not None and not _has_size(x, size, dim):
         return _full_false(x, dim)
 
@@ -774,10 +812,11 @@ def is_positive_diagonal(
     size: int | None = None,
     *,
     dim: tuple[int, int] = (-2, -1),
-    rtol: float = RTOL,
-    atol: float = ATOL,
+    rtol: float | None = None,
+    atol: float | None = None,
 ) -> Tensor:
     r"""Check whether the given tensor is diagonal with strictly positive diagonal."""
+    rtol, atol = Tolerance.infer(x, rtol=rtol, atol=atol)
     if size is not None and not _has_size(x, size, dim):
         return _full_false(x, dim)
 
@@ -798,10 +837,11 @@ def is_positive_definite(
     size: int | None = None,
     *,
     dim: tuple[int, int] = (-2, -1),
-    rtol: float = RTOL,
-    atol: float = ATOL,
+    rtol: float | None = None,
+    atol: float | None = None,
 ) -> Tensor:
     r"""Check whether the given tensor is symmetric positive definite."""
+    rtol, atol = Tolerance.infer(x, rtol=rtol, atol=atol)
     if size is not None and not _has_size(x, size, dim):
         return _full_false(x, dim)
 
@@ -821,10 +861,11 @@ def is_positive_scalar_matrix(
     size: int | None = None,
     *,
     dim: tuple[int, int] = (-2, -1),
-    rtol: float = RTOL,
-    atol: float = ATOL,
+    rtol: float | None = None,
+    atol: float | None = None,
 ) -> Tensor:
     r"""Check whether the given tensor equals $σI$ for some scalar $σ > 0$."""
+    rtol, atol = Tolerance.infer(x, rtol=rtol, atol=atol)
     if size is not None and not _has_size(x, size, dim):
         return _full_false(x, dim)
 
@@ -854,10 +895,11 @@ def is_positive_semidefinite(
     size: int | None = None,
     *,
     dim: tuple[int, int] = (-2, -1),
-    rtol: float = RTOL,
-    atol: float = ATOL,
+    rtol: float | None = None,
+    atol: float | None = None,
 ) -> Tensor:
     r"""Check whether the given tensor is symmetric positive semidefinite."""
+    rtol, atol = Tolerance.infer(x, rtol=rtol, atol=atol)
     if size is not None and not _has_size(x, size, dim):
         return _full_false(x, dim)
 
@@ -877,10 +919,11 @@ def is_negative_definite(
     size: int | None = None,
     *,
     dim: tuple[int, int] = (-2, -1),
-    rtol: float = RTOL,
-    atol: float = ATOL,
+    rtol: float | None = None,
+    atol: float | None = None,
 ) -> Tensor:
     r"""Check whether the given tensor is symmetric negative definite."""
+    rtol, atol = Tolerance.infer(x, rtol=rtol, atol=atol)
     if size is not None and not _has_size(x, size, dim):
         return _full_false(x, dim)
 
@@ -900,10 +943,11 @@ def is_negative_semidefinite(
     size: int | None = None,
     *,
     dim: tuple[int, int] = (-2, -1),
-    rtol: float = RTOL,
-    atol: float = ATOL,
+    rtol: float | None = None,
+    atol: float | None = None,
 ) -> Tensor:
     r"""Check whether the given tensor is symmetric negative semidefinite."""
+    rtol, atol = Tolerance.infer(x, rtol=rtol, atol=atol)
     if size is not None and not _has_size(x, size, dim):
         return _full_false(x, dim)
 
@@ -923,8 +967,8 @@ def is_traceless(
     size: int | None = None,
     *,
     dim: tuple[int, int] = (-2, -1),
-    rtol: float = RTOL,
-    atol: float = ATOL,
+    rtol: float | None = None,
+    atol: float | None = None,
 ) -> Tensor:
     r"""Check whether the trace of the given tensor is zero.
 
@@ -939,6 +983,7 @@ def is_traceless(
         Here $λᵢ$ are the eigenvalues counted with multiplicity, and $P$ and
         $Q$ are square matrices of the same size as $A$.
     """
+    rtol, atol = Tolerance.infer(x, rtol=rtol, atol=atol)
     if size is not None and not _has_size(x, size, dim):
         return _full_false(x, dim)
     return torch.isclose(
@@ -956,10 +1001,11 @@ def is_normal(
     size: int | None = None,
     *,
     dim: tuple[int, int] = (-2, -1),
-    rtol: float = RTOL,
-    atol: float = ATOL,
+    rtol: float | None = None,
+    atol: float | None = None,
 ) -> Tensor:
     r"""Check whether the given tensor is normal."""
+    rtol, atol = Tolerance.infer(x, rtol=rtol, atol=atol)
     if size is not None and not _has_size(x, size, dim):
         return _full_false(x, dim)
     result = torch.isclose(
@@ -975,10 +1021,11 @@ def is_symplectic(
     size: int | None = None,
     *,
     dim: tuple[int, int] = (-2, -1),
-    rtol: float = RTOL,
-    atol: float = ATOL,
+    rtol: float | None = None,
+    atol: float | None = None,
 ) -> Tensor:
     r"""Check whether the given tensor is symplectic."""
+    rtol, atol = Tolerance.infer(x, rtol=rtol, atol=atol)
     if size is not None and not _has_size(x, size, dim):
         return _full_false(x, dim)
 
@@ -1003,10 +1050,11 @@ def is_hamiltonian(
     size: int | None = None,
     *,
     dim: tuple[int, int] = (-2, -1),
-    rtol: float = RTOL,
-    atol: float = ATOL,
+    rtol: float | None = None,
+    atol: float | None = None,
 ) -> Tensor:
     r"""Check whether the given tensor is Hamiltonian."""
+    rtol, atol = Tolerance.infer(x, rtol=rtol, atol=atol)
     if size is not None and not _has_size(x, size, dim):
         return _full_false(x, dim)
 
@@ -1163,10 +1211,11 @@ def is_toeplitz(
     shape: tuple[int, int] | None = None,
     *,
     dim: tuple[int, int] = (-2, -1),
-    rtol: float = RTOL,
-    atol: float = ATOL,
+    rtol: float | None = None,
+    atol: float | None = None,
 ) -> Tensor:
     r"""Check whether the given tensor is constant along diagonals."""
+    rtol, atol = Tolerance.infer(x, rtol=rtol, atol=atol)
     if shape is not None and not _has_shape(x, shape, dim):
         return _full_false(x, dim)
 
@@ -1183,10 +1232,11 @@ def is_circulant(
     size: int | None = None,
     *,
     dim: tuple[int, int] = (-2, -1),
-    rtol: float = RTOL,
-    atol: float = ATOL,
+    rtol: float | None = None,
+    atol: float | None = None,
 ) -> Tensor:
     r"""Check whether the given tensor is circulant."""
+    rtol, atol = Tolerance.infer(x, rtol=rtol, atol=atol)
     if size is not None and not _has_size(x, size, dim):
         return _full_false(x, dim)
 
@@ -1252,10 +1302,11 @@ def is_projection(
     size: int | None = None,
     *,
     dim: tuple[int, int] = (-2, -1),
-    rtol: float = RTOL,
-    atol: float = ATOL,
+    rtol: float | None = None,
+    atol: float | None = None,
 ) -> Tensor:
     r"""Check whether the given tensor is idempotent."""
+    rtol, atol = Tolerance.infer(x, rtol=rtol, atol=atol)
     if size is not None and not _has_size(x, size, dim):
         return _full_false(x, dim)
 
@@ -1272,10 +1323,11 @@ def is_orthogonal_projection(
     size: int | None = None,
     *,
     dim: tuple[int, int] = (-2, -1),
-    rtol: float = RTOL,
-    atol: float = ATOL,
+    rtol: float | None = None,
+    atol: float | None = None,
 ) -> Tensor:
     r"""Check whether the given tensor is a symmetric projection."""
+    rtol, atol = Tolerance.infer(x, rtol=rtol, atol=atol)
     if size is not None and not _has_size(x, size, dim):
         return _full_false(x, dim)
     return is_projection(x, dim=dim, rtol=rtol, atol=atol) & is_symmetric(
@@ -1290,8 +1342,8 @@ def is_spectrally_normalized(
     shape: tuple[int, int] | None = None,
     *,
     dim: tuple[int, int] = (-2, -1),
-    rtol: float = RTOL,
-    atol: float = ATOL,
+    rtol: float | None = None,
+    atol: float | None = None,
 ) -> Tensor:
     r"""Check whether the given tensor has approximately unit spectral norm.
 
@@ -1299,6 +1351,7 @@ def is_spectrally_normalized(
 
     where $r$ is `rtol` and $a$ is `atol`.
     """
+    rtol, atol = Tolerance.infer(x, rtol=rtol, atol=atol)
     if shape is not None and not _has_shape(x, shape, dim):
         return _full_false(x, dim)
     sigma = torch.linalg.matrix_norm(x, ord=2, dim=dim)
@@ -1337,8 +1390,8 @@ def is_contraction(
     shape: tuple[int, int] | None = None,
     *,
     dim: tuple[int, int] = (-2, -1),
-    rtol: float = RTOL,
-    atol: float = ATOL,
+    rtol: float | None = None,
+    atol: float | None = None,
 ) -> Tensor:
     r"""Check whether the given tensor is a contraction.
 
@@ -1350,6 +1403,7 @@ def is_contraction(
         The upper bound is inclusive, so matrices with unit spectral norm
         may pass when the tolerance-adjusted bound reaches one.
     """
+    rtol, atol = Tolerance.infer(x, rtol=rtol, atol=atol)
     if shape is not None and not _has_shape(x, shape, dim):
         return _full_false(x, dim)
     sigma = torch.linalg.matrix_norm(x, ord=2, dim=dim)
@@ -1366,8 +1420,8 @@ def is_diagonally_dominant(
     *,
     strict: bool = False,
     dim: tuple[int, int] = (-2, -1),
-    rtol: float = RTOL,
-    atol: float = ATOL,
+    rtol: float | None = None,
+    atol: float | None = None,
 ) -> Tensor:
     r"""Check whether the given matrix is diagonally dominant.
 
@@ -1388,6 +1442,7 @@ def is_diagonally_dominant(
         ValueError: If the selected matrix dimensions are not square and
             the matrix was not already rejected by the optional `size` check.
     """
+    rtol, atol = Tolerance.infer(x, rtol=rtol, atol=atol)
     if size is not None and not _has_size(x, size, dim):
         return _full_false(x, dim)
 
@@ -1410,8 +1465,8 @@ def is_forward_stable(
     /,
     *,
     dim: tuple[int, int] = (-2, -1),
-    rtol: float = RTOL,
-    atol: float = ATOL,
+    rtol: float | None = None,
+    atol: float | None = None,
 ) -> Tensor:
     r"""Check whether the given matrix is forward stable.
 
@@ -1420,6 +1475,7 @@ def is_forward_stable(
         empirical mean of all entries is close to zero and their sample
         standard deviation is close to $1/n$, using `rtol` and `atol`.
     """
+    rtol, atol = Tolerance.infer(x, rtol=rtol, atol=atol)
     num = x.shape[dim[-1]]
     mean = x.mean(dim=dim)
     stdv = x.std(dim=dim)
@@ -1436,8 +1492,8 @@ def is_backward_stable(
     /,
     *,
     dim: tuple[int, int] = (-2, -1),
-    rtol: float = RTOL,
-    atol: float = ATOL,
+    rtol: float | None = None,
+    atol: float | None = None,
 ) -> Tensor:
     r"""Check whether the given matrix is backward stable.
 
@@ -1446,6 +1502,7 @@ def is_backward_stable(
         empirical mean of all entries is close to zero and their sample
         standard deviation is close to $1/m$, using `rtol` and `atol`.
     """
+    rtol, atol = Tolerance.infer(x, rtol=rtol, atol=atol)
     return is_forward_stable(x.swapaxes(*dim), dim=dim, rtol=rtol, atol=atol)
 
 

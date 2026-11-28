@@ -23,7 +23,7 @@ from torch import Tensor
 
 from signatures import signature
 
-from .base import ATOL, RTOL
+from .base import Tolerance
 
 
 class TensorTest(Protocol):
@@ -36,8 +36,8 @@ class TensorTest(Protocol):
         /,
         *,
         shape: tuple[int, ...] | None = None,
-        rtol: float = RTOL,
-        atol: float = ATOL,
+        rtol: float | None = None,
+        atol: float | None = None,
     ) -> Tensor: ...
 
 
@@ -185,10 +185,11 @@ def is_nonzero_tensor(
     /,
     *,
     shape: tuple[int, ...] | None = None,
-    rtol: float = RTOL,
-    atol: float = ATOL,
+    rtol: float | None = None,
+    atol: float | None = None,
 ) -> Tensor:
     r"""Check whether the given tensor is not identically zero."""
+    rtol, atol = Tolerance.infer(x, rtol=rtol, atol=atol)
     shape_ok = is_tensor(x, shape=shape)
     nonzero = ~torch.isclose(
         x,

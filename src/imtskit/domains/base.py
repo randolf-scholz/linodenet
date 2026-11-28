@@ -33,6 +33,7 @@ from typing import (
     Any,
     ClassVar,
     Final,
+    NamedTuple,
     Protocol,
     Self,
     _ProtocolMeta,
@@ -823,7 +824,7 @@ class PosetEnum(Enum, metaclass=_PosetType):
     @property
     def factorizations(self) -> frozenset[Meet[Self]]:  # type: ignore
         return frozenset(
-            Meet(factors)  # type: ignore
+            Meet(factors)  # pyrefly: ignore[bad-argument-type]
             for node, factors in self._parse_known_meets()
             if node is self
         )
@@ -906,20 +907,12 @@ class TensorDomain(Domain, Protocol):
         return Join({self, other})
 
 
-ATOL: Final[float] = 1e-6
-r"""Default absolute tolerance for numerical comparisons."""
-
-RTOL: Final[float] = 1e-6
-r"""Default relative tolerance for numerical comparisons."""
-
-
 @final
-@dataclass(frozen=True, slots=True, kw_only=True)
-class Tolerance:
+class Tolerance(NamedTuple):
     r"""Immutable absolute and relative tolerances for numerical comparisons.
 
-    Parameters are keyword-only to prevent accidental interchange. Use `infer`
-    to select dtype-dependent defaults or resolve explicit tolerances.
+    Fields follow the order `(rtol, atol)` when unpacked. Use `infer` to select
+    dtype-dependent defaults or resolve explicit tolerances.
 
     Attributes:
         atol: Absolute error allowance, in the units of the compared values.
@@ -931,7 +924,8 @@ class Tolerance:
 
     # Adapted from torch.testing._comparison (PyTorch).
     # https://github.com/pytorch/pytorch/blob/main/torch/testing/_comparison.py
-    DEFAULTS: ClassVar[Final[Mapping[torch.dtype, Tolerance]]] = {}
+    # noinspection named-tuple
+    DEFAULTS = dict[torch.dtype, "Tolerance"]()  # ruff: ignore[RUF012]
     r"""Default tolerances by dtype, adapted from PyTorch's testing utilities.
 
     Complex dtypes use the tolerances of their real component dtype. Quantized
@@ -941,12 +935,12 @@ class Tolerance:
     selecting defaults; explicitly supplied tolerances bypass this lookup.
     """
 
-    atol: float
     rtol: float
+    atol: float
 
     @staticmethod
     def infer(
-        *inputs: torch.Tensor | torch.dtype,
+        *inputs: Tensor | torch.dtype,
         rtol: float | None = None,
         atol: float | None = None,
     ) -> Tolerance:
@@ -985,7 +979,7 @@ class Tolerance:
                     match arg:
                         case Tensor(dtype=dtype) | (torch.dtype() as dtype):
                             # do not use .get to protect against missing keys like float8
-                            default = Tolerance.DEFAULTS[dtype]
+                            default = Tolerance.DEFAULTS[dtype]  # pyrefly: ignore[bad-index]
                             atol = max(atol, default.atol)
                             rtol = max(rtol, default.rtol)
                         case _:
@@ -1002,10 +996,10 @@ class Tolerance:
                 )
 
             case _:
-                return Tolerance(rtol=float(rtol), atol=float(atol))
+                return Tolerance(rtol=float(rtol), atol=float(atol))  # pyrefly: ignore[bad-argument-type]
 
 
-Tolerance.DEFAULTS |= {  # type: ignore
+Tolerance.DEFAULTS |= {
     torch.float16:    Tolerance(rtol=0.001,  atol=1e-5),
     torch.bfloat16:   Tolerance(rtol=0.016,  atol=1e-5),
     torch.float32:    Tolerance(rtol=1.3e-6, atol=1e-5),

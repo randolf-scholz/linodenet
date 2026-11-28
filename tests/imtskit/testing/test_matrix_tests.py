@@ -4,6 +4,7 @@ import pytest
 import torch
 
 from imtskit.domains.matrix_tests import (
+    MatrixTest,
     is_banded,
     is_block_diagonal,
     is_boolean,
@@ -83,6 +84,36 @@ def test_spectrally_normalized_default_tolerances_allow_rounding() -> None:
         is_spectrally_normalized(x[:, None, None]),
         torch.tensor([True, True, False, False]),
     )
+
+
+@pytest.mark.parametrize("check", [is_identity, is_symmetric, is_orthogonal_projection])
+@pytest.mark.parametrize("dtype", [torch.float32, torch.float64])
+def test_matrix_checks_infer_tolerances(check: MatrixTest, dtype: torch.dtype) -> None:
+    r"""Resolve defaults from dtype while preserving explicit exact comparisons."""
+    x = torch.eye(2, dtype=dtype)
+    x[0, 1] = 5e-6
+
+    assert check(x).item() == (dtype == torch.float32)
+    assert not check(x, rtol=0.0, atol=0.0).item()
+    assert check(x, rtol=0.0, atol=1e-4).item()
+    with pytest.raises(ValueError, match="Both 'rtol' and 'atol'"):
+        check(x, atol=1e-4)
+
+
+@pytest.mark.parametrize("dtype", [torch.bool, torch.uint8, torch.int32, torch.int64])
+@pytest.mark.parametrize("dim", [(-2, -1), (0, 2)])
+@pytest.mark.parametrize("check", [is_identity, is_permutation])
+def test_integral_matrix_checks_are_exact(
+    check: MatrixTest, dtype: torch.dtype, dim: tuple[int, int]
+) -> None:
+    r"""Integral checks ignore tolerances and preserve matrix batch dimensions."""
+    x = torch.eye(2, dtype=dtype).repeat(2, 1, 1)
+    x[1, 0, 1] = 1
+    x = x.movedim((-2, -1), dim)
+    expected = torch.tensor([True, False])
+
+    assert torch.equal(check(x, dim=dim), expected)
+    assert torch.equal(check(x, dim=dim, atol=10.0, rtol=10.0), expected)
 
 
 def test_square_matrix_tests_return_false_for_size_mismatch() -> None:
