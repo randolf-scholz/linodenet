@@ -2,24 +2,15 @@ r"""Constants used throughout the library."""
 
 __all__ = [
     # Constants
-    "__version__",
     "ATOL",
     "EPS",
     "RTOL",
 ]
 
 
-from importlib import metadata
 from typing import Final
 
 import torch
-
-__version__: Final[str] = "0.5.2"
-r"""The version number of the package."""
-
-if metadata.version(__package__ or __name__) != __version__:
-    raise ValueError(f"pyproject.toml version does not match {__version__=!r}")
-
 
 ATOL: Final[float] = 1e-6
 r"""Default absolute tolerance for numerical comparisons."""

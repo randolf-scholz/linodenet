@@ -30,6 +30,7 @@ __all__ = [
     "utils",
 ]
 
+
 lazy from . import (
     constants,
     distributions,
@@ -49,7 +50,6 @@ lazy from . import (
     types,
     utils,
 )
-lazy from .constants import __version__
 lazy from .mappings import (
     bijections,
     embeddings,
@@ -58,3 +58,6 @@ lazy from .mappings import (
     transforms,
 )
 lazy from .state_update import imputation
+
+__version__: str = "0.5.2"
+r"""The version number of the package."""
