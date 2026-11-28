@@ -13,6 +13,7 @@ __all__ = [
     "VectorDomain",
     "MatrixDomain",
     "TensorDomain",
+    "Tolerance",
 ]
 
 from abc import abstractmethod
@@ -35,6 +36,7 @@ from typing import (
     Protocol,
     Self,
     _ProtocolMeta,
+    final,
     runtime_checkable,
 )
 
@@ -910,16 +912,113 @@ r"""Default absolute tolerance for numerical comparisons."""
 RTOL: Final[float] = 1e-6
 r"""Default relative tolerance for numerical comparisons."""
 
-EPS: Final[dict[torch.dtype, float]] = {
-    torch.bfloat16   : 2**-7,   # ~7.81e-3
-    torch.float16    : 2**-10,  # ~9.77e-4
-    torch.float32    : 2**-23,  # ~1.19e-7
-    torch.float64    : 2**-52,  # ~2.22e-16
-    torch.complex32  : 2**-10,  # ~9.77e-4
-    torch.complex64  : 2**-23,  # ~1.19e-7
-    torch.complex128 : 2**-52,  # ~2.22e-16
-}  # fmt: skip
-r"""Machine epsilon for the supported floating-point and complex dtypes.
 
-For complex dtypes, use the epsilon of the corresponding real component dtype.
-"""
+@final
+@dataclass(frozen=True, slots=True, kw_only=True)
+class Tolerance:
+    r"""Immutable absolute and relative tolerances for numerical comparisons.
+
+    Parameters are keyword-only to prevent accidental interchange. Use `infer`
+    to select dtype-dependent defaults or resolve explicit tolerances.
+
+    Attributes:
+        atol: Absolute error allowance, in the units of the compared values.
+        rtol: Dimensionless relative error allowance.
+
+    Note:
+        Construction does not validate that tolerances are finite or nonnegative.
+    """
+
+    # Adapted from torch.testing._comparison (PyTorch).
+    # https://github.com/pytorch/pytorch/blob/main/torch/testing/_comparison.py
+    DEFAULTS: ClassVar[Final[Mapping[torch.dtype, Tolerance]]] = {}
+    r"""Default tolerances by dtype, adapted from PyTorch's testing utilities.
+
+    Complex dtypes use the tolerances of their real component dtype. Quantized
+    dtypes use float32 tolerances because comparisons use dequantized values.
+    These are empirical testing defaults, not bounds on numerical roundoff.
+    Dtypes absent from this mapping cause `infer` to raise `KeyError` when
+    selecting defaults; explicitly supplied tolerances bypass this lookup.
+    """
+
+    atol: float
+    rtol: float
+
+    @staticmethod
+    def infer(
+        *inputs: torch.Tensor | torch.dtype,
+        rtol: float | None = None,
+        atol: float | None = None,
+    ) -> Tolerance:
+        r"""Resolve explicit tolerances or select defaults from the input dtypes.
+
+        Args:
+            *inputs: Tensors or dtypes used to select defaults from `DEFAULTS`.
+            rtol: Relative tolerance. Pass `None` together with `atol=None` to
+                select dtype-dependent defaults.
+            atol: Absolute tolerance. Must be specified together with `rtol`,
+                or both must be `None`.
+
+        Returns:
+            The supplied tolerances converted to floats, or the independent maxima
+            of the default absolute and relative tolerances across all inputs.
+            With no inputs and both tolerances set to `None`, returns zeros.
+            Explicit tolerances bypass input inspection and preserve explicit zeros.
+
+        Raises:
+            KeyError: An input dtype has no entry in `DEFAULTS` when selecting defaults.
+            TypeError: An input is neither a tensor nor a dtype when selecting defaults.
+            ValueError: Exactly one of `atol` and `rtol` is `None`.
+
+        Note:
+            Adapted from `torch.testing._comparison.get_tolerances` and
+            `default_tolerances`. Unlike PyTorch, empty inputs with automatic
+            tolerances return zeros, and a missing tolerance raises `ValueError`
+            directly rather than PyTorch's internal exception wrapper.
+        """
+        match atol, rtol:
+            # select coarsest default tolerances from the input dtypes
+            case None, None:
+                atol = 0.0
+                rtol = 0.0
+                for arg in inputs:
+                    match arg:
+                        case Tensor(dtype=dtype) | (torch.dtype() as dtype):
+                            # do not use .get to protect against missing keys like float8
+                            default = Tolerance.DEFAULTS[dtype]
+                            atol = max(atol, default.atol)
+                            rtol = max(rtol, default.rtol)
+                        case _:
+                            raise TypeError(
+                                f"Expected a torch.Tensor or a torch.dtype,"
+                                f" but got {type(arg)} instead."
+                            )
+                return Tolerance(rtol=rtol, atol=atol)
+
+            case _ if atol is None or rtol is None:
+                raise ValueError(
+                    f"Both 'rtol' and 'atol' must be either specified or omitted, "
+                    f"but got no {'rtol' if rtol is None else 'atol'}.",
+                )
+
+            case _:
+                return Tolerance(rtol=float(rtol), atol=float(atol))
+
+
+Tolerance.DEFAULTS |= {  # type: ignore
+    torch.float16:    Tolerance(rtol=0.001,  atol=1e-5),
+    torch.bfloat16:   Tolerance(rtol=0.016,  atol=1e-5),
+    torch.float32:    Tolerance(rtol=1.3e-6, atol=1e-5),
+    torch.float64:    Tolerance(rtol=1e-7,   atol=1e-7),
+    torch.complex32:  Tolerance(rtol=0.001,  atol=1e-5),
+    torch.complex64:  Tolerance(rtol=1.3e-6, atol=1e-5),
+    torch.complex128: Tolerance(rtol=1e-7,   atol=1e-7),
+    # The default tolerances of torch.float32 are used for quantized dtypes,
+    # because quantized tensors are compared in their dequantized and
+    # floating point representation.
+    torch.quint8:     Tolerance(rtol=1.3e-6, atol=1e-5),
+    torch.quint2x4:   Tolerance(rtol=1.3e-6, atol=1e-5),
+    torch.quint4x2:   Tolerance(rtol=1.3e-6, atol=1e-5),
+    torch.qint8:      Tolerance(rtol=1.3e-6, atol=1e-5),
+    torch.qint32:     Tolerance(rtol=1.3e-6, atol=1e-5),
+}  # fmt: skip
