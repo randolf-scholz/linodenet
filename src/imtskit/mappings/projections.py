@@ -39,7 +39,6 @@ import torch
 from torch import Tensor, nn
 
 import imtskit.mappings.functional as F
-from imtskit.constants import ATOL, RTOL
 from imtskit.domains import MatrixDomains, VectorDomains
 from imtskit.special import singular_triplet
 from signatures import signature
@@ -103,8 +102,8 @@ class LipschitzBounded(nn.Module, Projection):
         self,
         lipschitz_bound: float,
         *,
-        atol: float = ATOL,
-        rtol: float = RTOL,
+        atol: float = 1e-6,
+        rtol: float = 1e-5,
         maxiter: int | None = None,
     ) -> None:
         super().__init__()
@@ -177,7 +176,7 @@ class SpectrallyNormalized(LipschitzBounded):
     CODOMAIN: ClassVar[MatrixDomains] = MatrixDomains.SPECTRALLY_NORMALIZED
 
     def __init__(
-        self, atol: float = ATOL, rtol: float = RTOL, maxiter: int | None = None
+        self, atol: float = 1e-6, rtol: float = 1e-5, maxiter: int | None = None
     ) -> None:
         super().__init__(lipschitz_bound=1.0, atol=atol, rtol=rtol, maxiter=maxiter)
 
@@ -232,8 +231,8 @@ class Contraction(LipschitzBounded):
         self,
         lipschitz_bound: float,
         *,
-        atol: float = ATOL,
-        rtol: float = RTOL,
+        atol: float = 1e-6,
+        rtol: float = 1e-5,
         maxiter: int | None = None,
     ) -> None:
         if not 0 < lipschitz_bound < 1:

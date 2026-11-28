@@ -1,8 +1,6 @@
 r"""Checks for tensor standardization and module forward and backward stability."""
 
 __all__ = [
-    # ABCs & Protocols
-    "ModuleTest",
     # Functions
     "assert_backward_stable",
     "assert_forward_stable",
@@ -13,28 +11,12 @@ __all__ = [
 ]
 
 from collections.abc import Callable, Sequence
-from typing import Protocol, SupportsFloat
+from typing import SupportsFloat
 
 import torch
 from torch import Tensor, nn
 
-from imtskit.constants import ATOL, RTOL
 from signatures import signature
-
-
-class ModuleTest(Protocol):
-    r"""Protocol for callable module checks with relative and absolute tolerances."""
-
-    def __call__(
-        self,
-        module: nn.Module,
-        /,
-        *,
-        rtol: float = RTOL,
-        atol: float = ATOL,
-    ) -> bool:
-        r"""Return whether the module passes the check at the given tolerances."""
-        ...
 
 
 def get_output(func: Callable[..., Tensor], /, *inputs: Tensor) -> Tensor:
