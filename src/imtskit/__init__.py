@@ -24,7 +24,6 @@ __all__ = [
     "testing",
     "transforms",
     # Sub-Modules
-    "constants",
     "domains",
     "types",
     "utils",
@@ -32,7 +31,6 @@ __all__ = [
 
 
 lazy from . import (
-    constants,
     distributions,
     domains,
     forecasting,

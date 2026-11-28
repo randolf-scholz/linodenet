@@ -34,8 +34,9 @@ from typing import Concatenate, Protocol
 import torch
 from torch import Tensor
 
-from imtskit.constants import ATOL, RTOL
 from signatures import signature
+
+from .base import ATOL, RTOL
 
 
 class VectorTest(Protocol):

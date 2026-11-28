@@ -21,8 +21,9 @@ from typing import Concatenate, Protocol
 import torch
 from torch import Tensor
 
-from imtskit.constants import ATOL, RTOL
 from signatures import signature
+
+from .base import ATOL, RTOL
 
 
 class TensorTest(Protocol):
@@ -191,7 +192,7 @@ def is_nonzero_tensor(
     shape_ok = is_tensor(x, shape=shape)
     nonzero = ~torch.isclose(
         x,
-        torch.zeros((), dtype=x.dtype, device=x.device),
+        torch.zeros_like(x),
         rtol=rtol,
         atol=atol,
     )
