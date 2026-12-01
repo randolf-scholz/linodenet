@@ -200,7 +200,7 @@ class Decoder(nn.Module):
         return self.mean_model(mean), self.variance_model(cov)
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True, slots=True, kw_only=True)
 class EncoderConfig:
     r"""Configuration for the CRU observation encoder."""
 
@@ -212,7 +212,7 @@ class EncoderConfig:
     variance_activation: str = "elup1"
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True, slots=True, kw_only=True)
 class DecoderConfig:
     r"""Configuration for the CRU output decoder."""
 

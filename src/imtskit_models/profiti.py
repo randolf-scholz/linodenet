@@ -364,7 +364,7 @@ class ConditionalFlowSequence(ModuleSequence[ConditionalTransform]):  # type: ig
         return y, logabsdet
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True, kw_only=True)
 class ProFITiConfig:
     r"""Configuration for constructing a ProFITi model."""
 

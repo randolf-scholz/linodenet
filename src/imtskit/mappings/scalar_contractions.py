@@ -38,7 +38,7 @@ class LipschitzAttainment(StrEnum):
     EVERYWHERE = "everywhere"
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True, slots=True, kw_only=True)
 class NonlinearContractionSpec:
     r"""Metadata for a non-linear contraction map."""
 

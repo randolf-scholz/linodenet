@@ -32,7 +32,7 @@ __all__ = [
 
 import math
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import KW_ONLY, dataclass, field
 from enum import IntEnum
 from functools import partial
 from typing import Any
@@ -428,6 +428,9 @@ class OptimizerResult:
     r"""Result of the optimization."""
 
     x: Tensor
+
+    _: KW_ONLY
+
     status: OptimizerStatus
     fun: Tensor | float
     jac: Tensor
