@@ -895,7 +895,6 @@ class MatrixDomains(MatrixDomain, PosetEnum):
 
 
 M = MatrixDomains  # temporary alias
-# pyrefly: ignore[bad-assignment]
 M.KNOWN_MEETS = (
     (M.EMPTY, M.CONTRACTION & M.SPECTRALLY_NORMALIZED),
     (M.EMPTY, M.INVERTIBLE & M.SINGULAR),
@@ -933,7 +932,6 @@ M.KNOWN_MEETS = (
     (M.SQUARE, M.TALL & M.WIDE),
     (M.UPPER_INVERTIBLE, M.UPPER_TRIANGULAR & M.INVERTIBLE),
 )
-# pyrefly: ignore[bad-assignment]
 M.KNOWN_SUPERTYPES = frozendict({
     M.BANDED: {M.TOEPLITZ},
     M.BOOLEAN: {M.RECTANGULAR},

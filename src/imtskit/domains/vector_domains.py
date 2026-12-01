@@ -36,7 +36,7 @@ import torch
 from torch import Tensor
 
 from . import vector_tests as tests
-from .base import Indeterminate, PosetEnum, VectorDomain
+from .base import Indeterminate, Meet, PosetEnum, VectorDomain
 
 
 @dataclass(frozen=True)
@@ -320,18 +320,18 @@ class VectorDomains(VectorDomain, PosetEnum):
 
 
 V = VectorDomains  # temporary alias
-# pyrefly: ignore[bad-assignment]
-V.KNOWN_MEETS = (  # pyright: ignore[reportAttributeAccessIssue]
-    (V.EMPTY, V.NEGATIVE & V.NONNEGATIVE),
-    (V.EMPTY, V.NONZERO & V.ZERO),
-    (V.EMPTY, V.POSITIVE & V.NONPOSITIVE),
-    (V.EMPTY, V.POSITIVE & V.NEGATIVE),
-    (V.ONE_HOT, V.BOOLEAN & V.STOCHASTIC),
-    (V.ONE_HOT, V.STOCHASTIC & V.UNIT_VECTOR),
-    (V.ZERO, V.NONNEGATIVE & V.NONPOSITIVE),
+V.KNOWN_MEETS = tuple[tuple[V, Meet[V] | V], ...](
+    [
+        (V.EMPTY, V.NEGATIVE & V.NONNEGATIVE),
+        (V.EMPTY, V.NONZERO & V.ZERO),
+        (V.EMPTY, V.POSITIVE & V.NONPOSITIVE),
+        (V.EMPTY, V.POSITIVE & V.NEGATIVE),
+        (V.ONE_HOT, V.BOOLEAN & V.STOCHASTIC),
+        (V.ONE_HOT, V.STOCHASTIC & V.UNIT_VECTOR),
+        (V.ZERO, V.NONNEGATIVE & V.NONPOSITIVE),
+    ]
 )
-# pyrefly: ignore[bad-assignment]
-V.KNOWN_SUPERTYPES = frozendict({  # pyright: ignore[reportAttributeAccessIssue]
+V.KNOWN_SUPERTYPES = frozendict[V, set[V]]({
     V.BOOLEAN: {V.REAL & V.NONNEGATIVE},
     V.DISCRETE: {V.REAL},
     V.NEGATIVE: {V.REAL & V.NONPOSITIVE & V.NONZERO},

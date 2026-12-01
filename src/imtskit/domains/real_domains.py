@@ -485,8 +485,7 @@ class Interval(RealDomain):
         return f"{self.__class__.__name__}('{self!s}')"
 
 
-# pyrefly: ignore[read-only]
-Interval.EMPTY = Interval(  # pyright: ignore[reportAttributeAccessIssue]
+Interval.EMPTY = Interval(  # type: ignore
     nan,
     nan,
     lower_inclusive=False,
