@@ -767,6 +767,18 @@ class PosetEnum(Enum, metaclass=_PosetType):
 
         return frozenset(closure)
 
+    @property
+    def supertypes(self) -> frozenset[Self]:
+        return self._closure_from(frozenset({self}))
+
+    @property
+    def factorizations(self) -> frozenset[Meet[Self]]:
+        return frozenset(
+            Meet(factors)  # pyrefly: ignore[bad-argument-type]
+            for node, factors in self._parse_known_meets()
+            if node is self
+        )
+
     def __le__(self, other: object, /) -> bool | Indeterminate:
         if isinstance(other, type(self)):
             return other in self.supertypes
@@ -816,18 +828,6 @@ class PosetEnum(Enum, metaclass=_PosetType):
         if isinstance(other, type(self)):
             return self >= other and self != other
         return NotImplemented
-
-    @property
-    def supertypes(self) -> frozenset[Self]:
-        return self._closure_from(frozenset({self}))
-
-    @property
-    def factorizations(self) -> frozenset[Meet[Self]]:  # type: ignore
-        return frozenset(
-            Meet(factors)  # pyrefly: ignore[bad-argument-type]
-            for node, factors in self._parse_known_meets()
-            if node is self
-        )
 
     def __str__(self) -> str:
         return str(self.value)
