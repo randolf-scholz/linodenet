@@ -67,9 +67,9 @@ class RealDomain(ScalarDomain):
     def __or__(self, other: RealDomain, /) -> RealDomain: ...
 
 
-@dataclass(unsafe_hash=True, init=False)
+@dataclass(frozen=True, slots=True, init=False)
 class Interval(RealDomain):
-    r"""A named tuple representing an interval."""
+    r"""An immutable interval with explicit endpoint inclusivity."""
 
     EMPTY: ClassVar[Final[Interval]] = cast("Any", ...)
 
@@ -337,10 +337,12 @@ class Interval(RealDomain):
                 return NotImplemented
             return union == self
 
-        # Note: safe, because NAN always use math.nan
-        #    there are many different binary representations of float(nan)
-        #    but Interval.__new__ returns the same Interval.EMPTY instance for any of them
-        return hash(self) == hash(other)
+        return self is other or (
+            self.lower == other.lower
+            and self.upper == other.upper
+            and self.lower_inclusive == other.lower_inclusive
+            and self.upper_inclusive == other.upper_inclusive
+        )
 
     def __le__(self, rhs: object, /) -> bool:
         if (other := Interval.parse(rhs)) is None:
@@ -651,10 +653,17 @@ class IntervalUnion(RealDomain, Collection[Interval]):
     def __eq__(self, rhs: object, /) -> bool:
         if (other := IntervalUnion.parse(rhs)) is None:
             return NotImplemented
-        return hash(self) == hash(other)
+        return self.intervals == other.intervals
 
     def __hash__(self) -> int:
-        return hash(self.intervals)
+        # Empty and singleton unions compare equal to their Interval forms.
+        match self.intervals:
+            case ():
+                return hash(Interval.EMPTY)
+            case (interval,):
+                return hash(interval)
+            case intervals:
+                return hash(intervals)
 
     def __pos__(self) -> IntervalUnion:
         return self
@@ -802,6 +811,9 @@ class RealDomains(RealDomain, PosetEnum):
     @property
     def domain(self) -> RealDomain:
         return self.value
+
+    def __hash__(self) -> int:
+        return hash(self.domain)
 
     def check(self, item: Tensor, /) -> Tensor:
         return self.domain.check(item)
