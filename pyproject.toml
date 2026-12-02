@@ -6,22 +6,27 @@ requires = [
 ]
 build-backend = "scikit_build_core.build"
 
+
 [tool.scikit-build]
 build-dir = "build/{wheel_tag}"
 minimum-version = "build-system.requires"
 
+
 [tool.scikit-build.editable]
 mode = "redirect"
 rebuild = false
+
 
 [tool.scikit-build.cmake]
 source-dir = "src/imtskit_special"
 build-type = "Release"
 define = { IMTSKIT_SPECIAL_ENABLE_CLANG_TIDY = true }
 
+
 [[tool.scikit-build.overrides]]
 if.from-sdist = true
 cmake.define.IMTSKIT_SPECIAL_ENABLE_CLANG_TIDY = false
+
 
 [tool.scikit-build.sdist]
 inclusion-mode = "explicit"
@@ -33,6 +38,7 @@ include = [
 ]
 exclude = ["**/_*/", "**/.*/"]
 
+
 [tool.scikit-build.wheel]
 packages = [
     "src/blueprint",
@@ -42,13 +48,14 @@ packages = [
     "src/signatures",
 ]
 
+
 [tool.uv]
 no-build-isolation-package = ["imtskit"]
 required-environments = [
     "sys_platform == 'linux' and platform_machine == 'x86_64'",
 ]
 
-# region project configuration ---------------------------------------------------------
+
 [project]
 name = "imtskit"
 version = "0.5.2"
@@ -83,54 +90,54 @@ dependencies = [
     "torch>=2.15.0",
     "torchode>=1.2.0",
 ]
-# endregion project configuration ------------------------------------------------------
 
-# region development dependencies ------------------------------------------------------
+
 [dependency-groups]
 dev = [
     { include-group = "build" },
     { include-group = "docs" },
-    { include-group = "experiments" },
     { include-group = "linters" },
+    { include-group = "misc" },
     { include-group = "tests" },
     { include-group = "typing" },
 ]
 build = [
-    "cmake>=4.4.5",
+    "cmake>=4.5.1",
     "ninja>=1.13.2",
     "scikit-build-core>=1.1.2",
 ]
 docs = [
     "mkdocstrings[python]>=1.0.8",
-    "zensical>=0.1.4",
+    "zensical>=0.1.5",
 ]
-experiments = [
+misc = [
     "ipympl>=0.10.0",
     "ipywidgets>=8.1.9",
-    "jupyterlab>=4.6.6",
     "jupyterlab-execute-time>=3.3.0",
+    "jupyterlab>=4.6.6",
     "marimo>=0.26.0",
     "polars>=2.2.0",
     "psutil>=7.2.2",
 ]
 linters = [
-    "prek>=0.5.12",
+    "mdformat>=1.0.0",
+    "prek>=0.6.0",
     "ruff>=0.17.6",
     "tach>=0.35.3",
 ]
 tests = [
-    "coverage>=7.17.5",
-    "hypothesis[numpy,pytest]>=6.170.23",
+    "coverage>=7.18.0",
+    "hypothesis[numpy,pytest]>=6.170.27",
     "matplotlib>=3.11.2",
     "optuna>=5.1.0",
     "psutil>=7.2.2",
     "pygal>=3.1.3",
-    "pytest>=9.2.0",
     "pytest-benchmark[histogram]>=5.3.1",
     "pytest-cov>=7.1.0",
     "pytest-repeat>=0.9.4",
     "pytest-rerunfailures>=16.7",
     "pytest-xdist>=3.8.0",
+    "pytest>=9.2.0",
     "pyyaml>=6.0.4",
     "scipy>=1.18.1",
     "torchdiffeq>=0.2.5",
@@ -139,34 +146,37 @@ tests = [
 ]
 typing = [
     "mypy>=2.4.1",
-    "pyrefly>=1.5.0",
+    "pyrefly>=1.5.1",
     "pyright>=1.1.414",
     "scipy-stubs>=1.18.1.1",
-    "ty>=0.0.112",
+    "ty>=1.0.0",
     "types-colorama>=0.4.15.20260508",
     "types-greenlet>=3.5.0.20260518",
     "types-grpcio>=1.85.0.20261122",
     "types-networkx>=3.6.1.20261126",
-    "types-pexpect>=4.9.0.20261122",
     "types-protobuf>=7.35.1.20261122",
     "types-psutil>=7.2.2.20261122",
     "types-pygments>=2.21.0.20261122",
     "types-python-dateutil>=2.9.0.20261122",
-    "types-pywin32>=312.0.0.20261122",
     "types-pyyaml>=6.0.12.20261122",
     "types-setuptools>=84.2.0.20261122",
-    "types-tqdm>=4.70.0.20261122",
+    "types-tqdm>=4.70.0.20261201",
     "typing-extensions>=4.16.0",
 ]
-# endregion development dependencies ---------------------------------------------------
+
 
 [tool.tach]
+# XREF: https://docs.gauge.sh/usage/configuration/
 forbid_circular_dependencies = true
 exact = true
 
+
 [tool.tombi]
+# XREF: https://tombi-toml.github.io/tombi/main/docs/configuration
 lint.rules.tables-out-of-order = "off"
 format.rules.indent-width = 4
+format.rules.table-blank-lines = 2
+
 
 [[tool.tombi.schemas]]
 # XREF: https://tombi-toml.github.io/tombi/docs/formatter/auto-sorting/
@@ -176,13 +186,15 @@ format.rules.array-values-order.enabled = false
 format.rules.table-keys-order.enabled = false
 
 
-# region ruff configuration ------------------------------------------------------------
+# region ruff
 [tool.ruff]
+# XREF: https://docs.astral.sh/ruff/configuration/
 src = ["src/", "tests/"]
 indent-width = 4
 line-length = 88
 target-version = "py315"
 output-format = "concise"
+
 
 [tool.ruff.format]
 quote-style = "double"
@@ -289,6 +301,7 @@ ignore = [
     "TRY003", # Avoid specifying long messages outside the exception class
 ]
 
+
 [tool.ruff.lint.per-file-ignores]
 "**/test*" = [
     "D100",
@@ -305,6 +318,7 @@ ignore = [
     "UP018",
 ]
 
+
 [tool.ruff.lint.pylint]
 allow-dunder-method-names = [
     "__array__",
@@ -313,41 +327,51 @@ allow-dunder-method-names = [
     "_repr_html_",
 ]
 
+
 [tool.ruff.lint.pydocstyle]
 convention = "google"
+
 
 [tool.ruff.lint.pycodestyle]
 max-doc-length = 120
 max-line-length = 120
 ignore-overlong-task-comments = true
 
+
 [tool.ruff.lint.flake8-self]
 ignore-names = ["_dynamo"]
+
 
 [tool.ruff.lint.flake8-pytest-style]
 fixture-parentheses = false
 mark-parentheses = false
 
+
 [tool.ruff.lint.isort]
 combine-as-imports = true
+# endregion ruff
 
-# endregion ruff configuration ---------------------------------------------------------
 
 [tool.ty]
+# XREF: https://docs.astral.sh/ty/configuration/
+
+
 [tool.ty.environment]
 python-version = "3.15"
 
+
 [tool.ty.terminal]
 output-format = "concise"
+
 
 [tool.ty.analysis]
 respect-type-ignore-comments = true
 replace-imports-with-any = ["torchdiffeq.**", "torchode.**"]
 
-# region pyrefly configuration ---------------------------------------------------------
+
 [tool.pyrefly]
+# XREF: https://pyrefly.org/en/docs/configuration/
 python-version = "3.15"
-python-interpreter = ".venv/bin/python"
 output-format = "min-text"
 search-path = ["src/", "."]
 replace-imports-with-any = [
@@ -355,12 +379,12 @@ replace-imports-with-any = [
     "torchode",
 ]
 
+
 [tool.pyrefly.errors]
 invalid-overload = false
 unused-ignore = true
-# endregion pyrefly configuration ------------------------------------------------------
 
-# region mypy configuration ------------------------------------------------------------
+
 [tool.mypy]
 # SEE: https://mypy.readthedocs.io/en/stable/config_file.html
 follow_imports = "silent"
@@ -420,6 +444,7 @@ show_column_numbers = true
 show_error_code_links = false
 show_error_context = true
 
+
 [[tool.mypy.overrides]]
 module = [
     "pandas.*",
@@ -428,12 +453,10 @@ module = [
     "torchode.*",
 ]
 ignore_missing_imports = true
-# endregion mypy configuration ---------------------------------------------------------
 
-# region pyright configuration ---------------------------------------------------------
+
 [tool.pyright]
 # SEE: https://microsoft.github.io/pyright/#/configuration
-
 # Environment Options
 include = ["src/", "tests/"]
 exclude = []
@@ -548,13 +571,13 @@ reportUnusedClass = "error"  # default: "none"
 reportUnusedImport = "error"  # default: "none"
 reportUnusedVariable = "error"  # default: "none"
 reportWildcardImportFromLibrary = "error"  # default: "warning"
-# endregion pyright configuration ------------------------------------------------------
 
-# region pytest configuration ----------------------------------------------------------
+
 [tool.pytest]
+# XREF: https://docs.pytest.org/en/stable/reference/customize.html
 minversion = "9.0.2"
-pythonpath = ["src/"]
-testpaths = ["src/", "tests/"]
+pythonpath = ["src"]
+testpaths = ["src", "tests"]
 strict_xfail = true
 
 filterwarnings = [
@@ -600,4 +623,11 @@ addopts = [
     "--benchmark-compare",
     "--benchmark-sort=mean",
 ]
-# endregion pytest configuration -------------------------------------------------------
+
+
+[tool.djlint]
+profile = "jinja"
+indent = 4
+max_line_length = 88
+max_attribute_length = 88
+max_blank_lines = 1

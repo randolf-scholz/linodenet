@@ -8,23 +8,28 @@ exclude = [
 ]
 source_roots = ["src"]
 
+
 [[modules]]
 path = "blueprint"
 depends_on = []
 utility = true
+
 
 [[modules]]
 path = "signatures"
 depends_on = []
 utility = true
 
+
 [[modules]]
 path = "imtskit_special"
 depends_on = []
 
+
 [[modules]]
 path = "imtskit_models"
 depends_on = ["imtskit.state_update"]
+
 
 [[modules]]
 path = "imtskit"
@@ -43,25 +48,24 @@ depends_on = [
     "imtskit_models",
 ]
 
-[[modules]]
-path = "imtskit.constants"
-depends_on = []
-utility = true
 
 [[modules]]
 path = "imtskit.utils"
 depends_on = []
 utility = true
 
+
 [[modules]]
 path = "imtskit.types"
 depends_on = []
 utility = true
 
+
 [[modules]]
 path = "imtskit.testing"
 depends_on = []
 utility = true
+
 
 [[modules]]
 path = "imtskit.registry"
@@ -74,10 +78,12 @@ depends_on = [
 ]
 utility = true
 
+
 [[modules]]
 path = "imtskit.special"
 depends_on = ["imtskit_special"]
 utility = true
+
 
 [[modules]]
 path = "imtskit.initializations"
@@ -85,9 +91,11 @@ depends_on = [
     "imtskit.domains",
 ]
 
+
 [[modules]]
 path = "imtskit.nn"
 depends_on = []
+
 
 [[modules]]
 path = "imtskit.forecasting"
@@ -97,13 +105,16 @@ depends_on = [
     "imtskit.state_propagation",
 ]
 
+
 [[modules]]
 path = "imtskit.regularizations"
 depends_on = ["imtskit.mappings"]
 
+
 [[modules]]
 path = "imtskit.domains"
 depends_on = []
+
 
 [[modules]]
 path = "imtskit.distributions"
@@ -111,6 +122,7 @@ depends_on = [
     "imtskit.nn",
     "imtskit.domains",
 ]
+
 
 [[modules]]
 path = "imtskit.mappings"
@@ -120,6 +132,7 @@ depends_on = [
     "imtskit_special",
 ]
 
+
 [[modules]]
 path = "imtskit.parametrizations"
 depends_on = [
@@ -127,6 +140,7 @@ depends_on = [
     "imtskit.mappings",
     "imtskit.domains",
 ]
+
 
 [[modules]]
 path = "imtskit.state_propagation"
@@ -137,6 +151,7 @@ depends_on = [
     "imtskit.parametrizations",
 ]
 
+
 [[modules]]
 path = "imtskit.state_update"
 depends_on = [
@@ -145,6 +160,7 @@ depends_on = [
     "imtskit.state_update.imputation",
     "imtskit.mappings",
 ]
+
 
 [[modules]]
 path = "imtskit.state_update.imputation"
