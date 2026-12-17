@@ -1,3 +1,5 @@
+from dataclasses import FrozenInstanceError
+
 import pytest
 import torch
 
@@ -26,6 +28,11 @@ class TestInterval:
 
         with pytest.raises(TypeError):
             Interval("[0, 1)", 1.0)  # type: ignore
+
+    def test_immutable_bounds(self) -> None:
+        interval = Interval("[0, 1]")
+        with pytest.raises(FrozenInstanceError):
+            interval.lower = -1.0  # type: ignore
 
     def test_init_logs_debug_on_invalid_string(
         self, caplog: pytest.LogCaptureFixture
@@ -234,10 +241,19 @@ class TestRealDomain:
     def test_equivalent_representations(
         self, left: RealDomain, right: RealDomain
     ) -> None:
+        assert left == right
+        assert hash(left) == hash(right)
         assert left <= right
         assert left >= right
         assert not left < right
         assert not left > right
+
+    def test_equality_with_colliding_hashes(self) -> None:
+        # Python assigns -1 and -2 the same numeric hash.
+        left, right = Interval("[-1, 0]"), Interval("[-2, 0]")
+        assert hash(left) == hash(right)
+        assert left != right
+        assert IntervalUnion(left) != IntervalUnion(right)
 
     @pytest.mark.parametrize(
         "unit",
@@ -303,6 +319,8 @@ class TestRealDomain:
 
     def test_empty_union(self) -> None:
         empty = IntervalUnion()
+        assert empty == Interval.EMPTY == RealDomains.EMPTY
+        assert hash(empty) == hash(Interval.EMPTY) == hash(RealDomains.EMPTY)
         assert empty.intervals == ()
         assert len(empty) == 0
         assert tuple(empty) == ()
