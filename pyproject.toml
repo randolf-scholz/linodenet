@@ -35,6 +35,14 @@ include = [
     "LICENSE",
     "README.md",
     "pyproject.toml",
+    "pkg/blueprint/LICENSE",
+    "pkg/blueprint/README.md",
+    "pkg/blueprint/pyproject.toml",
+    "pkg/blueprint/src/**",
+    "pkg/signatures/LICENSE",
+    "pkg/signatures/README.md",
+    "pkg/signatures/pyproject.toml",
+    "pkg/signatures/src/**",
     "src/**",
 ]
 exclude = ["**/_*/", "**/.*/"]
@@ -42,11 +50,12 @@ exclude = ["**/_*/", "**/.*/"]
 
 [tool.scikit-build.wheel]
 packages = [
-    "src/blueprint",
     "src/imtskit",
     "src/imtskit_models",
     "src/imtskit_special",
-    "src/signatures",
+    # Bundle the workspace packages as top-level imports.
+    "pkg/blueprint/src/blueprint",
+    "pkg/signatures/src/signatures",
 ]
 
 
@@ -57,12 +66,21 @@ required-environments = [
 ]
 
 
+[tool.uv.workspace]
+# The TorchScript snapshot uses a separate Python environment and PyTorch version.
+exclude = ["pkg/torch_parametrize"]
+members = [
+    "pkg/signatures",
+    "pkg/blueprint",
+]
+
+
 [project]
 name = "imtskit"
 version = "0.5.2"
 description = "Linear ODE Network for Time-Series Forecasting"
 readme = "README.md"
-license-files = ["LICENSE"]
+license-files = ["LICENSE", "pkg/blueprint/LICENSE", "pkg/signatures/LICENSE"]
 authors = [{ name = "Randolf Scholz", email = "randolf.scholz@gmail.com" }]
 urls = { repository = "https://github.com/randolf-scholz/imtskit.git" }
 import-names = [
@@ -190,7 +208,7 @@ format.rules.table-keys-order.enabled = false
 # region ruff
 [tool.ruff]
 # XREF: https://docs.astral.sh/ruff/configuration/
-src = ["src/", "tests/"]
+src = ["src/", "tests/", "pkg/blueprint/src/", "pkg/signatures/src/"]
 indent-width = 4
 line-length = 88
 target-version = "py315"
