@@ -578,7 +578,7 @@ test = [
 [package.metadata]
 requires-dist = [
     { name = "numpy", specifier = ">=2.5.5" },
-    { name = "torch", specifier = ">=2.9.0,<2.16" },
+    { name = "torch", specifier = ">=2.9.0" },
     { name = "typing-extensions", specifier = ">=4.16.0" },
 ]
 
