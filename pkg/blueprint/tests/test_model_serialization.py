@@ -1,5 +1,8 @@
 r"""Demonstration of model configuration inference and export."""
 
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
 import torch
 from torch import Tensor, nn
 
@@ -12,8 +15,11 @@ class TestSerialization:
         model = nn.Linear(4, 8, bias=False)
         spec = infer_blueprint(model)
         validate_blueprint(model, spec)
-        serialize_model(model, "model.zip")
-        deserialized = deserialize_model("model.zip")
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "model.zip"
+            serialize_model(model, path)
+            deserialized = deserialize_model(path)
+
         assert isinstance(deserialized, nn.Linear)
         assert deserialized.in_features == 4
         assert deserialized.out_features == 8
@@ -26,8 +32,12 @@ class TestSerialization:
         )
         spec = infer_blueprint(model)
         validate_blueprint(model, spec)
-        serialize_model(model, "model.zip")
-        deserialized = deserialize_model("model.zip")
+
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "model.zip"
+            serialize_model(model, path)
+            deserialized = deserialize_model(path)
+
         assert isinstance(deserialized, nn.Sequential)
         assert len(deserialized) == 2
         assert isinstance(deserialized[0], nn.Linear)
