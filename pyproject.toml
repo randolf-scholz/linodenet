@@ -1,7 +1,7 @@
 [build-system]
 requires = [
     "numpy>=2.5.5",
-    "scikit-build-core>=1.1.2",
+    "scikit-build-core>=1.2.0",
     "torch>=2.15.0",
 ]
 build-backend = "scikit_build_core.build"
@@ -15,7 +15,7 @@ minimum-version = "build-system.requires"
 [tool.scikit-build.editable]
 mode = "redirect"
 rebuild = false
-
+rebuild-dir = "{build_dir}/install"
 
 [tool.scikit-build.cmake]
 source-dir = "src/imtskit_special"
@@ -29,6 +29,7 @@ cmake.define.IMTSKIT_SPECIAL_ENABLE_CLANG_TIDY = false
 
 
 [tool.scikit-build.sdist]
+resolve-symlinks = "error"
 inclusion-mode = "explicit"
 include = [
     "LICENSE",
