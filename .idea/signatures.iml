@@ -2,7 +2,7 @@
 <module external.system.id="pyproject.toml" type="PYTHON_MODULE" version="4">
   <component name="NewModuleRootManager">
     <content url="file://$MODULE_DIR$/pkg/signatures">
-      <sourceFolder url="file://$MODULE_DIR$/pkg/signatures/src" />
+      <sourceFolder url="file://$MODULE_DIR$/pkg/signatures/src" isTestSource="false" />
       <sourceFolder url="file://$MODULE_DIR$/pkg/signatures/tests" isTestSource="true" />
     </content>
     <orderEntry type="jdk" jdkName="~/github/randolf-scholz/imtskit/.venv" jdkType="Python SDK" />

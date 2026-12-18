@@ -2,7 +2,7 @@
 <module external.system.id="pyproject.toml" type="PYTHON_MODULE" version="4">
   <component name="NewModuleRootManager">
     <content url="file://$MODULE_DIR$/pkg/blueprint">
-      <sourceFolder url="file://$MODULE_DIR$/pkg/blueprint/src" />
+      <sourceFolder url="file://$MODULE_DIR$/pkg/blueprint/src" isTestSource="false" />
       <sourceFolder url="file://$MODULE_DIR$/pkg/blueprint/tests" isTestSource="true" />
       <excludeFolder url="file://$MODULE_DIR$/pkg/blueprint/tests/.benchmarks" />
     </content>
