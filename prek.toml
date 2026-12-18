@@ -133,7 +133,7 @@ hooks = [
             [^\n]+$          # Require content after the colon.
         ''',
         types = ["python"],
-        files = '^src/|^tests/',
+        files = "^src/|^tests/",
     },
     {
         id = "multiline-assert",
