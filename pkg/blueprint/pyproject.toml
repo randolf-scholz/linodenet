@@ -17,10 +17,11 @@ dependencies = [
 
 [dependency-groups]
 dev = [
-    "pytest>=9.2.0",
     "tox-uv>=1.40.0",
     "tox>=4.70.0",
+    { include-group = "test" }
 ]
+test = ["pytest>=9.2.0"]
 
 
 [build-system]
@@ -48,10 +49,8 @@ env_list = ["py313", "py314", "py315", "latest"]
 [tool.tox.env_run_base]
 runner = "uv-venv-runner"
 package = "wheel"
-wheel_build_env = ".pkg"
 dependency_groups = ["test"]
-change_dir = "{env_tmp_dir}"
-commands = [["pytest", "-p", "no:rerunfailures", "{posargs:{tox_root}/tests}"]]
+commands = [["pytest", "tests"]]
 
 
 [tool.tox.env.py313]
@@ -71,3 +70,4 @@ deps = ["torch==2.15.0"]
 
 [tool.tox.env.latest]
 base_python = ["3.15"]
+deps = ["torch"]
