@@ -67,12 +67,18 @@ from types import TracebackType
 from typing import Any, Final, Literal, Protocol, Self, cast, overload
 
 import torch
-from torch import Tensor, jit, nn
+from torch import Tensor, nn
 from torch.nn.utils.parametrize import ParametrizationList as torch_ParametrizationList
 from torch.optim import Optimizer
 from typing_extensions import TypeIs, get_protocol_members, runtime_checkable
 
 from .containers import ModuleMapping, ModuleSequence
+
+try:
+    jit_export = torch.jit.export
+except AttributeError:
+    # mock object with jit.export = lambda x: x
+    jit_export = lambda x: x
 
 
 # TODO: Use IntersectionType
@@ -240,11 +246,11 @@ class ParametrizationList[
             x = parametrization(x)
         return x
 
-    @jit.export
+    @jit_export
     def evaluate(self) -> Tensor:
         return self.forward(self.original_parameter)
 
-    @jit.export
+    @jit_export
     def right_inverse(self, y: Tensor) -> Tensor | None:
         # NOTE: JIT does not support reversed().
         z: Tensor | None = y
@@ -254,7 +260,7 @@ class ParametrizationList[
             z = parametrization.right_inverse(z)
         return z
 
-    @jit.export
+    @jit_export
     def initialize_cache(self) -> None:
         with torch.no_grad():
             # first, set the buffer, ensuring cached_parameter has
@@ -262,20 +268,20 @@ class ParametrizationList[
             self.cached_parameter = self.evaluate().clone().detach_()
         self.cached_parameter.copy_(self.evaluate())
 
-    @jit.export
+    @jit_export
     def set_stale(self, _: Tensor | None = None) -> None:
         # poison the cached tensor
         self.cached_parameter.fill_(torch.nan)
         self.is_stale.fill_(True)
 
-    @jit.export
+    @jit_export
     def set_fresh(self) -> None:
         # check that the tensor is no longer poisoned.
         if self.cached_parameter.isnan().all():
             raise ValueError("Parameter is poisoned, update parametrizations first.")
         self.is_stale.fill_(False)
 
-    @jit.export
+    @jit_export
     def update_parametrization(self) -> None:
         r"""Refresh the cache and apply the right-inverse pullback when available.
 
@@ -350,11 +356,11 @@ def _insert_right_inverse(arg: nn.Module | None, /) -> nn.Module | None:
 
         # Ensure that right_inverse is jit-exported, otherwise we won't be able to call it
         # Note: we assume jit.export is idempotent.
-        arg.__class__.right_inverse = jit.export(arg.__class__.right_inverse)  # type: ignore
+        arg.__class__.right_inverse = jit_export(arg.__class__.right_inverse)  # type: ignore
         return arg
 
     # inject a trivial right_inverse method
-    arg.__class__.right_inverse = jit.export(lambda _self, _tensor: None)  # type: ignore
+    arg.__class__.right_inverse = jit_export(lambda _self, _tensor: None)  # type: ignore
     return arg
 
 
