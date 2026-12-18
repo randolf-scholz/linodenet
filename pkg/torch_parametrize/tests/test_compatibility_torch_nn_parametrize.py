@@ -6,7 +6,7 @@ from collections.abc import Callable
 import pytest
 from torch.nn.utils import parametrize as torch_reference
 
-from torch_parametrize import parametrize
+import torch_parametrize
 
 FNS = [
     "register_parametrization",
@@ -59,12 +59,12 @@ def test_interface_complete() -> None:
 
 @pytest.mark.parametrize("name", FNS)
 def test_signatures_compatibility_torch(name: str) -> None:
-    impl = getattr(parametrize, name, None)
+    impl = getattr(torch_parametrize, name, None)
     ref = getattr(torch_reference, name, None)
 
     if ref is None:
         raise NotImplementedError(f"torch.nn.utils.parametrize.{name} not implemented")
     if impl is None:
-        pytest.xfail(f"torch_parametrize.parametrize.{name} not implemented")
+        pytest.xfail(f"torch_parametrize.{name} not implemented")
 
     assert_signatures_compatible(impl, ref)

@@ -18,9 +18,9 @@ from torch.nn import functional as F
 
 from imtskit.mappings import bijections, surjections
 from imtskit.nn.containers import Constant
-from imtskit.nn.parametrize import register_parametrization
 from imtskit.nn.rezero import ReZero, resolve_gate
 from signatures import signature
+from torch_parametrize import register_parametrization
 
 from .base import SparseVectorStateUpdate, VectorStateUpdate
 

@@ -6,14 +6,14 @@ from torch import Tensor, nn
 from torch.nn.functional import mse_loss
 from torch.optim import SGD
 
-from imtskit.parametrizations import (
+from imtskit.parametrizations import ReZero
+from tests.testing import DEVICES, TestSuite
+from torch_parametrize import (
     ParametrizationList,
-    ReZero,
     get_parametrizations,
     register_optimizer_hook,
     register_parametrization,
 )
-from tests.testing import DEVICES, TestSuite
 
 
 class ResidualModel(nn.Module):

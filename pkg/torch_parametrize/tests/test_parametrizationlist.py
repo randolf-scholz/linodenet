@@ -4,7 +4,7 @@ from torch.nn.functional import mse_loss
 from torch.optim import SGD
 from torch.testing import assert_close
 
-from torch_parametrize.parametrize import (
+from torch_parametrize import (
     ParametrizationList,
     get_parametrizations,
     update_parametrizations,

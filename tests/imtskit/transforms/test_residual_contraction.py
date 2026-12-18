@@ -9,9 +9,9 @@ from imtskit.mappings import (
     ResidualContraction,
     ResidualContractionFallback,
 )
-from imtskit.nn.parametrize import update_parametrizations
 from imtskit.nn.rezero import ReZero
 from tests.testing import DEVICES, SEEDS_5, TestSuite, as_seed, pytest_xfail
+from torch_parametrize import update_parametrizations
 
 from .base import TestTransform
 

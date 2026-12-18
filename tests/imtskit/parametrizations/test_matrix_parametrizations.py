@@ -11,16 +11,16 @@ from torch.nn.functional import mse_loss
 from torch.optim import SGD
 
 from imtskit.domains import MatrixDomains, MatrixTest
-from imtskit.nn.parametrize import ParametrizationList
-from imtskit.parametrizations import (
-    MATRIX_PARAMETRIZATIONS,
+from imtskit.parametrizations import MATRIX_PARAMETRIZATIONS
+from imtskit.registry import get_registry_entry
+from tests.testing import DEVICES, TestSuite, as_seed, pytest_xfail
+from torch_parametrize import (
+    ParametrizationList,
     get_parametrizations,
     register_optimizer_hook,
     register_parametrization,
     update_parametrizations,
 )
-from imtskit.registry import get_registry_entry
-from tests.testing import DEVICES, TestSuite, as_seed, pytest_xfail
 
 SQUARE_SHAPE = (4, 4)
 RECTANGULAR_SHAPE = (5, 4)

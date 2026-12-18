@@ -18,7 +18,7 @@ from torch import Tensor, nn
 from torch.nn import functional as F
 
 from imtskit.nn import ModuleMapping
-from imtskit.nn.parametrize import (
+from torch_parametrize import (
     register_parametrization,
     update_parametrizations,
 )

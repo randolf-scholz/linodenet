@@ -4,7 +4,6 @@ r"""Parametrizations for torch."""
 __all__ = [
     # submodules
     "exponential_maps",
-    "parametrize",
     # Constants
     "RIEMANN_MANIFOLDS",
     "SCALAR_PARAMETRIZATIONS",
@@ -15,8 +14,7 @@ __all__ = [
     "resolve_matrix_parametrization",
 ]
 
-from imtskit.nn import parametrize
-from imtskit.nn.parametrize import *
+from torch_parametrize import Surjection as _Surjection
 
 from . import (
     exponential_maps,
@@ -31,7 +29,6 @@ from .tensor_parametrizations import *
 from .utils import resolve_matrix_parametrization
 from .vector_parametrizations import *
 
-__all__ += parametrize.__all__
 __all__ += exponential_maps.__all__
 __all__ += matrix_parametrizations.__all__
 __all__ += scalar_parametrizations.__all__
@@ -45,17 +42,17 @@ RIEMANN_MANIFOLDS: dict[str, type[ManifoldBase]] = {
 }  # fmt: skip
 r"""Dictionary of all available Riemannian-manifold modules."""
 
-SCALAR_PARAMETRIZATIONS: dict[str, type[Surjection]] = {}
+SCALAR_PARAMETRIZATIONS: dict[str, type[_Surjection]] = {}
 r"""Dictionary of all builtin scalar parametrizations."""
 
-VECTOR_PARAMETRIZATIONS: dict[str, type[Surjection]] = {
+VECTOR_PARAMETRIZATIONS: dict[str, type[_Surjection]] = {
     "UnitVector": vector_parametrizations.UnitVector,
     "StochasticVector": vector_parametrizations.StochasticVector,
     "PositiveVector": vector_parametrizations.PositiveVector,
 }  # fmt: skip
 r"""Dictionary of all builtin vector parametrizations."""
 
-MATRIX_PARAMETRIZATIONS: dict[str, type[Surjection]] = {
+MATRIX_PARAMETRIZATIONS: dict[str, type[_Surjection]] = {
     "Banded": matrix_parametrizations.Banded,
     "CholeskyFactor": matrix_parametrizations.CholeskyFactor,
     "Contraction": matrix_parametrizations.Contraction,
@@ -85,7 +82,7 @@ MATRIX_PARAMETRIZATIONS: dict[str, type[Surjection]] = {
 }  # fmt: skip
 r"""Dictionary of all builtin matrix parametrizations."""
 
-TENSOR_PARAMETRIZATIONS: dict[str, type[Surjection]] = {
+TENSOR_PARAMETRIZATIONS: dict[str, type[_Surjection]] = {
     "ReZero": tensor_parametrizations.ReZero,
 }  # fmt: skip
 r"""Dictionary of all builtin tensor parametrizations."""

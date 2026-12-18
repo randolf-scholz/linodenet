@@ -9,9 +9,9 @@ from torch.nn.functional import mse_loss
 from torchinfo import summary
 
 from imtskit.mappings.transforms import IResNet, ResidualContraction
-from imtskit.nn.parametrize import update_parametrizations
 from imtskit.nn.rezero import ReZero
 from tests.testing import DEVICES, PROJECT, visualize_distribution
+from torch_parametrize import update_parametrizations
 
 from .base import TestTransform
 

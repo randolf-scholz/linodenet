@@ -1,1 +1,1 @@
-r"""Tests for `torch_parametrize.parametrize`."""
+r"""Tests for `torch_parametrize`."""

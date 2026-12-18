@@ -1,11 +1,11 @@
 # torch-parametrize
 
 This package preserves the cached parametrization implementation from
-`imtskit.nn.parametrize` before its TorchScript migration. It targets Python
-3.14 and PyTorch 2.15 and has its own uv environment.
+`imtskit.nn.parametrize`. It is part of the imtskit uv workspace, with separate
+tox environments for testing across Python and PyTorch versions.
 
-Run the copied parametrization tests from this directory.
+Run the standalone parametrization tests from this directory.
 
 ```sh
-timeout 30s uv run pytest
+uvx --with tox-uv tox -e py312
 ```

@@ -9,7 +9,6 @@ __all__ = [
     # submodules/packages
     "activations",
     "containers",
-    "parametrize",
     # "embeddings",
     # "projections",
     # "surjections",
@@ -23,7 +22,7 @@ __all__ = [
     "ReZero",
 ]
 
-from . import activations, containers, parametrize
+from . import activations, containers
 from .containers import ModuleMapping, ModuleSequence
 from .mlp import MLP
 from .resnet import ResNet

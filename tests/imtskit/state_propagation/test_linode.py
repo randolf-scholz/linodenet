@@ -16,10 +16,10 @@ from tqdm.autonotebook import trange
 
 from imtskit.domains.matrix_tests import is_skew_symmetric
 from imtskit.initializations import SkewSymmetric
-from imtskit.nn.parametrize import is_parametrized
 from imtskit.state_propagation import LinearFlow, LinearGaussianFlow, linear_flow
 from imtskit_special import scaled_norm
 from tests.testing import PROJECT, visualize_distribution
+from torch_parametrize import is_parametrized
 
 RESULT_DIR = PROJECT.RESULTS_DIR[__file__]
 logging.getLogger("matplotlib").setLevel(logging.WARNING)

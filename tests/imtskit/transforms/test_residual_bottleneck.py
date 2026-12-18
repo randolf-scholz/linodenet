@@ -5,8 +5,8 @@ import torch
 from torch import nn
 
 from imtskit.mappings import LinearContraction, ResidualBottleneck
-from imtskit.nn.parametrize import update_parametrizations
 from tests.testing import DEVICES, SEEDS_5
+from torch_parametrize import update_parametrizations
 
 from .base import TestTransform
 

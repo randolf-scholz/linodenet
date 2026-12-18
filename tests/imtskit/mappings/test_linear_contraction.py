@@ -5,12 +5,12 @@ import torch
 from torch import Tensor, nn
 
 from imtskit.mappings import LinearContraction
-from imtskit.nn.parametrize import (
+from tests.testing import DEVICES, TestSuite
+from torch_parametrize import (
     get_parametrizations,
     is_parametrized,
     update_parametrizations,
 )
-from tests.testing import DEVICES, TestSuite
 
 
 class TestLinearContraction(TestSuite):

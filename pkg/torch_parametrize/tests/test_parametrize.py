@@ -3,8 +3,8 @@ from torch import Tensor, nn
 from torch.nn.functional import mse_loss
 from torch.optim import SGD
 
-from torch_parametrize.containers import ModuleMapping
-from torch_parametrize.parametrize import (
+from torch_parametrize import (
+    ModuleMapping,
     ParametrizationList,
     cached,
     is_parametrized,

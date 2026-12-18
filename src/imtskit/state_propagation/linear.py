@@ -20,9 +20,9 @@ from torch import Tensor, nn
 from imtskit.initializations import resolve_kernel_initialization
 from imtskit.mappings import PositiveDefinite
 from imtskit.nn import ReZero
-from imtskit.nn.parametrize import register_parametrization
 from imtskit.parametrizations import resolve_matrix_parametrization
 from signatures import signature
+from torch_parametrize import register_parametrization
 
 from .base import ContinuousFlow
 

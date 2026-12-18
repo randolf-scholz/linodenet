@@ -8,7 +8,7 @@ from torch._dynamo import OptimizedModule
 from torch.nn.functional import mse_loss
 from torch.optim import SGD
 
-from torch_parametrize.parametrize import (
+from torch_parametrize import (
     register_parametrization,
     update_parametrizations,
 )
