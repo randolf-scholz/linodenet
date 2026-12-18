@@ -1,4 +1,5 @@
-import tempfile
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import pytest
 import torch
@@ -80,10 +81,10 @@ class TestTorchScript:
 
     def test_training_deserialized_scripted_model(self) -> None:
         model = make_parametrized_model()
-        with tempfile.TemporaryFile() as file:
-            jit.save(jit.script(model), file)
-            file.seek(0)
-            scripted = jit.load(file)
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "model.pt"
+            jit.save(jit.script(model), path)
+            scripted = jit.load(path)
 
         assert is_upper_triangular(scripted.weight)
         assert_update_refreshes_parametrized_weight(scripted)
@@ -109,10 +110,10 @@ class TestTorchExport:
     def deserialize_module(module: nn.Module) -> nn.Module:
         exported_program = torch.export.export(module, args=(torch.randn(3, 5),))
 
-        with tempfile.TemporaryFile() as file:
-            torch.export.save(exported_program, file)
-            file.seek(0)
-            return torch.export.load(file).module()
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "model.pt2"
+            torch.export.save(exported_program, path)
+            return torch.export.load(path).module()
 
     @pytest.mark.xfail(
         raises=NotImplementedError,
