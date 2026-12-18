@@ -9,7 +9,7 @@
   <component name="CMakeWorkspace" PROJECT_DIR="$PROJECT_DIR$/src/linodenet_special">
     <contentRoot DIR="$PROJECT_DIR$" />
   </component>
-  <component name="ProjectRootManager" version="2" project-jdk-name="uv (linodenet)" project-jdk-type="Python SDK" />
+  <component name="ProjectRootManager" version="2" project-jdk-name="~/github/randolf-scholz/imtskit/.venv" project-jdk-type="Python SDK" />
   <component name="PyreflyConfiguration">
     <option name="enabled" value="true" />
     <option name="inlayHints" value="false" />

@@ -107,8 +107,8 @@
       <excludeFolder url="file://$MODULE_DIR$/tests/third_party/test_torch/.benchmarks" />
       <excludePattern pattern=".ipynb_checkpoints/" />
     </content>
-    <orderEntry type="sourceFolder" forTests="false" />
     <orderEntry type="jdk" jdkName="~/github/randolf-scholz/imtskit/.venv" jdkType="Python SDK" />
+    <orderEntry type="sourceFolder" forTests="false" />
   </component>
   <component name="PackageRequirementsSettings">
     <option name="versionSpecifier" value="Greater or equal (&gt;=x.y.z)" />
