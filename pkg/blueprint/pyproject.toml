@@ -17,11 +17,10 @@ dependencies = [
 
 [dependency-groups]
 dev = [
-    { include-group = "test" },
-    "tox>=4.70.0",
+    "pytest>=9.2.0",
     "tox-uv>=1.40.0",
+    "tox>=4.70.0",
 ]
-test = ["pytest>=9.2.0"]
 
 
 [build-system]
@@ -29,16 +28,16 @@ requires = ["uv_build>=0.13.14,<0.14.0"]
 build-backend = "uv_build"
 
 
+[tool.pytest]
+minversion = "9.2.0"
+strict_xfail = true
+testpaths = ["tests"]
+
+
 [tool.ruff]
 extend = "../../pyproject.toml"
 target-version = "py313"
 src = ["src", "tests"]
-
-
-[tool.pytest]
-minversion = "9.2.0"
-testpaths = ["tests"]
-strict_xfail = true
 
 
 [tool.tox]
