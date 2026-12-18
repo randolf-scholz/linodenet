@@ -1,0 +1,23 @@
+ty := "uvx ty@1.5.0"
+ruff := "uvx ruff@0.17.8"
+pyrefly := "uvx pyrefly@1.5.3"
+tox := "uvx --with tox-uv tox"
+
+# List available recipes.
+default:
+    @just --list
+
+# Run the entire compatibility test matrix.
+test *args:
+    {{ tox }} -p all {{ args }}
+
+# Run static type checks and linting.
+lint:
+    {{ pyrefly }} check
+    {{ ty }} check --project . --python .venv
+    {{ ruff }} check
+
+# Sort imports and format source code.
+format:
+    {{ ruff }} check --select I --fix
+    {{ ruff }} format

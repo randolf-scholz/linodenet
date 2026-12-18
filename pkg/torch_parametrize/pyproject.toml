@@ -1,0 +1,94 @@
+[project]
+requires-python = ">=3.12"
+name = "torch-parametrize"
+version = "0.1.0"
+description = "Cached PyTorch parametrizations with TorchScript support"
+readme = "README.md"
+license-files = ["LICENSE"]
+authors = [{ name = "Randolf Scholz", email = "randolf.scholz@gmail.com" }]
+dependencies = [
+    "numpy>=2.5.5",
+    # torch 2.9 is the last version of torch that officially supports torchscript
+    "torch>=2.9.0,<2.16",
+    "typing-extensions>=4.16.0",
+]
+
+
+[dependency-groups]
+dev = [
+    { include-group = "test" },
+    { include-group = "lint" },
+]
+test = [
+    "pytest>=9.2.0",
+]
+lint = [
+    "pyrefly>=1.5.3",
+    "ruff>=0.17.8",
+    "ty>=1.5.0",
+]
+
+[build-system]
+requires = ["uv_build>=0.13.14,<0.14.0"]
+build-backend = "uv_build"
+
+
+[tool.ruff]
+extend = "../../pyproject.toml"
+target-version = "py312"
+src = ["src", "tests"]
+
+[tool.pyrefly]
+extends = "../../pyproject.toml"
+project-includes = ["src", "tests"]
+python-interpreter-path = ".venv/bin/python"
+python-version = "3.12"
+
+
+[tool.ty]
+# XREF: https://docs.astral.sh/ty/configuration/
+src.include = ["src", "tests"]
+environment.python-version = "3.12"
+terminal.output-format = "concise"
+analysis.respect-type-ignore-comments = true
+analysis.replace-imports-with-any = ["torchdiffeq.**", "torchode.**"]
+
+
+[tool.pytest]
+minversion = "9.0.2"
+testpaths = ["tests"]
+strict_xfail = true
+filterwarnings = [
+    'ignore:`torch\.jit\..*` is not supported in Python:DeprecationWarning',
+    'ignore:`torch\.jit\..*` is not supported in Python:FutureWarning',
+]
+
+[tool.tox]
+requires = ["tox>=4", "tox-uv"]
+env_list = ["py312", "py313", "py314", "py315", "latest"]
+
+[tool.tox.env_run_base]
+runner = "uv-venv-runner"
+package = "wheel"
+dependency_groups = ["test"]
+commands = [["pytest", "tests"]]
+
+[tool.tox.env.py312]
+base_python = ["3.12"]
+deps = ["torch==2.9.0"]
+
+[tool.tox.env.py313]
+base_python = ["3.13"]
+deps = ["torch==2.9.0"]
+
+[tool.tox.env.py314]
+base_python = ["3.14"]
+deps = ["torch==2.10.0"]
+
+[tool.tox.env.py315]
+base_python = ["3.15"]
+deps = ["torch==2.15.0"]
+
+[tool.tox.env.latest]
+base_python = ["3.15"]
+deps = ["torch"]

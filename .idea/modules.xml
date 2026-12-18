@@ -3,6 +3,7 @@
   <component name="ProjectModuleManager">
     <modules>
       <module fileurl="file://$PROJECT_DIR$/.idea/imtskit.iml" filepath="$PROJECT_DIR$/.idea/imtskit.iml" />
+      <module fileurl="file://$PROJECT_DIR$/.idea/torch-parametrize.iml" filepath="$PROJECT_DIR$/.idea/torch-parametrize.iml" />
     </modules>
   </component>
 </project>
