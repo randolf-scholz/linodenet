@@ -401,9 +401,17 @@ replace-imports-with-any = ["torchdiffeq.**", "torchode.**"]
 
 [tool.pyrefly]
 # XREF: https://pyrefly.org/en/docs/configuration/
+python-interpreter-path = ".venv/bin/python"
 python-version = "3.15"
 output-format = "min-text"
-search-path = ["src/", "."]
+project-excludes = ["third_party"]
+search-path = [
+    "src",
+    "pkg/blueprint/src",
+    "pkg/signatures/src",
+    "pkg/torch_parametrize/src",
+    ".",  # Resolve imports from the test helper package `tests.testing`.
+]
 replace-imports-with-any = [
     "torchdiffeq",
     "torchode",
