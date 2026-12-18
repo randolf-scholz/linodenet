@@ -1,0 +1,116 @@
+set positional-arguments
+
+ty := "uvx ty@1.5.0"
+ruff := "uvx ruff@0.17.8"
+pyrefly := "uvx pyrefly@1.5.3"
+tox := "uvx --with tox-uv tox"
+tombi := "uvx tombi@1.12.0"
+tach := "uvx tach@0.35.3"
+mypy := "uvx mypy@2.5.0"
+zensical := "uvx zensical"
+
+[default]
+[doc("List available recipes.")]
+help:
+    @just --list
+
+[doc("Synchronize the development environment.")]
+[group("development")]
+sync *args:
+    uv sync "$@"
+
+[doc("Upgrade project dependencies.")]
+[group("development")]
+upgrade:
+    uv lock --upgrade
+    uv sync
+
+[doc("Remove generated artifacts and caches.")]
+[group("development")]
+clean:
+    rm -rf build dist .tox .pytest_cache .ruff_cache
+
+[doc("Run Ruff.")]
+[group("lint")]
+ruff *args:
+    {{ ruff }} check "$@"
+
+[doc("Run tombi lint (toml linter).")]
+[group("lint")]
+tombi-lint *args:
+    {{ tombi }} lint "$@"
+
+[doc("Run tach.")]
+[group("lint")]
+tach *args:
+    {{ tach }} check "$@"
+
+[doc("Run mypy.")]
+[group("typing")]
+mypy *args:
+    {{ mypy }} "$@"
+
+[doc("Run ty.")]
+[group("typing")]
+ty *args:
+    {{ ty }} check "$@"
+
+[doc("Run Pyrefly.")]
+[group("typing")]
+pyrefly *args:
+    {{ pyrefly }} check "$@"
+
+[doc("Organize imports and format source code.")]
+[group("formatting")]
+format:
+    {{ ruff }} check --select I --fix
+    {{ ruff }} format
+
+[doc("Run tombi format (toml format).")]
+[group("formatting")]
+tombi-format *args:
+    {{ tombi }} format "$@"
+
+[doc("Run pytest.")]
+[group("test")]
+pytest *args:
+    uv run pytest
+
+[doc("Run tox.")]
+[group("test")]
+tox *args:
+    {{ tox }} -p auto "$@"
+
+[doc("Build documentation.")]
+[group("distribution")]
+doc *args:
+    {{ zensical }} build --strict --config-file zensical.toml "$@"
+
+[doc("Build wheel and source distributions.")]
+[group("distribution")]
+build *args:
+    uv build "$@"
+
+[confirm("Publish distributions to PyPI?")]
+[doc("Publish distributions to PyPI.")]
+[group("distribution")]
+publish *args:
+    uv publish "$@"
+
+[doc("Display the project license.")]
+[group("information")]
+license:
+    @cat LICENSE
+
+[doc("Display the project README.")]
+[group("information")]
+readme:
+    @cat README.md
+
+[doc("Run linters and type checkers.")]
+[group("meta")]
+lint: ruff ty pyrefly
+
+[doc("Run tests.")]
+[group("meta")]
+test: pytest
