@@ -38,7 +38,6 @@ build-backend = "uv_build"
 [tool.pyrefly]
 extends = "../../pyproject.toml"
 project-includes = ["src", "tests"]
-python-interpreter-path = ".venv/bin/python"
 python-version = "3.12"
 
 
@@ -97,6 +96,7 @@ deps = ["torch"]
 [tool.ty]
 # XREF: https://docs.astral.sh/ty/configuration/
 src.include = ["src", "tests"]
+environment.python = "../../.venv"
 environment.python-version = "3.12"
 terminal.output-format = "concise"
 analysis.respect-type-ignore-comments = true
