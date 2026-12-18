@@ -2,6 +2,7 @@
 <project version="4">
   <component name="ProjectModuleManager">
     <modules>
+      <module fileurl="file://$PROJECT_DIR$/.idea/blueprint.iml" filepath="$PROJECT_DIR$/.idea/blueprint.iml" />
       <module fileurl="file://$PROJECT_DIR$/.idea/imtskit.iml" filepath="$PROJECT_DIR$/.idea/imtskit.iml" />
       <module fileurl="file://$PROJECT_DIR$/.idea/signatures.iml" filepath="$PROJECT_DIR$/.idea/signatures.iml" />
       <module fileurl="file://$PROJECT_DIR$/.idea/torch-parametrize.iml" filepath="$PROJECT_DIR$/.idea/torch-parametrize.iml" />

@@ -92,7 +92,6 @@
       <excludeFolder url="file://$MODULE_DIR$/docs/zensical/reference" />
       <excludeFolder url="file://$MODULE_DIR$/tests/.results" />
       <excludeFolder url="file://$MODULE_DIR$/tests/benchmarks/.benchmarks" />
-      <excludeFolder url="file://$MODULE_DIR$/tests/blueprint/.benchmarks" />
       <excludeFolder url="file://$MODULE_DIR$/tests/imtskit/.benchmarks" />
       <excludeFolder url="file://$MODULE_DIR$/tests/imtskit/distributions/.benchmarks" />
       <excludeFolder url="file://$MODULE_DIR$/tests/imtskit/domains/.benchmarks" />

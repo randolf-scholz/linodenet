@@ -72,7 +72,7 @@ def is_model_blueprint(arg: object, /) -> TypeGuard[ModelBlueprint]:
     try:
         module = __import__(module_name, fromlist=[class_name])
         cls = getattr(module, class_name)
-    except ImportError, AttributeError:
+    except (ImportError, AttributeError):
         return False
     if not (isinstance(cls, type) and issubclass(cls, nn.Module)):
         return False

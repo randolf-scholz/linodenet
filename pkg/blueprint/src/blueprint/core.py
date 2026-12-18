@@ -32,16 +32,9 @@ import inspect
 import os
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from inspect import Parameter
-from typing import (
-    Any,
-    NotRequired,
-    ReadOnly,
-    TypedDict,
-    TypeGuard,
-    TypeIs,
-    cast,
-    overload,
-)
+from typing import Any, NotRequired, ReadOnly, TypeGuard, TypeIs, cast, overload
+
+from typing_extensions import TypedDict
 
 from .config import SupportsFromConfig, has_config, is_config
 
