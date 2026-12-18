@@ -6,7 +6,7 @@
       <sourceFolder url="file://$MODULE_DIR$/pkg/torch_parametrize/tests" isTestSource="true" />
       <excludeFolder url="file://$MODULE_DIR$/pkg/torch_parametrize/.venv" />
     </content>
-    <orderEntry type="jdk" jdkName="~/github/randolf-scholz/imtskit/pkg/torch_parametrize/.venv" jdkType="Python SDK" />
+    <orderEntry type="jdk" jdkName="~/github/randolf-scholz/imtskit/.venv" jdkType="Python SDK" />
     <orderEntry type="sourceFolder" forTests="false" />
   </component>
 </module>
