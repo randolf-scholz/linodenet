@@ -10,18 +10,6 @@ source_roots = ["src"]
 
 
 [[modules]]
-path = "blueprint"
-depends_on = []
-utility = true
-
-
-[[modules]]
-path = "signatures"
-depends_on = []
-utility = true
-
-
-[[modules]]
 path = "imtskit_special"
 depends_on = []
 
