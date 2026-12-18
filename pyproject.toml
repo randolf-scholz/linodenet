@@ -106,7 +106,7 @@ classifiers = [
 requires-python = ">=3.15,<3.16"
 dependencies = [
     "numpy>=2.5.5",
-    "torch>=2.15.0",
+    "torch>=2.16.0",
     "torchode>=1.2.0",
 ]
 
@@ -123,30 +123,30 @@ dev = [
 build = [
     "cmake>=4.5.1",
     "ninja>=1.13.2",
-    "scikit-build-core>=1.1.2",
+    "scikit-build-core>=1.2.0",
 ]
 docs = [
     "mkdocstrings[python]>=1.0.8",
-    "zensical>=0.1.5",
+    "zensical>=0.1.7",
 ]
 misc = [
     "ipympl>=0.10.0",
     "ipywidgets>=8.1.9",
-    "jupyterlab-execute-time>=3.3.0",
-    "jupyterlab>=4.6.6",
-    "marimo>=0.26.0",
+    "jupyterlab-execute-time>=3.4.0",
+    "jupyterlab>=4.7.0",
+    "marimo>=0.26.1",
     "polars>=2.2.0",
     "psutil>=7.2.2",
 ]
 linters = [
     "mdformat>=1.0.0",
-    "prek>=0.6.0",
-    "ruff>=0.17.6",
+    "prek>=0.6.1",
+    "ruff>=0.17.8",
     "tach>=0.35.3",
 ]
 tests = [
     "coverage>=7.18.0",
-    "hypothesis[numpy,pytest]>=6.170.27",
+    "hypothesis[numpy,pytest]>=6.177.1",
     "matplotlib>=3.11.2",
     "optuna>=5.1.0",
     "psutil>=7.2.2",
@@ -155,31 +155,31 @@ tests = [
     "pytest-cov>=7.1.0",
     "pytest-repeat>=0.9.4",
     "pytest-rerunfailures>=16.7",
-    "pytest-xdist>=3.8.0",
+    "pytest-xdist>=3.9.0",
     "pytest>=9.2.0",
-    "pyyaml>=6.0.4",
+    "pyyaml>=6.0.5",
     "scipy>=1.18.1",
     "torchdiffeq>=0.2.5",
     "torchinfo>=1.8.0",
-    "tqdm>=4.70.1",
+    "tqdm>=4.70.2",
 ]
 typing = [
-    "mypy>=2.4.1",
-    "pyrefly>=1.5.1",
+    "mypy>=2.5.0",
+    "pyrefly>=1.5.3",
     "pyright>=1.1.414",
     "scipy-stubs>=1.18.1.1",
-    "ty>=1.0.0",
-    "types-colorama>=0.4.15.20260508",
+    "ty>=1.5.0",
+    "types-colorama>=0.4.15.20261216",
     "types-greenlet>=3.5.0.20260518",
-    "types-grpcio>=1.85.0.20261122",
-    "types-networkx>=3.6.1.20261126",
-    "types-protobuf>=7.35.1.20261122",
-    "types-psutil>=7.2.2.20261122",
-    "types-pygments>=2.21.0.20261122",
-    "types-python-dateutil>=2.9.0.20261122",
-    "types-pyyaml>=6.0.12.20261122",
-    "types-setuptools>=84.2.0.20261122",
-    "types-tqdm>=4.70.0.20261201",
+    "types-grpcio>=1.86.1.20261217",
+    "types-networkx>=3.7.0.20261218",
+    "types-protobuf>=7.37.0.20261218",
+    "types-psutil>=7.2.2.20261217",
+    "types-pygments>=2.21.0.20261216",
+    "types-python-dateutil>=2.9.0.20261218",
+    "types-pyyaml>=6.0.12.20261217",
+    "types-setuptools>=84.2.0.20261204",
+    "types-tqdm>=4.70.0.20261217",
     "typing-extensions>=4.16.0",
 ]
 
