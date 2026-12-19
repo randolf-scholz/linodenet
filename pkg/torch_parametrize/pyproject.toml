@@ -19,6 +19,8 @@ dependencies = [
 
 [dependency-groups]
 dev = [
+    "tox-uv>=1.40.0",
+    "tox>=4.70.0",
     { include-group = "lint" },
     { include-group = "test" },
 ]
