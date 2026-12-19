@@ -1,9 +1,10 @@
-r"""Test error of linear ODE against odeint."""
+r"""Test linear flows and compare linear ODE solutions with SciPy."""
 
 import datetime as dt
 import logging
 import random
 import subprocess
+from math import e
 from typing import Literal
 
 import matplotlib.pyplot as plt
@@ -18,7 +19,7 @@ from imtskit.domains.matrix_tests import is_skew_symmetric
 from imtskit.initializations import SkewSymmetric
 from imtskit.state_propagation import LinearFlow, LinearGaussianFlow, linear_flow
 from imtskit_special import scaled_norm
-from tests.testing import PROJECT, visualize_distribution
+from tests.testing import DEVICES, DTYPES, PROJECT, visualize_distribution
 from torch_parametrize import is_parametrized
 
 RESULT_DIR = PROJECT.RESULTS_DIR[__file__]
@@ -251,52 +252,45 @@ def get_error_plots(
     fig.savefig(RESULT_DIR / "LinODE_odeint_comparison.png", dpi=300)
 
 
-@pytest.mark.flaky(reruns=3)
-@pytest.mark.parametrize("num_samples", [100], ids=lambda n_samples: f"{n_samples=}")
-@pytest.mark.parametrize("quantile", [0.95], ids=lambda q: f"{q=}")
-@pytest.mark.parametrize("device", ["cpu", "cuda"])
-@pytest.mark.parametrize("precision", ["single", "double"])
-def test_linode_error(
+@pytest.mark.parametrize("device", DEVICES)
+@pytest.mark.parametrize("dtype", DTYPES, ids=str)
+@pytest.mark.parametrize(
+    ("kernel", "expected"),
+    [
+        # A diagonal system evolves each coordinate as a scalar exponential.
+        pytest.param(
+            [[-1.0, 0.0], [0.0, 1.0]],
+            [[e, 2 / e], [1.0, 2.0], [1 / e, 2 * e]],
+            id="diagonal",
+        ),
+        # A² = 0, so exp(Δt A) = I + Δt A.
+        pytest.param(
+            [[0.0, 1.0], [0.0, 0.0]],
+            [[-1.0, 2.0], [1.0, 2.0], [3.0, 2.0]],
+            id="nilpotent",
+        ),
+    ],
+)
+def test_linear_flow_forecast(
+    kernel: list[list[float]],
+    expected: list[list[float]],
     *,
-    precision: Literal["single", "double"],
     device: str,
-    quantile: float,
-    num_samples: int,
+    dtype: torch.dtype,
 ) -> None:
-    r"""Compare `LinODE` against `scipy.odeint` on random linear system."""
-    if device == "cuda" and not torch.cuda.is_available():
-        pytest.skip("CUDA not available")
-
-    match precision:
-        case "single":
-            tolerances = (10**-2, 10**-1, 10**1)
-        case "double":
-            tolerances = (10**-2, 10**-1, 10**1)
-        case _:
-            raise AssertionError(f"Unknown precision {precision}")
-
-    logger = logging.getLogger(f"{__name__}/{LinearFlow.__name__}")
-    logger.info("Testing %s.", LinearFlow)
-
-    logger.info(f"Generating {num_samples} samples in {precision} precision")
-    errors = np.array(
-        [
-            compute_linode_error(precision=precision, device=device)
-            for _ in trange(num_samples)
-        ],
-        dtype=np.float32,
-    ).T
-
-    for err, tol in zip(errors, tolerances, strict=True):
-        # we want that the error is smaller than the tolerance in 95% of the cases
-        q = np.nanquantile(err, quantile)
-        logger.info(f"{quantile}% quantile {q}")
-        assert q <= tol, f"{quantile} quantile {q=} larger than allowed {tol=}"
-        if 100 * q < tol:
-            raise AssertionError(
-                f"The tolerance seems too loose: {quantile} quantile {q} << {tol}"
-            )
-    logger.info("%s passes test ✔ ", LinearFlow)
+    r"""Check closed-form forecasts before, at, and after a nonzero origin."""
+    flow = LinearFlow(
+        2,
+        kernel_initialization=torch.tensor(kernel, dtype=dtype, device=device),
+        use_rezero=False,
+    )
+    timestamps = torch.tensor([2.0, 3.0, 4.0], dtype=dtype, device=device)
+    x0 = torch.tensor([1.0, 2.0], dtype=dtype, device=device)
+    actual = flow.forecast(timestamps, x0, t0=3.0)
+    reference = torch.tensor(expected, dtype=dtype, device=device)
+    # Allow for rounding in the matrix exponential and matrix-vector product.
+    tol = 32 * torch.finfo(dtype).eps
+    torch.testing.assert_close(actual, reference, atol=tol, rtol=tol)
 
 
 @pytest.mark.slow
