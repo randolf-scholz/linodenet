@@ -5,6 +5,9 @@ __*/
 !/**/.idea/
 !/**/.vscode/
 
+# for local development
+scratch
+
 # local files
 *.local.*
 # tensorboard
