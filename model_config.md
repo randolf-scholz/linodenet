@@ -37,9 +37,15 @@ rather using only the `from_config` method.
 ```python
 from collections.abc import Mapping
 
+
 class Module: ...
+
+
 class ModuleConfig(Mapping[str, object]): ...
+
+
 type CFG = Mapping[str, object]
+
 
 class Foo(Module):
     class Config(ModuleConfig):
@@ -86,13 +92,11 @@ A dictionary is a `ConfigDict` if it contains at least the following keys:
 which allows us to initialize the module.
 
 ```python
-
 class Model:
     def __init__(
         self,
         submodule: "Module",
         mandatory_arg: int,
         optional_arg: bool = True,
-     ) -> None:
-        ...
+    ) -> None: ...
 ```
