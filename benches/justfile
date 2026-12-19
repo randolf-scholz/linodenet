@@ -18,6 +18,6 @@ time-imports:
     echo "Project root: $(pwd)"
     IFS=,
     uv run python -X importtime -c \
-      "import ${dependencies[*]}; import linodenet" \
+      "import ${dependencies[*]}; import imtskit" \
       2> tests/import_time.log
     uv run tuna tests/import_time.log

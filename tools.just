@@ -38,18 +38,6 @@ lock project="." *args:
     ln -s -- "$PWD" "$lock_project"
     uv lock --project "$lock_project" "$@"
 
-[doc("Upgrade the workspace lockfile and sync the selected project.")]
-[group("development")]
-[working-directory(project)]
-upgrade project=".":
-    uv lock --upgrade
-    uv sync
-
-[doc('Run pyclean.')]
-[group("development")]
-pyclean project=".":
-    {{ pyclean }} {{ quote(project) }} --debris
-
 clean_exclusions := "-path './third_party' -prune -o -name '.venv' -prune -o"
 
 [doc("Remove generated artifacts and caches.")]
@@ -121,7 +109,7 @@ tombi-format project="." *args:
 [doc("Run pytest in the selected project directory.")]
 [group("test")]
 [working-directory(project)]
-pytest project="." *args:
+test project="." *args:
     shift && uv run pytest "$@"
 
 [doc("Run pytest benchmarks from the selected project's benches/ by default.")]
@@ -179,22 +167,5 @@ build project="." *args:
 publish project="." *args:
     shift && uv publish "$@"
 
-[doc("Display the project license.")]
-[group("information")]
-[working-directory(project)]
-license project=".":
-    @cat LICENSE
-
-[doc("Display the project README.")]
-[group("information")]
-[working-directory(project)]
-readme project=".":
-    @cat README.md
-
 [doc("Run linters and type checkers.")]
-[group("meta")]
 lint project=".": (ruff project) (ty project) (pyrefly project)
-
-[doc("Run tests.")]
-[group("meta")]
-test project=".": (pytest project)
