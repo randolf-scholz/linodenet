@@ -93,6 +93,22 @@ tombi-format *args:
 pytest *args:
     uv run pytest
 
+[doc("Run a project's tests and doctests with branch coverage and write .reports/coverage/index.html.")]
+[group("test")]
+coverage project="." *args:
+    #!/usr/bin/env bash
+    set -eu
+
+    cd -- "$1"
+    shift
+    mkdir -p .reports/coverage
+
+    export COVERAGE_FILE=.reports/coverage/.coverage
+    uv run --project {{ quote(source_directory()) }} pytest \
+        -p no:rerunfailures --benchmark-skip --ignore=tests/benchmarks --ignore=tests/experiments \
+        --doctest-modules -o 'testpaths=src tests' --cov=src --cov-branch \
+        --cov-report=term-missing --cov-report=html:.reports/coverage "$@"
+
 [doc("Run tox.")]
 [group("test")]
 tox *args:
