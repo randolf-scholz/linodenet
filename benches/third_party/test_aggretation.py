@@ -3,7 +3,7 @@ r"""Compare speed of different aggregation algorithms."""
 import pytest
 import torch
 from pytest_benchmark.fixture import BenchmarkFixture
-from torch import Tensor, jit
+from torch import Tensor
 
 
 def square_norm(x: Tensor) -> Tensor:
@@ -14,9 +14,11 @@ def square_norm(x: Tensor) -> Tensor:
 aggregations = {
     "norm2-mul-sum": lambda x: x.mul(x).sum(),
     "norm2-pow2-sum": lambda x: x.pow(2).sum(),
-    "norm2-jit": jit.script(square_norm),
     "norm2-einsum": lambda x: torch.einsum("..., ... -> ", x, x),
 }
+
+if (jit := getattr(torch, "jit", None)) is not None:
+    aggregations["norm2-jit"] = jit.script(square_norm)
 
 
 @pytest.mark.benchmark
