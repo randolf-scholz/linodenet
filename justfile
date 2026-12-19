@@ -10,7 +10,6 @@ export GIT_ROOT := `git rev-parse --show-toplevel`
 export GIT_PREFIX := `git rev-parse --show-prefix`
 export TEST_DIR := GIT_ROOT / "tests"
 
-[default]
 [doc('List available commands.')]
 help:
     @just --justfile {{ justfile() }} --list --list-submodules --unsorted

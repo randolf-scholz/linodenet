@@ -113,6 +113,22 @@ hooks = [
 
 [[repos]]
 repo = "local"
+
+hooks = [
+    {
+        id = "just-lsp",
+        name = "just-lsp",
+        entry = "just-lsp analyze",
+        language = "python",
+        additional_dependencies = ["just-lsp"],
+        files = '(^|/)\.?(?i:justfile)$|\.just$',
+        pass_filenames = false,
+    }
+]
+
+
+[[repos]]
+repo = "local"
 hooks = [
     {
         id = "unknown-inline-pragma",

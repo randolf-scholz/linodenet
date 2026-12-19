@@ -1,3 +1,4 @@
+set minimum-version := "1.59.0"
 set positional-arguments
 set shell := ["sh", "-cu"]
 
@@ -11,10 +12,9 @@ mypy := "uvx mypy@2.5.0"
 pyclean := "uvx pyclean"
 zensical := "uvx --with 'mkdocstrings[python]' -- zensical"
 
-export TOX_PARALLEL := env_var_or_default("TOX_PARALLEL", "auto")
-export TOX_CPUS_PER_WORKER := env_var_or_default("TOX_CPUS_PER_WORKER", "2")
+export TOX_PARALLEL := env("TOX_PARALLEL", "auto")
+export TOX_CPUS_PER_WORKER := env("TOX_CPUS_PER_WORKER", "2")
 
-[default]
 [doc("List available recipes.")]
 help:
     @just --list
@@ -37,7 +37,7 @@ lock project="." *args:
 
     # Discover the selected project through a symlink outside the workspace.
     lock_dir=$(mktemp -d -- "/tmp/${caller_dir##*/}.lock.XXXXXX")
-    lock_project=$lock_dir/${PWD##*/}
+    lock_project="$lock_dir/${PWD##*/}"
     ln -s -- "$PWD" "$lock_project"
     uv lock --project "$lock_project" "$@"
 
@@ -126,9 +126,13 @@ pytest project="." *args:
 [group("test")]
 bench *args:
     uv run --with 'pytest-benchmark[histogram]' pytest \
-        -p benchmark -o 'testpaths=benches' \
-        --benchmark-only --benchmark-autosave --benchmark-compare \
-        --ignore=benches/third_party/test_cpp_kernel_fusion.py "$@"
+        -p benchmark \
+        -o 'testpaths=benches' \
+        --benchmark-only \
+        --benchmark-autosave \
+        --benchmark-compare \
+        --ignore="benches/third_party/test_cpp_kernel_fusion.py" \
+        "$@"
 
 [doc("Run a project's tests and doctests with branch coverage and write .reports/coverage/index.html.")]
 [group("test")]
@@ -142,9 +146,15 @@ coverage project="." *args:
 
     export COVERAGE_FILE=.reports/coverage/.coverage
     uv run --with 'pytest-cov' pytest \
-        -p pytest_cov --ignore=tests/experiments \
-        --doctest-modules -o 'testpaths=src tests' --cov=src --cov-branch \
-        --cov-report=term-missing --cov-report=html:.reports/coverage "$@"
+        -p pytest_cov \
+        -o 'testpaths=src tests' \
+        --doctest-modules
+        --ignore="tests/experiments" \
+        --cov-branch \
+        --cov="src" \
+        --cov-report="term-missing" \
+        --cov-report="html:.reports/coverage" \
+        "$@"
 
 [doc("Run tox.")]
 [group("test")]
