@@ -163,8 +163,6 @@ test = [
     "pygal>=3.1.3",
     "pytest-benchmark[histogram]>=5.3.1",
     "pytest-cov>=7.1.0",
-    "pytest-repeat>=0.9.4",
-    "pytest-rerunfailures>=16.7",
     "pytest-xdist>=3.9.0",
     "pytest>=9.2.0",
     "pyyaml>=6.0.5",
@@ -634,9 +632,7 @@ markers = [
     "serial",
     "interactive",
     "manual",
-    "flaky: mark tests that may be retried when pytest-rerunfailures is installed",
 ]
-required_plugins = ["pytest-repeat"]
 addopts = [
     # Load optional plugins explicitly with `-p`.
     "-p", "no:benchmark",
@@ -644,10 +640,6 @@ addopts = [
     "-p", "no:pytest_cov",
     "--doctest-modules",
     # "--junit-xml=.reports/pytest.xml",
-    # rerunfailures options
-    #    "--reruns=",          # number of times to re-run failed tests (default 0)
-    #    "--reruns-delay=",    # add time (seconds) delay between reruns.
-    #    "--only-rerun=",      # If passed, only rerun errors matching the regex provided.
     # xdists options
     # "--numprocesses=0", # number of parallel processes
     # "--dist=loadfile", # distribute tests by scope (module or class)

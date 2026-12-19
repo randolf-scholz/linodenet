@@ -120,13 +120,13 @@ pytest project="." *args:
 
     cd -- "$1"
     shift
-    uv run pytest -p no:rerunfailures "$@"
+    uv run pytest "$@"
 
 [doc("Run pytest benchmarks from the current project's benches/ by default.")]
 [group("test")]
 bench *args:
     uv run --with 'pytest-benchmark[histogram]' pytest \
-        -p no:rerunfailures -p benchmark -o 'testpaths=benches' \
+        -p benchmark -o 'testpaths=benches' \
         --benchmark-only --benchmark-autosave --benchmark-compare \
         --ignore=benches/third_party/test_cpp_kernel_fusion.py "$@"
 
@@ -142,7 +142,7 @@ coverage project="." *args:
 
     export COVERAGE_FILE=.reports/coverage/.coverage
     uv run --with 'pytest-cov' pytest \
-        -p no:rerunfailures -p pytest_cov --ignore=tests/experiments \
+        -p pytest_cov --ignore=tests/experiments \
         --doctest-modules -o 'testpaths=src tests' --cov=src --cov-branch \
         --cov-report=term-missing --cov-report=html:.reports/coverage "$@"
 

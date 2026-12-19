@@ -93,5 +93,5 @@ directory. The package's `pyproject.toml` also defines a tox matrix for testing
 across Python and PyTorch versions.
 
 ```sh
-timeout 30s uv run pytest -p no:rerunfailures tests
+uv run pytest tests
 ```

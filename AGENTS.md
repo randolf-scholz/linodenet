@@ -71,8 +71,8 @@ Project conventions for automated agents contributing to `imtskit`.
 
 - use `uv run <tool>` for all project-local Python commands, including `python`, `pytest`, `ruff`, `pyrefly`, and
   `pyright`.
-- disable the `pytest-rerunfailures` plugin and skip benchmark tests. Always run tests with a timeout like so:
-  `timeout 30s uv run pytest -p no:rerunfailures <tests>`
+- Skip benchmark tests. Always run tests with a timeout like so:
+  `timeout 30s uv run pytest <tests>`
 
 ## Shell commands and approvals
 
