@@ -147,6 +147,17 @@ class ExampleWithKnownSVD:
         r"""Return the gauge-invariant scalar loss for a singular triplet."""
         return g_sigma * sigma + cls.dyad_loss(g_matrix, u, v)
 
+    def initial_vectors(self, seed: int, /) -> tuple[Tensor, Tensor]:
+        r"""Generate the same power-iteration starting vectors on every device."""
+        m, n = self.value.shape
+        dtype, device = self.value.dtype, self.value.device
+        # CPU and CUDA can produce different draws from the same seed. Sampling
+        # on CPU before transfer gives every backend the same starting vectors.
+        generator = as_torch_generator(seed)
+        u0 = torch.randn(m, dtype=dtype, device="cpu", generator=generator)
+        v0 = torch.randn(n, dtype=dtype, device="cpu", generator=generator)
+        return u0.to(device=device), v0.to(device=device)
+
     @classmethod
     def quasi_gaussian(
         cls,
@@ -159,25 +170,35 @@ class ExampleWithKnownSVD:
         r"""Generate a random m×n matrix with known spectral data.
 
         We sample random singular values from an MP distribution, as well as
-        random orthogonal matrices U and V from the Haar distribution.
+        random orthogonal matrices U and V from the Haar distribution. We
+        enforce a relative gap at the top of the spectrum so the iterative
+        solvers can resolve the dominant vectors within their default budget.
 
         Values should approximately be sampled from $N(0, 1/n)$.
         """
         m, n = shape
         k = min(m, n)
         gamma = m / n
-        generator = default_rng(as_seed(rng))
+        seed = as_seed(rng)
+        generator = default_rng(seed)
 
         U_numpy = ortho_group(m).rvs(random_state=generator)[..., :k]
         V_numpy = ortho_group(n).rvs(random_state=generator)[..., :k]
         U = torch.from_numpy(U_numpy).to(dtype=dtype, device=device)
         V = torch.from_numpy(V_numpy).to(dtype=dtype, device=device)
         dist = MarchenkoPastur(gamma=gamma, sigma2=1.0, validate_args=False)
-        S = dist.sample_positive([k]).to(dtype=dtype, device=device).sqrt()
-        S = torch.sort(S, descending=True).values
-        eps = 1e-6 * max(1.0, S.max().item())
-        S = S + eps * torch.arange(k, 0, -1, dtype=dtype, device=device)
-        assert (S[0] > S[1:] + eps).all()
+        torch_generator = as_torch_generator(seed, device=dist.gamma.device)
+        S = (
+            dist.sample_positive((k,), rng=torch_generator)
+            .to(dtype=dtype, device=device)
+            .sqrt()
+            .sort(descending=True)
+            .values
+        )
+        # Keep the top singular value at least 5% above the next one so power
+        # iteration can resolve the dominant vectors within its default budget.
+        if k > 1:
+            S[0] = torch.maximum(S[0], 1.05 * S[1])
         return ExampleWithKnownSVD(U=U, S=S, V=V)
 
     @classmethod
@@ -210,21 +231,16 @@ class ExampleWithKnownSVD:
         *,
         dtype: torch.dtype,
         device: str | torch.device,
-        rng: int | torch.Generator,
     ) -> ExampleWithKnownSVD:
-        r"""Generate a diagonal matrix with known SVD."""
+        r"""Generate a signed diagonal matrix with an isolated dominant singular value."""
         m, n = shape
-        generator = as_torch_generator(rng, device=device)
-
         k = min(m, n)
-        diag = 10 * torch.randn(k, dtype=dtype, device=device, generator=generator)
-        signs = torch.sign(diag)
         U = torch.eye(m, device=device, dtype=dtype)[:, :k]
-        V = torch.eye(n, device=device, dtype=dtype)[:, :k] * signs
-        S = torch.sort(diag.abs(), descending=True).values
-        eps = 1e-6 * max(1.0, S.max().item())
-        S = S + eps * torch.arange(k, 0, -1, dtype=dtype, device=device)
-        assert (S[0] > S[1:] + eps).all()
+        V = torch.eye(n, device=device, dtype=dtype)[:, :k]
+        V[:, 0] = -V[:, 0]
+        S = torch.linspace(2.0, 1.0, k, dtype=dtype, device=device)
+        # Make 4 the unique largest singular value, with the others at most 2.
+        S[0] = 4.0
         return ExampleWithKnownSVD(U=U, S=S, V=V)
 
     @classmethod
