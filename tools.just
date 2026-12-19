@@ -122,11 +122,11 @@ pytest project="." *args:
     shift
     uv run pytest -p no:rerunfailures "$@"
 
-[doc("Run pytest benchmarks from benches/ by default.")]
+[doc("Run pytest benchmarks from the current project's benches/ by default.")]
 [group("test")]
 bench *args:
-    uv run --directory {{ quote(source_directory()) }} python -m pytest \
-        -p no:rerunfailures -p benchmark -n 0 --dist=no -o 'testpaths=benches' \
+    uv run --with 'pytest-benchmark[histogram]' pytest \
+        -p no:rerunfailures -p benchmark -o 'testpaths=benches' \
         --benchmark-only --benchmark-autosave --benchmark-compare \
         --ignore=benches/third_party/test_cpp_kernel_fusion.py "$@"
 
@@ -141,8 +141,8 @@ coverage project="." *args:
     mkdir -p .reports/coverage
 
     export COVERAGE_FILE=.reports/coverage/.coverage
-    uv run --project {{ quote(source_directory()) }} pytest \
-        -p no:rerunfailures --ignore=tests/experiments \
+    uv run --with 'pytest-cov' pytest \
+        -p no:rerunfailures -p pytest_cov --ignore=tests/experiments \
         --doctest-modules -o 'testpaths=src tests' --cov=src --cov-branch \
         --cov-report=term-missing --cov-report=html:.reports/coverage "$@"
 
@@ -153,8 +153,8 @@ tox *args:
 
 [doc("Build documentation.")]
 [group("distribution")]
-doc *args:
-    {{ zensical }} build --strict --config-file zensical.toml "$@"
+zensical *args:
+    {{ zensical }} build --strict --config-file docs/zensical.toml "$@"
 
 [doc("Build wheel and source distributions.")]
 [group("distribution")]

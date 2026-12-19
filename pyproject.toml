@@ -636,14 +636,12 @@ markers = [
     "manual",
     "flaky: mark tests that may be retried when pytest-rerunfailures is installed",
 ]
-required_plugins = [
-    "pytest-cov",
-    "pytest-repeat",
-    "pytest-xdist",
-]
+required_plugins = ["pytest-repeat"]
 addopts = [
-    # Benchmark recipes explicitly load the plugin with `-p benchmark`.
+    # Load optional plugins explicitly with `-p`.
     "-p", "no:benchmark",
+    "-p", "no:xdist",
+    "-p", "no:pytest_cov",
     "--doctest-modules",
     # "--junit-xml=.reports/pytest.xml",
     # rerunfailures options
@@ -651,8 +649,8 @@ addopts = [
     #    "--reruns-delay=",    # add time (seconds) delay between reruns.
     #    "--only-rerun=",      # If passed, only rerun errors matching the regex provided.
     # xdists options
-    "--numprocesses=0", # number of parallel processes
-    "--dist=loadfile", # distribute tests by scope (module or class)
+    # "--numprocesses=0", # number of parallel processes
+    # "--dist=loadfile", # distribute tests by scope (module or class)
     # coverage options
     # "--cov=imtskit",
     # "--cov-report=term:skip-covered",
