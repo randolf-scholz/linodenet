@@ -73,18 +73,28 @@ def test_register_parametrization_uses_upper_triangular_cache() -> None:
 
 class TestTorchScript:
     def test_training_freshly_scripted_model(self) -> None:
+        script = getattr(jit, "script", None)
+        if not callable(script):
+            pytest.skip("torch.jit.script is unavailable in this PyTorch build")
+
         model = make_parametrized_model()
-        scripted = jit.script(model)
+        scripted = script(model)
 
         assert is_upper_triangular(scripted.weight)
         assert_update_refreshes_parametrized_weight(scripted)
 
     def test_training_deserialized_scripted_model(self) -> None:
+        script = getattr(jit, "script", None)
+        save = getattr(jit, "save", None)
+        load = getattr(jit, "load", None)
+        if not (callable(script) and callable(save) and callable(load)):
+            pytest.skip("requires torch.jit.script, torch.jit.save, and torch.jit.load")
+
         model = make_parametrized_model()
         with TemporaryDirectory() as directory:
             path = Path(directory) / "model.pt"
-            jit.save(jit.script(model), path)
-            scripted = jit.load(path)
+            save(script(model), path)
+            scripted = load(path)
 
         assert is_upper_triangular(scripted.weight)
         assert_update_refreshes_parametrized_weight(scripted)
