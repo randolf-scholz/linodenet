@@ -10,8 +10,9 @@ import warnings
 from collections.abc import Callable, Mapping
 from typing import Any, Final, Never, overload
 
+import pytest
 import torch
-from torch import Tensor, jit
+from torch import Tensor
 from torch.nn import Module
 
 from imtskit.testing import assert_is_trainable, check_backward, check_forward
@@ -348,19 +349,23 @@ class TestSuite:
 
 
 @overload
-def check_jit_scriptable(arg: Module, /) -> jit.ScriptModule: ...
+def check_jit_scriptable(arg: Module, /) -> Module: ...
 @overload
-def check_jit_scriptable(arg: Func, /) -> jit.ScriptFunction: ...
-def check_jit_scriptable(
-    arg: Module | Func, /
-) -> jit.ScriptModule | jit.ScriptFunction:
+def check_jit_scriptable(arg: Func, /) -> Func: ...
+def check_jit_scriptable(arg: Module | Func, /) -> Module | Func:
     r"""Test JIT compilation.
 
     Raises:
         AssertionError: If JIT compilation fails.
     """
+    jit: Any | None = getattr(torch, "jit", None)
+    jit_script = getattr(jit, "script", None)
+
+    if not callable(jit_script):
+        pytest.skip("torch.jit.script is unavailable in this PyTorch build")
+
     try:
-        scripted = jit.script(arg)
+        scripted = jit_script(arg)
     except Exception as exc:
         raise AssertionError("Model JIT compilation Failed!") from exc
     return scripted
@@ -372,21 +377,35 @@ def check_jit_serializable[M: Module | Func](arg: M, /) -> M:
     Raises:
         AssertionError: If JIT compilation, saving, or loading fails.
     """
+    jit: Any | None = getattr(torch, "jit", None)
+    jit_load = getattr(jit, "load", None)
+    jit_save = getattr(jit, "save", None)
+    jit_function = getattr(jit, "ScriptFunction", None)
+    jit_module = getattr(jit, "ScriptModule", None)
+
+    if not (
+        callable(jit_save)
+        and callable(jit_load)
+        and (isinstance(jit_module, type) and issubclass(jit_module, Module))
+        and (isinstance(jit_function, type) and issubclass(jit_function, Callable))
+    ):
+        pytest.skip("requires torch.jit.save and torch.jit.load")
+
     scripted = (
         arg
-        if isinstance(arg, jit.ScriptModule | jit.ScriptFunction)
+        if isinstance(arg, (jit_function, jit_module))  # pyrefly: ignore[invalid-argument]
         else check_jit_scriptable(arg)
     )
 
     with tempfile.TemporaryFile() as file:
         try:
-            jit.save(scripted, file)
+            jit_save(scripted, file)
             file.seek(0)
         except Exception as exc:
             raise AssertionError("Model saving failed!") from exc
 
         try:
-            loaded = jit.load(file)
+            loaded = jit_load(file)
         except Exception as exc:
             raise AssertionError("Model loading failed!") from exc
 
