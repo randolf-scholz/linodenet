@@ -251,11 +251,8 @@ def serialize_model[M: nn.Module | ExportedProgram](
         raise ValueError("Model file extension must be .pt or .zip")
 
     jit = getattr(torch, "jit", None)
-    torchscript_module = getattr(jit, "RecursiveScriptModule", nn.Module)
-    if not (
-        isinstance(torchscript_module, type)
-        and issubclass(torchscript_module, nn.Module)
-    ):
+    jit_module = getattr(jit, "RecursiveScriptModule", nn.Module)
+    if not (isinstance(jit_module, type) and issubclass(jit_module, nn.Module)):
         raise TypeError("Expected TorchScript module")
 
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -283,7 +280,7 @@ def serialize_model[M: nn.Module | ExportedProgram](
         write_environment(archive, CONFIG.ENVIRONMENT_FILE)
         with archive.open(CONFIG.MODEL_FILE, "w") as model_file:
             match model:
-                case torchscript_module() if jit is not None:
+                case jit_module() if jit is not None:
                     fmt = "torchscript"
                     jit.save(model, model_file)
                 case ExportedProgram():
