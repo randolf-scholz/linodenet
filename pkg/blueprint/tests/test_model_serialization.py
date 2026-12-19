@@ -3,6 +3,7 @@ r"""Demonstration of model configuration inference and export."""
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+import pytest
 import torch
 from torch import Tensor, nn
 
@@ -47,3 +48,23 @@ class TestSerialization:
         assert isinstance(original_weight := model[0].weight, Tensor)
         assert isinstance(deserialized_weight := deserialized[0].weight, Tensor)
         assert torch.equal(original_weight, deserialized_weight)
+
+    def test_torchscript(self, tmp_path: Path) -> None:
+        jit = getattr(torch, "jit", None)
+        script = getattr(jit, "script", None)
+        if not (
+            callable(script)
+            and callable(getattr(jit, "save", None))
+            and callable(getattr(jit, "load", None))
+        ):
+            pytest.skip("requires torch.jit.script, torch.jit.save, and torch.jit.load")
+
+        model = nn.Linear(4, 8)
+        scripted = script(model)
+        path = tmp_path / "model.zip"
+        spec = serialize_model(scripted, path, hyperparameters={})
+        deserialized = deserialize_model(path)
+
+        assert spec["__storage_format__"] == "torchscript"
+        inputs = torch.randn(3, 4)
+        torch.testing.assert_close(deserialized(inputs), model(inputs))
