@@ -19,6 +19,23 @@ help:
 sync *args:
     uv sync "$@"
 
+[doc("Lock the workspace at the root or lock a package directory independently.")]
+[group("development")]
+lock project="." *args:
+    #!/usr/bin/env bash
+    set -eu
+
+    caller_dir=$PWD
+    project=$1
+    shift
+    cd -- "$project"
+
+    # Discover the selected project through a symlink outside the workspace.
+    lock_dir=$(mktemp -d -- "/tmp/${caller_dir##*/}.lock.XXXXXX")
+    lock_project=$lock_dir/${PWD##*/}
+    ln -s -- "$PWD" "$lock_project"
+    uv lock --project "$lock_project" "$@"
+
 [doc("Upgrade project dependencies.")]
 [group("development")]
 upgrade:
