@@ -1,4 +1,8 @@
 #!/usr/bin/env just --justfile
+set allow-duplicate-recipes # Keep the root help, clean, and build recipes.
+
+import 'tools.just'
+
 mod docs
 mod tests
 
