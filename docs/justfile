@@ -1,10 +1,14 @@
 #!/usr/bin/env -S just --justfile
-BUILD_DIR := "./build"
+set minimum-version := "1.59.0"
+set shell := ["sh", "-cu"]
+set positional-arguments
+
+import '../tools.just'
 
 [default]
 [doc('List available commands.')]
 help:
-    @just --justfile {{ source_directory() / "justfile" }} --list --unsorted
+    @just --justfile {{ quote(source_directory() / "justfile") }} --list --unsorted
 
 alias make := build
 
@@ -12,8 +16,8 @@ alias make := build
 build *zensical_args:
     # Stage authored pages and static files, and generate API Markdown and navigation.
     uv run python prepare_sources.py
-    uv run zensical build --strict --config-file zensical.toml {{ zensical_args }}
+    {{ zensical }} build --strict --config-file zensical.toml "$@"
 
 [doc('Clean all documentation build artifacts.')]
 clean:
-    rm -rf {{ BUILD_DIR }}
+    rm -rf -- build
