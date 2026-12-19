@@ -7,6 +7,7 @@ tox := "uvx --with tox-uv -- tox"
 tombi := "uvx tombi@1.12.0"
 tach := "uvx tach@0.35.3"
 mypy := "uvx mypy@2.5.0"
+pyclean := "uvx pyclean"
 zensical := "uvx --with mkdocstrings[python] -- zensical"
 
 export TOX_PARALLEL := env_var_or_default("TOX_PARALLEL", "auto")
@@ -45,10 +46,30 @@ upgrade:
     uv lock --upgrade
     uv sync
 
+[doc('Run pyclean.')]
+[group("development")]
+pyclean directory=".":
+    {{ pyclean }} "$directory" --debris
+
 [doc("Remove generated artifacts and caches.")]
 [group("development")]
 clean:
-    rm -rf build dist .tox .pytest_cache .ruff_cache
+    #!/usr/bin/env bash
+    set -eu
+
+    find . -maxdepth 1 -name 'build' -exec rm -rf -- {} +  # scikit-build-core
+    find . -maxdepth 1 -name 'dist' -exec rm -rf -- {} +  # uv build
+    find . -type d -name '__pycache__' -prune -exec rm -rf -- {} +  # python
+    find . -type d -name '.tox' -prune -exec rm -rf -- {} +  # tox
+    find . -type d -name '.ruff_cache' -prune -exec rm -rf -- {} +  # ruff
+    find . -type d -name '.pytest_cache' -prune -exec rm -rf -- {} +  # pytest
+    find . -type d -name '.mypy_cache' -prune -exec rm -rf -- {} +  # mypy
+    find . -type d -name '.pyright' -prune -exec rm -rf -- {} +  # pyright
+    find . -type d -name '.benchmarks' -prune -exec rm -rf -- {} +  # pytest-benchmark
+    find . -type d -name '.reports' -prune -exec rm -rf -- {} +  # coverage
+    find . -type d -name '.ipynb_checkpoints' -prune -exec rm -rf -- {} +  # jupyter
+    find . -type d -name '.cache' -prune -exec rm -rf -- {} +  # zensical
+    find . -type d -name '.tach' -prune -exec rm -rf -- {} +  # tach
 
 [doc("Run Ruff.")]
 [group("lint")]

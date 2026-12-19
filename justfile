@@ -15,10 +15,6 @@ export TEST_DIR := GIT_ROOT / "tests"
 help:
     @just --justfile {{ justfile() }} --list --list-submodules --unsorted
 
-[doc('Remove generated Python cache and build artifacts.')]
-clean:
-    uv run pyclean {{ GIT_ROOT }} --debris
-
 [doc('Build release source and wheel distributions.')]
 build-release:
     uv build -Ccmake.build-type=Release
