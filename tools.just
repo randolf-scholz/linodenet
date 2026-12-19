@@ -51,30 +51,24 @@ upgrade:
 pyclean directory=".":
     {{ pyclean }} {{ quote(directory) }} --debris
 
+clean_exclusions := "-path './third_party' -prune -o -name '.venv' -prune -o"
+
 [doc("Remove generated artifacts and caches.")]
 [group("development")]
 clean:
-    #!/usr/bin/env bash
-    set -eu
-
-    excluded=(
-        -path './third_party' -prune -o
-        -name '.venv' -prune -o
-    )
-
-    find .  -maxdepth 1 -type d -name 'build' -exec rm -rf -- {} +  # scikit-build-core
-    find .  -maxdepth 1 -type d -name 'dist'  -exec rm -rf -- {} +  # uv build
-    find . "${excluded[@]}" -type d -name '__pycache__' -prune -exec rm -rf -- {} +  # python
-    find . "${excluded[@]}" -type d -name '.tox' -prune -exec rm -rf -- {} +  # tox
-    find . "${excluded[@]}" -type d -name '.ruff_cache' -prune -exec rm -rf -- {} +  # ruff
-    find . "${excluded[@]}" -type d -name '.pytest_cache' -prune -exec rm -rf -- {} +  # pytest
-    find . "${excluded[@]}" -type d -name '.mypy_cache' -prune -exec rm -rf -- {} +  # mypy
-    find . "${excluded[@]}" -type d -name '.pyright' -prune -exec rm -rf -- {} +  # pyright
-    find . "${excluded[@]}" -type d -name '.benchmarks' -prune -exec rm -rf -- {} +  # pytest-benchmark
-    find . "${excluded[@]}" -type d -name '.reports' -prune -exec rm -rf -- {} +  # coverage
-    find . "${excluded[@]}" -type d -name '.ipynb_checkpoints' -prune -exec rm -rf -- {} +  # jupyter
-    find . "${excluded[@]}" -type d -name '.cache' -prune -exec rm -rf -- {} +  # zensical
-    find . "${excluded[@]}" -type d -name '.tach' -prune -exec rm -rf -- {} +  # tach
+    find . -maxdepth 1 -type d -name 'build' -exec rm -rf -- {} +  # scikit-build-core
+    find . -maxdepth 1 -type d -name 'dist' -exec rm -rf -- {} +  # uv build
+    find . {{ clean_exclusions }} -type d -name '__pycache__' -prune -exec rm -rf -- {} +
+    find . {{ clean_exclusions }} -type d -name '.tox' -prune -exec rm -rf -- {} +  # tox
+    find . {{ clean_exclusions }} -type d -name '.ruff_cache' -prune -exec rm -rf -- {} +  # ruff
+    find . {{ clean_exclusions }} -type d -name '.pytest_cache' -prune -exec rm -rf -- {} +  # pytest
+    find . {{ clean_exclusions }} -type d -name '.mypy_cache' -prune -exec rm -rf -- {} +  # mypy
+    find . {{ clean_exclusions }} -type d -name '.pyright' -prune -exec rm -rf -- {} +  # pyright
+    find . {{ clean_exclusions }} -type d -name '.benchmarks' -prune -exec rm -rf -- {} +  # pytest-benchmark
+    find . {{ clean_exclusions }} -type d -name '.reports' -prune -exec rm -rf -- {} +  # coverage
+    find . {{ clean_exclusions }} -type d -name '.ipynb_checkpoints' -prune -exec rm -rf -- {} +  # jupyter
+    find . {{ clean_exclusions }} -type d -name '.cache' -prune -exec rm -rf -- {} +  # zensical
+    find . {{ clean_exclusions }} -type d -name '.tach' -prune -exec rm -rf -- {} +  # tach
 
 [doc("Run Ruff.")]
 [group("lint")]
