@@ -125,15 +125,15 @@ dependencies = [
 dev = [
     { include-group = "build" },
     { include-group = "docs" },
-    { include-group = "linters" },
+    { include-group = "lint" },
     { include-group = "misc" },
-    { include-group = "tests" },
+    { include-group = "test" },
     { include-group = "typing" },
 ]
 build = [
     "cmake>=4.5.1",
     "ninja>=1.13.2",
-    "scikit-build-core>=1.2.0",
+    "scikit-build-core>=1.2.1",
 ]
 docs = [
     "mkdocstrings[python]>=1.0.8",
@@ -148,13 +148,13 @@ misc = [
     "polars>=2.2.0",
     "psutil>=7.2.2",
 ]
-linters = [
+lint = [
     "mdformat>=1.0.0",
     "prek>=0.6.1",
     "ruff>=0.17.8",
     "tach>=0.35.3",
 ]
-tests = [
+test = [
     "coverage>=7.18.0",
     "hypothesis[numpy,pytest]>=6.177.1",
     "matplotlib>=3.11.2",
@@ -172,6 +172,7 @@ tests = [
     "torchdiffeq>=0.2.5",
     "torchinfo>=1.8.0",
     "tqdm>=4.70.2",
+    "tox>=4.71.0",
 ]
 typing = [
     "mypy>=2.5.0",
@@ -192,6 +193,7 @@ typing = [
     "types-tqdm>=4.70.0.20261217",
     "typing-extensions>=4.16.0",
 ]
+
 
 
 [tool.tach]
@@ -410,7 +412,7 @@ search-path = [
     "pkg/blueprint/src",
     "pkg/signatures/src",
     "pkg/torch_parametrize/src",
-    ".",  # Resolve imports from the test helper package `tests.testing`.
+    ".", # Resolve imports from the test helper package `tests.testing`.
 ]
 replace-imports-with-any = [
     "torchdiffeq",
