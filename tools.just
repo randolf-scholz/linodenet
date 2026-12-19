@@ -9,6 +9,9 @@ tach := "uvx tach@0.35.3"
 mypy := "uvx mypy@2.5.0"
 zensical := "uvx zensical"
 
+export TOX_PARALLEL := env_var_or_default("TOX_PARALLEL", "auto")
+export TOX_CPUS_PER_WORKER := env_var_or_default("TOX_CPUS_PER_WORKER", "2")
+
 [default]
 [doc("List available recipes.")]
 help:
@@ -112,7 +115,7 @@ coverage project="." *args:
 [doc("Run tox.")]
 [group("test")]
 tox *args:
-    {{ tox }} -p auto "$@"
+    {{ tox }} "$@"
 
 [doc("Build documentation.")]
 [group("distribution")]
