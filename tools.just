@@ -49,7 +49,7 @@ upgrade:
 [doc('Run pyclean.')]
 [group("development")]
 pyclean directory=".":
-    {{ pyclean }} "$directory" --debris
+    {{ pyclean }} {{ quote(directory) }} --debris
 
 [doc("Remove generated artifacts and caches.")]
 [group("development")]
