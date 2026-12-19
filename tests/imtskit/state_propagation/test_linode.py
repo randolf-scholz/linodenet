@@ -293,6 +293,74 @@ def test_linear_flow_forecast(
     torch.testing.assert_close(actual, reference, atol=tol, rtol=tol)
 
 
+@pytest.mark.parametrize("device", DEVICES)
+@pytest.mark.parametrize("dtype", DTYPES, ids=str)
+def test_linear_flow_forecast_batched_origins(device: str, dtype: torch.dtype) -> None:
+    r"""Broadcast a distinct tensor origin across each row of timestamps."""
+    kernel = torch.tensor([[0.0, 1.0], [0.0, 0.0]], dtype=dtype, device=device)
+    flow = LinearFlow(2, kernel_initialization=kernel, use_rezero=False)
+    timestamps = torch.tensor(
+        [[2.0, 3.0, 5.0], [-4.0, -1.0, 0.0]], dtype=dtype, device=device
+    )
+    t0 = torch.tensor([[3.0], [-1.0]], dtype=dtype, device=device)
+    x0 = torch.tensor([[1.0, 2.0], [-2.0, 1.0]], dtype=dtype, device=device)
+    # The nilpotent kernel gives x₁(t) = x₁(t₀) + (t − t₀)x₂(t₀).
+    expected = torch.tensor(
+        [
+            [[-1.0, 2.0], [1.0, 2.0], [5.0, 2.0]],
+            [[-5.0, 1.0], [-2.0, 1.0], [-1.0, 1.0]],
+        ],
+        dtype=dtype,
+        device=device,
+    )
+
+    actual = flow.forecast(timestamps, x0, t0=t0)
+    tol = 32 * torch.finfo(dtype).eps
+    torch.testing.assert_close(actual, expected, atol=tol, rtol=tol)
+
+
+@pytest.mark.parametrize("device", DEVICES)
+@pytest.mark.parametrize("dtype", DTYPES, ids=str)
+@pytest.mark.parametrize(
+    ("dim", "horizon", "seed"), [(8, 4.0, 0), (32, 8.0, 1), (64, 12.0, 2)]
+)
+def test_linear_flow_forecast_dense(
+    *, dim: int, horizon: float, seed: int, device: str, dtype: torch.dtype
+) -> None:
+    r"""Compare each seeded dense system with a double-precision SciPy solution."""
+    rng = np.random.default_rng(seed)
+    kernel = torch.tensor(rng.normal(size=(dim, dim)) / np.sqrt(dim), dtype=dtype)
+    x0 = torch.tensor(rng.normal(size=dim), dtype=dtype)
+    t_eval = horizon * np.array([0.0, 0.0625, 0.25, 0.5, 0.75, 1.0])
+    t0 = -2.5
+
+    # Integrate the same rounded kernel and initial state used by LinearFlow.
+    A = kernel.double().numpy()
+    solution = solve_ivp(
+        lambda _, x: A @ x,
+        (0.0, horizon),
+        y0=x0.double().numpy(),
+        t_eval=t_eval,
+        method="DOP853",
+        rtol=1e-12,
+        atol=1e-14,
+    )
+    assert solution.success, solution.message
+    expected = torch.from_numpy(solution.y.T)
+
+    flow = LinearFlow(dim, kernel_initialization=kernel.to(device), use_rezero=False)
+    timestamps = torch.tensor(t0 + t_eval, dtype=dtype, device=device)
+    actual = flow.forecast(timestamps, x0.to(device), t0=t0)
+
+    # Scale each error by its state norm so a near-zero coordinate is judged
+    # against the size of the whole coupled state. Allow for both solvers' error.
+    scale = expected.abs().amax(dim=-1, keepdim=True).clamp_min(1.0)
+    tol = 128 * torch.finfo(dtype).eps + 1e-11
+    torch.testing.assert_close(
+        actual.detach().cpu() / scale, expected / scale, atol=tol, rtol=0.0
+    )
+
+
 @pytest.mark.slow
 def test_make_error_plot(num_samples: int = 100) -> None:  # ruff: ignore[PT028]
     logger = logging.getLogger(f"{__name__}/{LinearFlow.__name__}")
