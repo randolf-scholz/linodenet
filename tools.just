@@ -1,4 +1,5 @@
 set positional-arguments
+set shell := ["sh", "-cu"]
 
 ty := "uvx ty@1.5.0"
 ruff := "uvx ruff@0.17.8"
@@ -8,7 +9,7 @@ tombi := "uvx tombi@1.12.0"
 tach := "uvx tach@0.35.3"
 mypy := "uvx mypy@2.5.0"
 pyclean := "uvx pyclean"
-zensical := "uvx --with mkdocstrings[python] -- zensical"
+zensical := "uvx --with 'mkdocstrings[python]' -- zensical"
 
 export TOX_PARALLEL := env_var_or_default("TOX_PARALLEL", "auto")
 export TOX_CPUS_PER_WORKER := env_var_or_default("TOX_CPUS_PER_WORKER", "2")
