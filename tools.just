@@ -57,19 +57,24 @@ clean:
     #!/usr/bin/env bash
     set -eu
 
-    find . -maxdepth 1 -name 'build' -exec rm -rf -- {} +  # scikit-build-core
-    find . -maxdepth 1 -name 'dist' -exec rm -rf -- {} +  # uv build
-    find . -type d -name '__pycache__' -prune -exec rm -rf -- {} +  # python
-    find . -type d -name '.tox' -prune -exec rm -rf -- {} +  # tox
-    find . -type d -name '.ruff_cache' -prune -exec rm -rf -- {} +  # ruff
-    find . -type d -name '.pytest_cache' -prune -exec rm -rf -- {} +  # pytest
-    find . -type d -name '.mypy_cache' -prune -exec rm -rf -- {} +  # mypy
-    find . -type d -name '.pyright' -prune -exec rm -rf -- {} +  # pyright
-    find . -type d -name '.benchmarks' -prune -exec rm -rf -- {} +  # pytest-benchmark
-    find . -type d -name '.reports' -prune -exec rm -rf -- {} +  # coverage
-    find . -type d -name '.ipynb_checkpoints' -prune -exec rm -rf -- {} +  # jupyter
-    find . -type d -name '.cache' -prune -exec rm -rf -- {} +  # zensical
-    find . -type d -name '.tach' -prune -exec rm -rf -- {} +  # tach
+    excluded=(
+        -path './third_party' -prune -o
+        -name '.venv' -prune -o
+    )
+
+    find .  -maxdepth 1 -type d -name 'build' -exec rm -rf -- {} +  # scikit-build-core
+    find .  -maxdepth 1 -type d -name 'dist'  -exec rm -rf -- {} +  # uv build
+    find . "${excluded[@]}" -type d -name '__pycache__' -prune -exec rm -rf -- {} +  # python
+    find . "${excluded[@]}" -type d -name '.tox' -prune -exec rm -rf -- {} +  # tox
+    find . "${excluded[@]}" -type d -name '.ruff_cache' -prune -exec rm -rf -- {} +  # ruff
+    find . "${excluded[@]}" -type d -name '.pytest_cache' -prune -exec rm -rf -- {} +  # pytest
+    find . "${excluded[@]}" -type d -name '.mypy_cache' -prune -exec rm -rf -- {} +  # mypy
+    find . "${excluded[@]}" -type d -name '.pyright' -prune -exec rm -rf -- {} +  # pyright
+    find . "${excluded[@]}" -type d -name '.benchmarks' -prune -exec rm -rf -- {} +  # pytest-benchmark
+    find . "${excluded[@]}" -type d -name '.reports' -prune -exec rm -rf -- {} +  # coverage
+    find . "${excluded[@]}" -type d -name '.ipynb_checkpoints' -prune -exec rm -rf -- {} +  # jupyter
+    find . "${excluded[@]}" -type d -name '.cache' -prune -exec rm -rf -- {} +  # zensical
+    find . "${excluded[@]}" -type d -name '.tach' -prune -exec rm -rf -- {} +  # tach
 
 [doc("Run Ruff.")]
 [group("lint")]
