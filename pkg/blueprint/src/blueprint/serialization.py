@@ -30,7 +30,6 @@ from zipfile import ZipFile
 import torch
 from torch import nn
 from torch.export import ExportedProgram
-from torch.jit import RecursiveScriptModule
 
 from .core import (
     JSON,
@@ -113,7 +112,7 @@ class SavedStateDictBlueprint[T: nn.Module](
     __assets__: ReadOnly[list[str]]
 
 
-class SavedTorchScriptBlueprint[T: RecursiveScriptModule](
+class SavedTorchScriptBlueprint[T: nn.Module](
     SavedModelBlueprint[T],
     TypedDict,
 ):
@@ -244,11 +243,21 @@ def serialize_model[M: nn.Module | ExportedProgram](
     Raises:
         ValueError: If the file extension is unsupported.
         TypeError: If the model or supplied hyperparameters have an unsupported type.
+        RuntimeError: If TorchScript storage is requested without `torch.jit.save`.
     """
     # ensure path ends with .pt or .zip
     path = Path(filepath)
     if path.suffix not in {".pt", ".zip"}:
         raise ValueError("Model file extension must be .pt or .zip")
+
+    jit = getattr(torch, "jit", None)
+    torchscript_module = getattr(jit, "RecursiveScriptModule", nn.Module)
+    if not (
+        isinstance(torchscript_module, type)
+        and issubclass(torchscript_module, nn.Module)
+    ):
+        raise TypeError("Expected TorchScript module")
+
     path.parent.mkdir(parents=True, exist_ok=True)
 
     # determine the hyperparameters to save
@@ -274,9 +283,9 @@ def serialize_model[M: nn.Module | ExportedProgram](
         write_environment(archive, CONFIG.ENVIRONMENT_FILE)
         with archive.open(CONFIG.MODEL_FILE, "w") as model_file:
             match model:
-                case RecursiveScriptModule():
+                case torchscript_module() if jit is not None:
                     fmt = "torchscript"
-                    torch.jit.save(model, model_file)
+                    jit.save(model, model_file)
                 case ExportedProgram():
                     fmt = "torch_export"
                     torch.export.save(model, model_file)
@@ -319,6 +328,7 @@ def deserialize_model(path: FilePath, /) -> nn.Module:
     Raises:
         FileNotFoundError: If an archive path does not identify an existing file.
         ValueError: If a file extension or payload format is unsupported.
+        RuntimeError: If the archive uses TorchScript and `torch.jit.load` is unavailable.
     """
     path = Path(path)
     if not path.is_file():
@@ -349,6 +359,7 @@ def deserialize_model_from_blueprint[M: nn.Module | ExportedProgram](
         TypeError: If `spec` is not a serialized model blueprint.
         FileNotFoundError: If `__storage_path__` does not identify an existing file.
         ValueError: If the file extension or storage format is unsupported.
+        RuntimeError: If the archive uses TorchScript and `torch.jit.load` is unavailable.
     """
     if not is_serialized_model_blueprint(spec):
         raise TypeError("Expected a serialized model spec dictionary.")
@@ -366,7 +377,13 @@ def deserialize_model_from_blueprint[M: nn.Module | ExportedProgram](
     ):
         match fmt := spec["__storage_format__"]:
             case "torchscript":
-                module = torch.jit.load(model_file)
+                jit = getattr(torch, "jit", None)
+                jit_load = getattr(jit, "load", None)
+                if jit_load is None:
+                    raise RuntimeError(
+                        "TorchScript deserialization requires torch.jit.load"
+                    )
+                module = jit_load(model_file)
                 assert isinstance(module, nn.Module)
                 return cast("M", module)
             case "torch_export":
