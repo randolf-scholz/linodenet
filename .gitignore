@@ -6,14 +6,12 @@ __*/
 !/**/.vscode/
 
 # for local development
-scratch
+scratch/
 
 # local files
 *.local.*
 # tensorboard
 *events.out.tfevents*
-# temporary files
-tmp*.py
 # logfiles
 *.log
 # zip files
