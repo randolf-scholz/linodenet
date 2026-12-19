@@ -172,7 +172,7 @@ test = [
     "torchdiffeq>=0.2.5",
     "torchinfo>=1.8.0",
     "tqdm>=4.70.2",
-    "tox>=4.71.0",
+    "tox>=4.71.1",
 ]
 typing = [
     "mypy>=2.5.0",
