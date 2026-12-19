@@ -9,6 +9,18 @@ $$\begin{aligned}
     Σ' &= Σ - KHΣ
 \end{aligned}$$
 
+The updated mean projected into observation space is
+
+$$ Hμ' = Hμ + HΣHᵀ(HΣHᵀ + R)⁻¹(y - Hμ) $$
+
+For direct observations ($H = 𝕀$), the mean update simplifies to
+
+$$ μ' = μ + Σ(Σ + R)⁻¹(y - μ) $$
+
+With isotropic observation noise $R = λ𝕀$ and $λ > 0$, the gain shares the
+eigenvectors of $Σ$. Along a direction with prior variance $s$, the update
+weights the observation by $s/(s + λ)$ and the prior mean by $λ/(s + λ)$.
+
 For missing observations, let $Πₘ$ select the coordinates marked true in an
 observation mask $m$. The restricted update uses
 
