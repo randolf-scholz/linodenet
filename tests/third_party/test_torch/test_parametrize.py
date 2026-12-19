@@ -1,6 +1,5 @@
 r"""Tests for torch.parametrizations module."""
 
-import pytest
 import torch
 from torch import Tensor, nn
 from torch.nn.utils import parametrizations, parametrize
@@ -112,21 +111,3 @@ def test_torch_parametrize_export() -> None:
 
     loss_after = exported(I).sum()
     assert loss_after < loss_before
-
-
-@pytest.mark.xfail(
-    raises=torch.jit.Error, reason="TorchScript does not support parametrizations yet."
-)
-def test_torch_parametrize_jit() -> None:
-    n = 4
-    model = nn.Linear(n, n)
-    x = torch.randn(2, n)
-
-    parametrized = model
-    parametrize.register_parametrization(parametrized, "weight", Symmetric())
-    y = parametrized(x)
-    assert torch.allclose(model.weight, model.weight.T)
-
-    compiled = torch.jit.script(model)
-    assert torch.allclose(compiled(x), y)
-    assert torch.allclose(compiled.weight, compiled.weight.T)

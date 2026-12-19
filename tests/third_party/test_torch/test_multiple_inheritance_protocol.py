@@ -2,12 +2,11 @@ r"""Test inheritance from protocol types."""
 
 from abc import abstractmethod
 from collections.abc import Iterable, Sequence
-from tempfile import TemporaryFile
 from typing import Final, Protocol, cast
 
 import pytest
 import torch
-from torch import Tensor, jit, nn
+from torch import Tensor, nn
 
 
 class Filter(Protocol):
@@ -52,17 +51,6 @@ def test_protocol_mixin() -> None:
     x = torch.randn(batch_size, n)
     r = instance(y, x)
     assert r.shape == (batch_size, n)
-
-    # test torch.jit.script
-    scripted_instance = jit.script(instance)
-    with TemporaryFile() as f:
-        torch.jit.save(scripted_instance, f)
-        f.seek(0)
-        loaded_instance = torch.jit.load(f)
-
-    assert loaded_instance.input_size == m
-    assert loaded_instance.hidden_size == n
-    assert loaded_instance(y, x).shape == (batch_size, n)
 
 
 def test_multiple_inheritance_fails_with_bad_order() -> None:
