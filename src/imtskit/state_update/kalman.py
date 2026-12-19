@@ -128,22 +128,15 @@ class PseudoKalmanUpdate(nn.Module, VectorStateUpdate):
         # BUFFERS
         self.register_buffer("ZERO", torch.zeros(1))
 
-    def h(self, x: Tensor) -> Tensor:
+    def h(self, x: Tensor, /) -> Tensor:
         r"""Apply the observation function."""
-        # SEE: https://pytorch.org/docs/stable/jit_language_reference.html#optional-type-refinement
-        H = self.H  # need to assign to local for torchscript....
-        assert H is not None, "H must be given in non-autoregressive mode!"
-        return torch.einsum("ij, ...j -> ...i", H, x)
+        return torch.einsum("ij, ...j -> ...i", self.H, x)
 
-    def ht(self, x: Tensor) -> Tensor:
+    def ht(self, x: Tensor, /) -> Tensor:
         r"""Apply the transpose observation function."""
         if self.autoregressive:
             return x
-
-        # SEE: https://pytorch.org/docs/stable/jit_language_reference.html#optional-type-refinement
-        H = self.H  # need to assign to local for torchscript....
-        assert H is not None, "H must be given in non-autoregressive mode!"
-        return torch.einsum("ji, ...j -> ...i", H, x)
+        return torch.einsum("ji, ...j -> ...i", self.H, x)
 
     @signature("[(..., m), (..., n)] -> (..., n)")
     def forward(self, y: Tensor, x: Tensor, /, *, mask: Tensor | None = None) -> Tensor:
