@@ -15,14 +15,11 @@ zensical := "uvx --with 'mkdocstrings[python]' -- zensical"
 export TOX_PARALLEL := env("TOX_PARALLEL", "auto")
 export TOX_CPUS_PER_WORKER := env("TOX_CPUS_PER_WORKER", "2")
 
-[doc("List available recipes.")]
-help:
-    @just --list
-
-[doc("Synchronize the development environment.")]
+[doc("Synchronize the development environment for the selected project.")]
 [group("development")]
-sync *args:
-    uv sync "$@"
+[working-directory(project)]
+sync project="." *args:
+    shift && uv sync "$@"
 
 [doc("Lock the workspace at the root or lock a package directory independently.")]
 [group("development")]
@@ -41,22 +38,24 @@ lock project="." *args:
     ln -s -- "$PWD" "$lock_project"
     uv lock --project "$lock_project" "$@"
 
-[doc("Upgrade project dependencies.")]
+[doc("Upgrade the workspace lockfile and sync the selected project.")]
 [group("development")]
-upgrade:
+[working-directory(project)]
+upgrade project=".":
     uv lock --upgrade
     uv sync
 
 [doc('Run pyclean.')]
 [group("development")]
-pyclean directory=".":
-    {{ pyclean }} {{ quote(directory) }} --debris
+pyclean project=".":
+    {{ pyclean }} {{ quote(project) }} --debris
 
 clean_exclusions := "-path './third_party' -prune -o -name '.venv' -prune -o"
 
 [doc("Remove generated artifacts and caches.")]
 [group("development")]
-clean:
+[working-directory(project)]
+clean project=".":
     find . -maxdepth 1 -type d -name 'build' -exec rm -rf -- {} +  # scikit-build-core
     find . -maxdepth 1 -type d -name 'dist' -exec rm -rf -- {} +  # uv build
     find . {{ clean_exclusions }} -type d -name '__pycache__' -prune -exec rm -rf -- {} +
@@ -73,13 +72,15 @@ clean:
 
 [doc("Run Ruff.")]
 [group("lint")]
-ruff *args:
-    {{ ruff }} check "$@"
+[working-directory(project)]
+ruff project="." *args:
+    shift && {{ ruff }} check "$@"
 
 [doc("Run tombi lint (toml linter).")]
 [group("lint")]
-tombi-lint *args:
-    {{ tombi }} lint "$@"
+[working-directory(project)]
+tombi-lint project="." *args:
+    shift && {{ tombi }} lint "$@"
 
 [doc("Run tach.")]
 [group("lint")]
@@ -88,44 +89,46 @@ tach *args:
 
 [doc("Run mypy.")]
 [group("typing")]
-mypy *args:
-    {{ mypy }} "$@"
+[working-directory(project)]
+mypy project="." *args:
+    shift && {{ mypy }} "$@"
 
 [doc("Run ty.")]
 [group("typing")]
-ty *args:
-    {{ ty }} check "$@"
+[working-directory(project)]
+ty project="." *args:
+    shift && {{ ty }} check "$@"
 
 [doc("Run Pyrefly.")]
 [group("typing")]
-pyrefly *args:
-    {{ pyrefly }} check "$@"
+[working-directory(project)]
+pyrefly project="." *args:
+    shift && {{ pyrefly }} check "$@"
 
 [doc("Organize imports and format source code.")]
 [group("formatting")]
-format:
+[working-directory(project)]
+format project=".":
     {{ ruff }} check --select I --fix
     {{ ruff }} format
 
 [doc("Run tombi format (toml format).")]
 [group("formatting")]
-tombi-format *args:
-    {{ tombi }} format "$@"
+[working-directory(project)]
+tombi-format project="." *args:
+    shift && {{ tombi }} format "$@"
 
 [doc("Run pytest in the selected project directory.")]
 [group("test")]
+[working-directory(project)]
 pytest project="." *args:
-    #!/usr/bin/env bash
-    set -eu
+    shift && uv run pytest "$@"
 
-    cd -- "$1"
-    shift
-    uv run pytest "$@"
-
-[doc("Run pytest benchmarks from the current project's benches/ by default.")]
+[doc("Run pytest benchmarks from the selected project's benches/ by default.")]
 [group("test")]
-bench *args:
-    uv run --with 'pytest-benchmark[histogram]' pytest \
+[working-directory(project)]
+bench project="." *args:
+    shift && uv run --with 'pytest-benchmark[histogram]' pytest \
         -p benchmark \
         -o 'testpaths=benches' \
         --benchmark-only \
@@ -136,19 +139,15 @@ bench *args:
 
 [doc("Run a project's tests and doctests with branch coverage and write .reports/coverage/index.html.")]
 [group("test")]
+[working-directory(project)]
 coverage project="." *args:
-    #!/usr/bin/env bash
-    set -eu
-
-    cd -- "$1"
-    shift
     mkdir -p .reports/coverage
-
-    export COVERAGE_FILE=.reports/coverage/.coverage
-    uv run --with 'pytest-cov' pytest \
+    shift && \
+        COVERAGE_FILE=.reports/coverage/.coverage \
+        uv run --with 'pytest-cov' pytest \
         -p pytest_cov \
         -o 'testpaths=src tests' \
-        --doctest-modules
+        --doctest-modules \
         --ignore="tests/experiments" \
         --cov-branch \
         --cov="src" \
@@ -158,8 +157,9 @@ coverage project="." *args:
 
 [doc("Run tox.")]
 [group("test")]
-tox *args:
-    {{ tox }} "$@"
+[working-directory(project)]
+tox project="." *args:
+    shift && {{ tox }} "$@"
 
 [doc("Build documentation.")]
 [group("distribution")]
@@ -168,29 +168,33 @@ zensical *args:
 
 [doc("Build wheel and source distributions.")]
 [group("distribution")]
-build *args:
-    uv build "$@"
+[working-directory(project)]
+build project="." *args:
+    shift && uv build "$@"
 
 [confirm("Publish distributions to PyPI?")]
 [doc("Publish distributions to PyPI.")]
 [group("distribution")]
-publish *args:
-    uv publish "$@"
+[working-directory(project)]
+publish project="." *args:
+    shift && uv publish "$@"
 
 [doc("Display the project license.")]
 [group("information")]
-license:
+[working-directory(project)]
+license project=".":
     @cat LICENSE
 
 [doc("Display the project README.")]
 [group("information")]
-readme:
+[working-directory(project)]
+readme project=".":
     @cat README.md
 
 [doc("Run linters and type checkers.")]
 [group("meta")]
-lint: ruff ty pyrefly
+lint project=".": (ruff project) (ty project) (pyrefly project)
 
 [doc("Run tests.")]
 [group("meta")]
-test: pytest
+test project=".": (pytest project)

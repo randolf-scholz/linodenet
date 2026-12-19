@@ -1,6 +1,4 @@
 #!/usr/bin/env just --justfile
-set allow-duplicate-recipes # Keep the root help, clean, and build recipes.
-
 import 'tools.just'
 
 mod docs
@@ -17,9 +15,6 @@ build-release:
 [doc('Build a debug wheel.')]
 build-debug:
     uv build --wheel -Ccmake.build-type=Debug
-
-[doc('Build release source and wheel distributions.')]
-build: build-release
 
 [doc('Install the project in editable mode.')]
 install:
