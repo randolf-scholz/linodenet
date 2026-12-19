@@ -54,11 +54,10 @@ Keep the virtual environment activated when committing: some hooks invoke tools
 from the active environment. Run all project-local Python commands through
 `uv run <tool>`.
 
-Shared `just` recipes that operate on a project take its directory as their
-first argument. The default is `.` relative to the Justfile in use. For example,
-run `just test pkg/signatures` from the workspace root or `just test` from
-`pkg/signatures`. When forwarding options to a tool from the workspace root,
-pass the directory explicitly, as in `just pytest . -q`.
+Root `just` recipes that operate on a project take its directory as their first
+argument. Paths are relative to the workspace root, including when you invoke
+Just from a package directory. Use `just test pkg/signatures -q` to test that
+package or `just test . -q` to test the root project.
 
 ## 2. Documentation
 

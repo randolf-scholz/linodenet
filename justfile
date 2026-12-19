@@ -3,30 +3,32 @@ set minimum-version := "1.59.0"
 set shell := ["sh", "-cu"]
 set positional-arguments
 
-import 'tools.just'
-
 mod docs
 
 export TOX_PARALLEL := env("TOX_PARALLEL", "auto")
 export TOX_CPUS_PER_WORKER := env("TOX_CPUS_PER_WORKER", "2")
 
+ty := "uvx ty@1.5.0"
+ruff := "uvx ruff@0.17.8"
+pyrefly := "uvx pyrefly@1.5.3"
+tox := "uvx --with tox-uv -- tox"
+tombi := "uvx tombi@1.12.0"
+tach := "uvx tach@0.35.3"
+mypy := "uvx mypy@2.5.0"
+pyclean := "uvx pyclean"
+tuna := "uvx tuna"
+
 [doc('List available commands.')]
 help:
     @just --justfile {{ justfile() }} --list --list-submodules --unsorted
 
-[doc('Build release source and wheel distributions.')]
-build-release:
-    uv build -Ccmake.build-type=Release
-
-[doc('Build a debug wheel.')]
-build-debug:
-    uv build --wheel -Ccmake.build-type=Debug
-
 [doc('Install the project in editable mode.')]
+[group("development")]
 install:
     uv pip install --editable .
 
 [doc('Clean the workspace, create a uv virtualenv, and install the project editable.')]
+[group("development")]
 setup:
     #!/usr/bin/env bash
     set -eu
@@ -60,70 +62,54 @@ lock project="." *args:
     ln -s -- "$PWD" "$lock_project"
     uv lock --project "$lock_project" "$@"
 
-clean_exclusions := "-path './third_party' -prune -o -name '.venv' -prune -o"
-
-[doc("Remove generated artifacts and caches.")]
-[group("development")]
-[working-directory(project)]
-clean project=".":
-    find . -maxdepth 1 -type d -name 'build' -exec rm -rf -- {} +  # scikit-build-core
-    find . -maxdepth 1 -type d -name 'dist' -exec rm -rf -- {} +  # uv build
-    find . {{ clean_exclusions }} -type d -name '__pycache__' -prune -exec rm -rf -- {} +
-    find . {{ clean_exclusions }} -type d -name '.tox' -prune -exec rm -rf -- {} +  # tox
-    find . {{ clean_exclusions }} -type d -name '.ruff_cache' -prune -exec rm -rf -- {} +  # ruff
-    find . {{ clean_exclusions }} -type d -name '.pytest_cache' -prune -exec rm -rf -- {} +  # pytest
-    find . {{ clean_exclusions }} -type d -name '.mypy_cache' -prune -exec rm -rf -- {} +  # mypy
-    find . {{ clean_exclusions }} -type d -name '.pyright' -prune -exec rm -rf -- {} +  # pyright
-    find . {{ clean_exclusions }} -type d -name '.benchmarks' -prune -exec rm -rf -- {} +  # pytest-benchmark
-    find . {{ clean_exclusions }} -type d -name '.reports' -prune -exec rm -rf -- {} +  # coverage
-    find . {{ clean_exclusions }} -type d -name '.ipynb_checkpoints' -prune -exec rm -rf -- {} +  # jupyter
-    find . {{ clean_exclusions }} -type d -name '.cache' -prune -exec rm -rf -- {} +  # zensical
-    find . {{ clean_exclusions }} -type d -name '.tach' -prune -exec rm -rf -- {} +  # tach
+[doc("Run linters and type checkers.")]
+[group("quality")]
+lint project=".": (ruff project) (ty project) (pyrefly project)
 
 [doc("Run Ruff.")]
-[group("lint")]
+[group("quality")]
 [working-directory(project)]
 ruff project="." *args:
     shift && {{ ruff }} check "$@"
 
 [doc("Run tombi lint (toml linter).")]
-[group("lint")]
+[group("quality")]
 [working-directory(project)]
 tombi-lint project="." *args:
     shift && {{ tombi }} lint "$@"
 
 [doc("Run tach.")]
-[group("lint")]
+[group("quality")]
 tach *args:
     {{ tach }} check "$@"
 
 [doc("Run mypy.")]
-[group("typing")]
+[group("quality")]
 [working-directory(project)]
 mypy project="." *args:
     shift && {{ mypy }} "$@"
 
 [doc("Run ty.")]
-[group("typing")]
+[group("quality")]
 [working-directory(project)]
 ty project="." *args:
     shift && {{ ty }} check "$@"
 
 [doc("Run Pyrefly.")]
-[group("typing")]
+[group("quality")]
 [working-directory(project)]
 pyrefly project="." *args:
     shift && {{ pyrefly }} check "$@"
 
 [doc("Organize imports and format source code.")]
-[group("formatting")]
+[group("quality")]
 [working-directory(project)]
 format project=".":
     {{ ruff }} check --select I --fix
     {{ ruff }} format
 
 [doc("Run tombi format (toml format).")]
-[group("formatting")]
+[group("quality")]
 [working-directory(project)]
 tombi-format project="." *args:
     shift && {{ tombi }} format "$@"
@@ -179,17 +165,46 @@ tox project="." *args:
     shift && {{ tox }} "$@"
 
 [doc("Build wheel and source distributions.")]
-[group("distribution")]
+[group("build")]
 [working-directory(project)]
 build project="." *args:
     shift && uv build "$@"
 
+[doc('Build release source and wheel distributions.')]
+[group("build")]
+[working-directory(project)]
+build-release project="." *args:
+    shift && uv build -Ccmake.build-type=Release "$@"
+
+[doc('Build a debug wheel.')]
+[group("build")]
+[working-directory(project)]
+build-debug project="." *args:
+    shift && uv build --wheel -Ccmake.build-type=Debug "$@"
+
+clean_exclusions := "-path './third_party' -prune -o -name '.venv' -prune -o"
+
+[doc("Remove generated artifacts and caches.")]
+[group("build")]
+[working-directory(project)]
+clean project=".":
+    find . -maxdepth 1 -type d -name 'build' -exec rm -rf -- {} +  # scikit-build-core
+    find . -maxdepth 1 -type d -name 'dist' -exec rm -rf -- {} +  # uv build
+    find . {{ clean_exclusions }} -type d -name '__pycache__' -prune -exec rm -rf -- {} +
+    find . {{ clean_exclusions }} -type d -name '.tox' -prune -exec rm -rf -- {} +  # tox
+    find . {{ clean_exclusions }} -type d -name '.ruff_cache' -prune -exec rm -rf -- {} +  # ruff
+    find . {{ clean_exclusions }} -type d -name '.pytest_cache' -prune -exec rm -rf -- {} +  # pytest
+    find . {{ clean_exclusions }} -type d -name '.mypy_cache' -prune -exec rm -rf -- {} +  # mypy
+    find . {{ clean_exclusions }} -type d -name '.pyright' -prune -exec rm -rf -- {} +  # pyright
+    find . {{ clean_exclusions }} -type d -name '.benchmarks' -prune -exec rm -rf -- {} +  # pytest-benchmark
+    find . {{ clean_exclusions }} -type d -name '.reports' -prune -exec rm -rf -- {} +  # coverage
+    find . {{ clean_exclusions }} -type d -name '.ipynb_checkpoints' -prune -exec rm -rf -- {} +  # jupyter
+    find . {{ clean_exclusions }} -type d -name '.cache' -prune -exec rm -rf -- {} +  # zensical
+    find . {{ clean_exclusions }} -type d -name '.tach' -prune -exec rm -rf -- {} +  # tach
+
 [confirm("Publish distributions to PyPI?")]
 [doc("Publish distributions to PyPI.")]
-[group("distribution")]
+[group("build")]
 [working-directory(project)]
 publish project="." *args:
     shift && uv publish "$@"
-
-[doc("Run linters and type checkers.")]
-lint project=".": (ruff project) (ty project) (pyrefly project)

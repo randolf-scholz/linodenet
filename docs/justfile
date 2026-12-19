@@ -3,7 +3,7 @@ set minimum-version := "1.59.0"
 set shell := ["sh", "-cu"]
 set positional-arguments
 
-import '../tools.just'
+zensical := "uvx --with 'mkdocstrings[python]' -- zensical"
 
 [default]
 [doc('List available commands.')]
