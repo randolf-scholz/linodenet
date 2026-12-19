@@ -225,7 +225,6 @@ class TestBasic:
         print("All tests passed.")
 
     @pytest.mark.skip(reason="Expensive and covered by other tests.")
-    @pytest.mark.flaky(reruns=3)
     @pytest.mark.parametrize("device", DEVICES, ids=str)
     @pytest.mark.parametrize("shape", SHAPES, ids=lambda x: f"{x[0]}x{x[1]}")
     def test_value_and_grad(self, device: str, shape: tuple[int, int]) -> None:
@@ -378,7 +377,6 @@ class TestCorrectness(TestSuite):
 
         self.assert_close(grad, analytical_grad, atol=atol, rtol=rtol)
 
-    @pytest.mark.flaky(reruns=3)
     def test_rank_one(
         self,
         method: str,
@@ -389,15 +387,14 @@ class TestCorrectness(TestSuite):
     ) -> None:
         r"""Test the dominant singular triplet and its VJP for rank-one matrices."""
         impl = self.SINGULAR_TRIPLETS[method]
-        torch.manual_seed(seed)
         case = ExampleWithKnownSVD.rank_one(
             shape, dtype=torch.float, device=device, rng=seed
         )
-        sigma, u, v = impl(case.value)
+        u0, v0 = case.initial_vectors(seed)
+        sigma, u, v = impl(case.value, u0=u0, v0=v0)
         self.check_forward_pass(case, sigma, u, v, atol=self.ATOL, rtol=self.RTOL)
         self.check_backward_pass(case, sigma, atol=self.ATOL, rtol=self.RTOL)
 
-    @pytest.mark.flaky(reruns=3)
     def test_diagonal(
         self,
         method: str,
@@ -408,16 +405,12 @@ class TestCorrectness(TestSuite):
     ) -> None:
         r"""Test the dominant singular triplet and its VJP for diagonal matrices."""
         impl = self.SINGULAR_TRIPLETS[method]
-        torch.manual_seed(seed)
-
-        case = ExampleWithKnownSVD.diagonal(
-            shape, dtype=torch.float, device=device, rng=seed
-        )
-        sigma, u, v = impl(case.value)
+        case = ExampleWithKnownSVD.diagonal(shape, dtype=torch.float, device=device)
+        u0, v0 = case.initial_vectors(seed)
+        sigma, u, v = impl(case.value, u0=u0, v0=v0)
         self.check_forward_pass(case, sigma, u, v, atol=self.ATOL, rtol=self.RTOL)
         self.check_backward_pass(case, sigma, atol=self.ATOL, rtol=self.RTOL)
 
-    @pytest.mark.flaky(reruns=3)
     def test_quasi_gaussian(
         self,
         method: str,
@@ -428,12 +421,11 @@ class TestCorrectness(TestSuite):
     ) -> None:
         r"""Test the dominant singular triplet and its VJP for random matrices."""
         impl = self.SINGULAR_TRIPLETS[method]
-        torch.manual_seed(seed)
-
         case = ExampleWithKnownSVD.quasi_gaussian(
             shape, dtype=torch.float, device=device, rng=seed
         )
-        sigma, u, v = impl(case.value)
+        u0, v0 = case.initial_vectors(seed)
+        sigma, u, v = impl(case.value, u0=u0, v0=v0)
         self.check_forward_pass(case, sigma, u, v, atol=self.ATOL, rtol=self.RTOL)
         self.check_backward_pass(case, sigma, atol=self.ATOL, rtol=self.RTOL)
 

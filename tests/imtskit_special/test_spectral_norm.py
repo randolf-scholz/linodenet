@@ -181,7 +181,6 @@ class BasicTest:
     ]
 
     @pytest.mark.skip(reason="Expensive and covered by other tests.")
-    @pytest.mark.flaky(reruns=3)
     @pytest.mark.parametrize("device", DEVICES, ids=str)
     @pytest.mark.parametrize("shape", SHAPES, ids=lambda x: f"{x[0]}x{x[1]}")
     def test_spectral_norm(self, device: str, shape: tuple[int, int]) -> None:
@@ -312,7 +311,6 @@ class TestCorrectness(TestSuite):
 
         self.assert_close(grad, analytical_grad, atol=atol, rtol=rtol)
 
-    @pytest.mark.flaky(reruns=3)
     def test_rank_one(
         self,
         method: str,
@@ -327,16 +325,14 @@ class TestCorrectness(TestSuite):
         In particular, for rank one matrices A=uvᵀ, the gradient is ∂‖A‖₂/∂A = uvᵀ/(‖u‖⋅‖v‖).
         """
         impl = self.SPECTRAL_NORMS[method]
-        torch.manual_seed(seed)
-
         case = ExampleWithKnownSVD.rank_one(
             shape, dtype=torch.float, device=device, rng=seed
         )
-        sigma = impl(case.value)
+        u0, v0 = case.initial_vectors(seed)
+        sigma = impl(case.value, u0=u0, v0=v0)
         self.check_forward_pass(case, sigma, atol=self.ATOL, rtol=self.RTOL)
         self.check_backward_pass(case, sigma, atol=self.ATOL, rtol=self.RTOL)
 
-    @pytest.mark.flaky(reruns=3)
     def test_diagonal(
         self,
         method: str,
@@ -345,21 +341,14 @@ class TestCorrectness(TestSuite):
         shape: tuple[int, int],
         seed: int,
     ) -> None:
-        r"""Checks that the singular triplet method works for diagonal matrices.
-
-        NOTE: builtin SVD seems to have auto-detection for diagonal matrices...
-        """
+        r"""Check the spectral norm and its gradient for signed diagonal matrices."""
         impl = self.SPECTRAL_NORMS[method]
-        torch.manual_seed(seed)
-
-        case = ExampleWithKnownSVD.diagonal(
-            shape, dtype=torch.float, device=device, rng=seed
-        )
-        sigma = impl(case.value)
+        case = ExampleWithKnownSVD.diagonal(shape, dtype=torch.float, device=device)
+        u0, v0 = case.initial_vectors(seed)
+        sigma = impl(case.value, u0=u0, v0=v0)
         self.check_forward_pass(case, sigma, atol=self.ATOL, rtol=self.RTOL)
         self.check_backward_pass(case, sigma, atol=self.ATOL, rtol=self.RTOL)
 
-    @pytest.mark.flaky(reruns=3)
     def test_quasi_gaussian(
         self,
         method: str,
@@ -376,7 +365,8 @@ class TestCorrectness(TestSuite):
         case = ExampleWithKnownSVD.quasi_gaussian(
             shape, dtype=torch.float, device=device, rng=seed
         )
-        sigma = impl(case.value)
+        u0, v0 = case.initial_vectors(seed)
+        sigma = impl(case.value, u0=u0, v0=v0)
         self.check_forward_pass(case, sigma, atol=self.ATOL, rtol=self.RTOL)
         self.check_backward_pass(case, sigma, atol=self.ATOL, rtol=self.RTOL)
 
