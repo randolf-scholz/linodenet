@@ -1,13 +1,13 @@
 import pytest
 import torch
 from pytest_benchmark.fixture import BenchmarkFixture
+from tests.testing.constants import DEVICES
 
 from imtskit.mappings import (
     LinearContraction,
     ResidualContraction,
     ResidualContractionFallback,
 )
-from testing import DEVICES
 
 
 @pytest.mark.parametrize("dtype", [torch.float32], ids=str)

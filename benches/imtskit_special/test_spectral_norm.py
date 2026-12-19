@@ -1,12 +1,12 @@
 import pytest
 import torch
 from pytest_benchmark.fixture import BenchmarkFixture
+from tests.testing import DEVICES, as_torch_generator
 from torch import Tensor, nn
 
 from imtskit_special import spectral_norm_native
 from imtskit_special.compiled import spectral_norm as spectral_norm_cpp
 from imtskit_special.fallbacks import spectral_norm as spectral_norm_py
-from testing import DEVICES, as_torch_generator
 
 SPECTRAL_NORM_IMPLS = {
     "py+compiled": torch.compile(spectral_norm_py),

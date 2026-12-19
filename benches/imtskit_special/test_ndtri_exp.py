@@ -1,10 +1,10 @@
 import pytest
 import torch
 from pytest_benchmark.fixture import BenchmarkFixture
+from tests.testing.constants import DEVICES, DTYPES
 
 from imtskit_special.compiled import ndtri_exp as ndtri_exp_cpp
 from imtskit_special.fallbacks import ndtri_exp as ndtri_exp_py
-from testing import DEVICES, DTYPES
 
 IMPLS = {
     "py": ndtri_exp_py,

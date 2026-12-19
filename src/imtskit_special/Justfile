@@ -41,7 +41,7 @@ test *pytest_args: build
     set -euo pipefail
     source "{{ venv_activate }}"
     cd "{{ project_dir }}"
-    timeout 30s uv run pytest -p no:rerunfailures --benchmark-skip \
+    uv run pytest -p no:rerunfailures \
         tests/imtskit_special -n 0 --no-cov {{ pytest_args }}
 
 [doc("Run and compare the spectral-norm performance benchmark.")]
@@ -50,8 +50,8 @@ benchmark *pytest_args: build
     set -euo pipefail
     source "{{ venv_activate }}"
     cd "{{ project_dir }}"
-    timeout 30s uv run pytest -p no:rerunfailures \
-        tests/imtskit_special/test_performance.py::test_spectral_norm_forward \
+    uv run python -m pytest -p no:rerunfailures -p benchmark \
+        benches/imtskit_special/test_spectral_norm.py::TestPerformance::test_spectral_norm_forward \
         -n 0 --no-cov \
         --benchmark-group-by="func,param:device,param:shape" \
         --benchmark-save=base \

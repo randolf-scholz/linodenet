@@ -4,7 +4,7 @@ set allow-duplicate-recipes # Keep the root help, clean, and build recipes.
 import 'tools.just'
 
 mod docs
-mod tests
+mod benches
 
 export GIT_ROOT := `git rev-parse --show-toplevel`
 export GIT_PREFIX := `git rev-parse --show-prefix`

@@ -637,12 +637,13 @@ markers = [
     "flaky: mark tests that may be retried when pytest-rerunfailures is installed",
 ]
 required_plugins = [
-    "pytest-benchmark",
     "pytest-cov",
     "pytest-repeat",
     "pytest-xdist",
 ]
 addopts = [
+    # Benchmark recipes explicitly load the plugin with `-p benchmark`.
+    "-p", "no:benchmark",
     "--doctest-modules",
     # "--junit-xml=.reports/pytest.xml",
     # rerunfailures options
@@ -657,11 +658,6 @@ addopts = [
     # "--cov-report=term:skip-covered",
     # "--cov-report=xml:.reports/coverage.xml",
     # "--cov-report=annotate:.reports/coverage",
-    # benchmark options
-    "--benchmark-group-by=group",
-    "--benchmark-autosave",
-    "--benchmark-compare",
-    "--benchmark-sort=mean",
 ]
 
 

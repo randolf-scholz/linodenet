@@ -91,10 +91,23 @@ format:
 tombi-format *args:
     {{ tombi }} format "$@"
 
-[doc("Run pytest.")]
+[doc("Run pytest in the selected project directory.")]
 [group("test")]
-pytest *args:
-    uv run pytest
+pytest project="." *args:
+    #!/usr/bin/env bash
+    set -eu
+
+    cd -- "$1"
+    shift
+    uv run pytest -p no:rerunfailures "$@"
+
+[doc("Run pytest benchmarks from benches/ by default.")]
+[group("test")]
+bench *args:
+    uv run --directory {{ quote(source_directory()) }} python -m pytest \
+        -p no:rerunfailures -p benchmark -n 0 --dist=no -o 'testpaths=benches' \
+        --benchmark-only --benchmark-autosave --benchmark-compare \
+        --ignore=benches/third_party/test_cpp_kernel_fusion.py "$@"
 
 [doc("Run a project's tests and doctests with branch coverage and write .reports/coverage/index.html.")]
 [group("test")]
@@ -108,7 +121,7 @@ coverage project="." *args:
 
     export COVERAGE_FILE=.reports/coverage/.coverage
     uv run --project {{ quote(source_directory()) }} pytest \
-        -p no:rerunfailures --benchmark-skip --ignore=tests/benchmarks --ignore=tests/experiments \
+        -p no:rerunfailures --ignore=tests/experiments \
         --doctest-modules -o 'testpaths=src tests' --cov=src --cov-branch \
         --cov-report=term-missing --cov-report=html:.reports/coverage "$@"
 

@@ -1,10 +1,11 @@
 import pytest
 import torch
 from pytest_benchmark.fixture import BenchmarkFixture
+from tests.testing.constants import DEVICES
+from tests.testing.misc import as_torch_generator
 from torch import Tensor, nn
 
 from imtskit_special import singular_triplet, singular_triplet_native
-from testing import DEVICES, as_torch_generator
 
 SINGULAR_TRIPLET_IMPLS = {
     "custom": singular_triplet,

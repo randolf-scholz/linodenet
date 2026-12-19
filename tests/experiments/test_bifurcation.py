@@ -780,7 +780,7 @@ def test_tune_moses_bifurcation_hyperparameters() -> None:
     r"""Tune Moses on the bifurcation experiment with Optuna.
 
     Run manually with:
-        PYTHONPATH=src .venv/bin/python -m pytest -p no:rerunfailures --benchmark-skip \
+        uv run python -m pytest -p no:rerunfailures \
             tests/experiments/test_bifurcation.py::test_tune_moses_bifurcation_hyperparameters
     """
     tune_model_hyperparameters("Moses")
