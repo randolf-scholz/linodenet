@@ -54,11 +54,10 @@ hooks = [
     {
         id = "ruff-check",
         name = "ruff isort",
-        files = "^src/|^tests/|^pkg/",
         args = ["--select", "I", "--fix"],
     },
-    { id = "ruff-format", files = "^src/|^tests/|^pkg/" },
-    { id = "ruff-check", files = "^src/|^tests/|^pkg/" },
+    { id = "ruff-format" },
+    { id = "ruff-check" },
 ]
 
 
@@ -85,7 +84,7 @@ hooks = [
     { id = "check-requirements-maintained" },
     { id = "check-requirements-used", args = ["--exclude", "tensorboard"] },
     { id = "check-requirements-valid" },
-    { id = "check-resolved-github-issues", files = "^src/|^tests/|^pkg/" },
+    { id = "check-resolved-github-issues" },
     # python hooks
     { id = "check-separator-length-88" },
     { id = "numpy-rename-axes-axis" },
@@ -94,11 +93,11 @@ hooks = [
     { id = "python-double-comment" },
     { id = "python-match-case-builtins" },
     { id = "check-direct-imports" },
-    { id = "check-dunder-all", files = "^src/" },
-    { id = "use-relative-imports", files = "^src/|^tests/|^pkg/" },
+    { id = "check-dunder-all", files = "/src/" },
+    { id = "use-relative-imports" },
     {
         id = "check-signatures",
-        files = "^src/",
+        files = "/src/",
         args = [
             "--max-positional-args",
             "5",
@@ -108,7 +107,7 @@ hooks = [
             "--",
         ],
     },
-    { id = "check-clean-interface", files = "^src/" },
+    { id = "check-clean-interface", files = "/src/" },
 ]
 
 
@@ -133,7 +132,6 @@ hooks = [
             [^\n]+$          # Require content after the colon.
         ''',
         types = ["python"],
-        files = "^src/|^tests/|^pkg/",
     },
     {
         id = "multiline-assert",
@@ -147,7 +145,6 @@ hooks = [
             [^\n\#]* [\(\[\{]\x20* (\#.*)? $
         ''',
         types = ["python"],
-        files = "^src/|^tests/|^pkg/",
     },
 ]
 
@@ -180,7 +177,6 @@ rev = "v0.8.0"
 hooks = [
     {
         id = "pyright-concise",
-        files = "^src/|^tests/|^pkg/",
         groups = ["unused"],
         stages = ["manual"],
     }
@@ -197,7 +193,6 @@ hooks = [
         require_serial = true,
         types_or = ["python", "pyi"],
         entry = "pyrefly",
-        files = "^src/|^tests/|^pkg/",
         args = ["check", "--output-format=min-text", "--"],
     },
     {
@@ -206,7 +201,6 @@ hooks = [
         language = "system",
         require_serial = true,
         types_or = ["python", "pyi"],
-        files = "^src/|^tests/|^pkg/",
         entry = "mypy",
         groups = ["unused"],
         stages = ["manual"],

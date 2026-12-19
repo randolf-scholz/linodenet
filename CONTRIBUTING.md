@@ -166,7 +166,7 @@ type TensorBatch = list[Tensor]
 
 
 def apply_model(
-        model: nn.Module, batches: Sequence[Tensor], /, *, copy: bool = False
+    model: nn.Module, batches: Sequence[Tensor], /, *, copy: bool = False
 ) -> TensorBatch:
     outputs = [model(batch) for batch in batches]
     return [output.clone() for output in outputs] if copy else outputs

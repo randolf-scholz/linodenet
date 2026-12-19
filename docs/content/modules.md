@@ -103,7 +103,9 @@ def get_hparams(module: nn.Module) -> dict:
     try:
         getter = known_types[cls]
     except KeyError as exc:
-        raise NotImplementedError(f"Cannot synthesize hyperparameters for {cls}") from exc
+        raise NotImplementedError(
+            f"Cannot synthesize hyperparameters for {cls}"
+        ) from exc
     return getter(module)
 ```
 
