@@ -17,8 +17,8 @@ dependencies = [
 
 [dependency-groups]
 dev = [
-    "tox-uv>=1.40.0",
-    "tox>=4.70.0",
+    "tox-uv>=1.40.1",
+    "tox>=4.71.0",
     { include-group = "lint" },
     { include-group = "test" },
 ]
@@ -54,7 +54,7 @@ src = ["src", "tests"]
 
 
 [tool.tox]
-requires = ["tox>=4.70.0", "tox-uv>=1.40.0"]
+requires = ["tox>=4.71.0", "tox-uv>=1.40.1"]
 env_list = ["py313", "py314", "py315", "latest"]
 
 
