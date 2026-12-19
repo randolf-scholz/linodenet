@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project version="4">
+  <component name="PySourceRootDetectionService">
+    <option name="sourcePathsSet">
+      <set>
+        <option value="$PROJECT_DIR$/pkg/signatures/tests" />
+        <option value="$PROJECT_DIR$/pkg/signatures/src" />
+        <option value="$PROJECT_DIR$/pkg/torch_parametrize/tests" />
+        <option value="$PROJECT_DIR$/pkg/torch_parametrize/src" />
+        <option value="$PROJECT_DIR$/pkg/blueprint/tests" />
+        <option value="$PROJECT_DIR$/pkg/blueprint/src" />
+        <option value="$PROJECT_DIR$/src" />
+        <option value="$PROJECT_DIR$/tests" />
+        <option value="$PROJECT_DIR$/tests/testing" />
+        <option value="$PROJECT_DIR$" />
+        <option value="$PROJECT_DIR$/src/imtskit_special/csrc" />
+      </set>
+    </option>
+  </component>
+</project>
