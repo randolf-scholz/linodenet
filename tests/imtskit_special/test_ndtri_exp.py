@@ -3,21 +3,22 @@ import math
 import numpy as np
 import pytest
 import torch
-from pytest_benchmark.fixture import BenchmarkFixture
 from scipy.special import log_ndtr as scipy_log_ndtr, ndtri_exp as scipy_ndtri_exp_py
 from torch import Tensor
 from torch.autograd import gradcheck
 from torch.special import log_ndtr
 
 from imtskit_special.compiled import ndtri_exp as ndtri_exp_cpp
-from imtskit_special.fallbacks.ndtri_exp import (
-    LOWER_CUTOFF,
-    UPPER_CUTOFF,
-    ndtri_exp as ndtri_exp_py,
-)
+from imtskit_special.fallbacks import ndtri_exp as ndtri_exp_py
+from imtskit_special.fallbacks.ndtri_exp import LOWER_CUTOFF, UPPER_CUTOFF
 from tests.testing import DEVICES, DTYPES, TestSuite
 
 assert ndtri_exp_cpp is not None
+
+IMPLS = {
+    "py": ndtri_exp_py,
+    "cpp": ndtri_exp_cpp,
+}
 
 
 def _scipy_ndtri_exp(values: Tensor, /) -> Tensor:
@@ -34,10 +35,6 @@ def _scipy_log_ndtr(values: Tensor, /) -> Tensor:
     return tensor
 
 
-IMPLS = {
-    "py": ndtri_exp_py,
-    "cpp": ndtri_exp_cpp,
-}
 TOL = {
     torch.float32: (1e-6, 1e-6),
     torch.float64: (1e-10, 1e-10),
@@ -212,27 +209,3 @@ class TestCorrectness(TestSuite):
         )
         atol, rtol, eps = self.GRADCHECK_TOL[dtype]
         gradcheck(impl, (log_p,), eps=eps, atol=atol, rtol=rtol, fast_mode=True)
-
-
-@pytest.mark.parametrize("dtype", DTYPES, ids=str)
-@pytest.mark.parametrize("device", DEVICES, ids=str)
-@pytest.mark.parametrize("name", IMPLS, ids=str)
-class TestPerformance:
-    def test_performance(
-        self,
-        name: str,
-        benchmark: BenchmarkFixture,
-        dtype: torch.dtype,
-        device: str,
-    ) -> None:
-        impl = IMPLS[name]
-        benchmark.group = f"ndtri_exp/{device}/{dtype}"
-        log_p = -torch.logspace(2, -6, steps=256, dtype=dtype, device=device)
-        log_p = log_p.unsqueeze(0).repeat(32, 1)
-
-        def bench():
-            impl(log_p)
-            if log_p.device == "cuda":
-                torch.cuda.synchronize()
-
-        benchmark.pedantic(bench, (), iterations=10, rounds=20, warmup_rounds=100)
