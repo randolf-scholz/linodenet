@@ -2,113 +2,24 @@
 <module external.system.id="pyproject.toml" type="PYTHON_MODULE" version="4">
   <component name="FacetManager">
     <facet type="Python" name="Python facet">
-      <configuration sdkName="uv (linodenet)" />
+      <configuration sdkName="~/github/randolf-scholz/imtskit/.venv" />
     </facet>
   </component>
   <component name="NewModuleRootManager">
     <content url="file://$MODULE_DIR$">
       <sourceFolder url="file://$MODULE_DIR$/src" isTestSource="false" />
       <sourceFolder url="file://$MODULE_DIR$/tests" isTestSource="true" />
-      <sourceFolder url="file://$MODULE_DIR$/tests/testing" isTestSource="false" />
-      <sourceFolder url="file://$MODULE_DIR$" isTestSource="false" />
-      <sourceFolder url="file://$MODULE_DIR$/third_party/GraFITi/baseline_experiments/linodenet/latent_linear_odes_with_neural-Supplementary Material/supplementary/linodenet/src" isTestSource="false" />
-      <sourceFolder url="file://$MODULE_DIR$/third_party/GraFITi/baseline_experiments/linodenet/latent_linear_odes_with_neural-Supplementary Material/supplementary/tsdm/src" isTestSource="false" />
-      <sourceFolder url="file://$MODULE_DIR$/src/imtskit_special/csrc" isTestSource="false" />
-      <excludeFolder url="file://$MODULE_DIR$/.mypy_cache" />
-      <excludeFolder url="file://$MODULE_DIR$/.pytest_cache" />
-      <excludeFolder url="file://$MODULE_DIR$/dist" />
-      <excludeFolder url="file://$MODULE_DIR$/docs/_build" />
-      <excludeFolder url="file://$MODULE_DIR$/linodenet.egg-info" />
-      <excludeFolder url="file://$MODULE_DIR$/.idea" />
-      <excludeFolder url="file://$MODULE_DIR$/build" />
-      <excludeFolder url="file://$MODULE_DIR$/reports" />
-      <excludeFolder url="file://$MODULE_DIR$/experiments/.ipynb_checkpoints" />
-      <excludeFolder url="file://$MODULE_DIR$/experiments/runs" />
-      <excludeFolder url="file://$MODULE_DIR$/dev/.ipynb_checkpoints" />
-      <excludeFolder url="file://$MODULE_DIR$/dev/model_checkpoints" />
-      <excludeFolder url="file://$MODULE_DIR$/model_checkpoints" />
-      <excludeFolder url="file://$MODULE_DIR$/.pyre" />
-      <excludeFolder url="file://$MODULE_DIR$/.pytype" />
-      <excludeFolder url="file://$MODULE_DIR$/docs/autoapi" />
       <excludeFolder url="file://$MODULE_DIR$/.venv" />
-      <excludeFolder url="file://$MODULE_DIR$/tests/test_results" />
-      <excludeFolder url="file://$MODULE_DIR$/tests/model_checkpoints" />
-      <excludeFolder url="file://$MODULE_DIR$/dev/filter/.ipynb_checkpoints" />
-      <excludeFolder url="file://$MODULE_DIR$/tests/reports" />
-      <excludeFolder url="file://$MODULE_DIR$/dev/experiments/.ipynb_checkpoints" />
-      <excludeFolder url="file://$MODULE_DIR$/dev/benchmark/.ipynb_checkpoints" />
-      <excludeFolder url="file://$MODULE_DIR$/dev/models/.ipynb_checkpoints" />
-      <excludeFolder url="file://$MODULE_DIR$/dev/util/.ipynb_checkpoints" />
-      <excludeFolder url="file://$MODULE_DIR$/CMakeFiles" />
-      <excludeFolder url="file://$MODULE_DIR$/lib/CMakeFiles" />
-      <excludeFolder url="file://$MODULE_DIR$/lib/cmake-build-debug" />
-      <excludeFolder url="file://$MODULE_DIR$/libtorch" />
-      <excludeFolder url="file://$MODULE_DIR$/dev/cutom_op/.ipynb_checkpoints" />
-      <excludeFolder url="file://$MODULE_DIR$/dev/cutom_op/build" />
-      <excludeFolder url="file://$MODULE_DIR$/dev/layers/.ipynb_checkpoints" />
-      <excludeFolder url="file://$MODULE_DIR$/docs/__tex__" />
-      <excludeFolder url="file://$MODULE_DIR$/experiments/reports" />
-      <excludeFolder url="file://$MODULE_DIR$/docs/apidoc" />
-      <excludeFolder url="file://$MODULE_DIR$/.benchmarks" />
-      <excludeFolder url="file://$MODULE_DIR$/.ruff_cache" />
-      <excludeFolder url="file://$MODULE_DIR$/dev/custom_operator/.ipynb_checkpoints" />
-      <excludeFolder url="file://$MODULE_DIR$/dev/custom_operator/build" />
-      <excludeFolder url="file://$MODULE_DIR$/dev/parametrization/.ipynb_checkpoints" />
-      <excludeFolder url="file://$MODULE_DIR$/libtorch-shared-with-deps-2.0.1+cpu/libtorch" />
-      <excludeFolder url="file://$MODULE_DIR$/libtorch-shared-with-deps-2.0.1+cu117/libtorch" />
-      <excludeFolder url="file://$MODULE_DIR$/src/linodenet.egg-info" />
-      <excludeFolder url="file://$MODULE_DIR$/tests/.benchmarks" />
-      <excludeFolder url="file://$MODULE_DIR$/docs/_previous_build" />
-      <excludeFolder url="file://$MODULE_DIR$/tests/results/test_filters" />
-      <excludeFolder url="file://$MODULE_DIR$/tests/results/test_models" />
-      <excludeFolder url="file://$MODULE_DIR$/.benchmarks (copy)" />
-      <excludeFolder url="file://$MODULE_DIR$/tests/.benchmarks_bak" />
-      <excludeFolder url="file://$MODULE_DIR$/tests/results" />
-      <excludeFolder url="file://$MODULE_DIR$/src/.benchmarks" />
-      <excludeFolder url="file://$MODULE_DIR$/src/reports" />
-      <excludeFolder url="file://$MODULE_DIR$/tests/liblinodenet/.benchmarks" />
-      <excludeFolder url="file://$MODULE_DIR$/tests/liblinodenet/reports" />
-      <excludeFolder url="file://$MODULE_DIR$/.pdm-build" />
-      <excludeFolder url="file://$MODULE_DIR$/.tach" />
-      <excludeFolder url="file://$MODULE_DIR$/dev" />
-      <excludeFolder url="file://$MODULE_DIR$/bugs" />
       <excludeFolder url="file://$MODULE_DIR$/third_party" />
-      <excludeFolder url="file://$MODULE_DIR$/src/imtskit_special/.benchmarks" />
-      <excludeFolder url="file://$MODULE_DIR$/src/imtskit_special/CMakeFiles" />
-      <excludeFolder url="file://$MODULE_DIR$/src/imtskit_special/build" />
-      <excludeFolder url="file://$MODULE_DIR$/src/imtskit_special/cmake-build-debug" />
-      <excludeFolder url="file://$MODULE_DIR$/src/imtskit_special/cmake-build-default" />
-      <excludeFolder url="file://$MODULE_DIR$/src/imtskit_special/libtorch" />
-      <excludeFolder url="file://$MODULE_DIR$/src/imtskit_special/reports" />
-      <excludeFolder url="file://$MODULE_DIR$/src/imtskit_special/tests/.benchmarks" />
-      <excludeFolder url="file://$MODULE_DIR$/src/imtskit_special/tests/reports" />
-      <excludeFolder url="file://$MODULE_DIR$/.agents" />
-      <excludeFolder url="file://$MODULE_DIR$/.cache" />
-      <excludeFolder url="file://$MODULE_DIR$/.claude" />
-      <excludeFolder url="file://$MODULE_DIR$/.codex" />
-      <excludeFolder url="file://$MODULE_DIR$/.github" />
+      <excludeFolder url="file://$MODULE_DIR$/build" />
       <excludeFolder url="file://$MODULE_DIR$/docs/build" />
-      <excludeFolder url="file://$MODULE_DIR$/docs/sphinx/autoapi" />
-      <excludeFolder url="file://$MODULE_DIR$/docs/zensical/reference" />
-      <excludeFolder url="file://$MODULE_DIR$/tests/.results" />
-      <excludeFolder url="file://$MODULE_DIR$/tests/benchmarks/.benchmarks" />
-      <excludeFolder url="file://$MODULE_DIR$/tests/imtskit/.benchmarks" />
-      <excludeFolder url="file://$MODULE_DIR$/tests/imtskit/distributions/.benchmarks" />
-      <excludeFolder url="file://$MODULE_DIR$/tests/imtskit/domains/.benchmarks" />
-      <excludeFolder url="file://$MODULE_DIR$/tests/imtskit/mappings/.benchmarks" />
-      <excludeFolder url="file://$MODULE_DIR$/tests/imtskit/parametrizations/.benchmarks" />
-      <excludeFolder url="file://$MODULE_DIR$/tests/imtskit/parametrize/.benchmarks" />
-      <excludeFolder url="file://$MODULE_DIR$/tests/imtskit/regularizations/.benchmarks" />
-      <excludeFolder url="file://$MODULE_DIR$/tests/imtskit/state_update/.benchmarks" />
-      <excludeFolder url="file://$MODULE_DIR$/tests/imtskit/transforms/.benchmarks" />
-      <excludeFolder url="file://$MODULE_DIR$/tests/imtskit_models/.benchmarks" />
-      <excludeFolder url="file://$MODULE_DIR$/tests/imtskit_special/.benchmarks" />
-      <excludeFolder url="file://$MODULE_DIR$/tests/third_party/.benchmarks" />
-      <excludeFolder url="file://$MODULE_DIR$/tests/third_party/test_torch/.benchmarks" />
-      <excludePattern pattern=".ipynb_checkpoints/" />
+      <excludePattern pattern=".cache" />
+      <excludePattern pattern=".benchmarks" />
+      <excludePattern pattern=".reports" />
+      <excludePattern pattern=".ipynb_checkpoints" />
     </content>
-    <orderEntry type="jdk" jdkName="~/github/randolf-scholz/imtskit/.venv" jdkType="Python SDK" />
     <orderEntry type="sourceFolder" forTests="false" />
+    <orderEntry type="jdk" jdkName="~/github/randolf-scholz/imtskit/.venv" jdkType="Python SDK" />
   </component>
   <component name="PackageRequirementsSettings">
     <option name="versionSpecifier" value="Greater or equal (&gt;=x.y.z)" />
