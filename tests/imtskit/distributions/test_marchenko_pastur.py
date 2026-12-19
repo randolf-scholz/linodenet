@@ -87,7 +87,6 @@ def test_marchenko_pastur_support_includes_zero_atom() -> None:
     assert torch.isfinite(dist.log_prob(torch.tensor(0.0)))
 
 
-@pytest.mark.flaky(returns=3)
 @pytest.mark.parametrize("batch", [512], ids="batch={}".format)
 @pytest.mark.parametrize("seed", [SEED], ids="seed={}".format)
 @pytest.mark.parametrize("dtype", DTYPES, ids=str)
@@ -95,10 +94,9 @@ def test_marchenko_pastur_support_includes_zero_atom() -> None:
     "shape", [(64, 128), (128, 128), (128, 64)], ids=lambda x: f"{x[0]}x{x[1]}"
 )
 def test_matrix_construction_from_marchenko_pastur(
-    batch: int, shape: tuple[int, int], dtype, seed: int
+    batch: int, shape: tuple[int, int], dtype: torch.dtype, seed: int
 ) -> None:
     r"""Tests that matrix construction A = USVᵀ entries are approximately N(0, 1/n) distributed."""
-    torch.manual_seed(seed)
     rng = np.random.default_rng(seed)
     m, n = shape
     k = min(m, n)
@@ -110,7 +108,12 @@ def test_matrix_construction_from_marchenko_pastur(
     U = torch.from_numpy(U_numpy).to(dtype=dtype)
     V = torch.from_numpy(V_numpy).to(dtype=dtype)
     dist = MarchenkoPastur(gamma=gamma, sigma2=1.0, validate_args=False)
-    S = dist.sample_positive((batch, k)).to(dtype=dtype).sqrt()
+    generator = torch.Generator(device=dist.gamma.device).manual_seed(seed)
+    eigenvalues = dist.sample_positive((batch, k), rng=generator)
+    assert (eigenvalues > 0).all()
+    assert dist.support.check(eigenvalues).all()
+    assert (eigenvalues != eigenvalues[0]).any()
+    S = eigenvalues.to(dtype=dtype).sqrt()
     A = torch.einsum("...mk, ...k, ...nk ->  ...mn", U, S, V)
 
     mean = A.mean(dim=0)
