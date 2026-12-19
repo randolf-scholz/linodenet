@@ -3,7 +3,7 @@ from tempfile import TemporaryDirectory
 
 import pytest
 import torch
-from torch import Tensor, jit, nn
+from torch import Tensor, nn
 from torch._dynamo import OptimizedModule
 from torch.nn.functional import mse_loss
 from torch.optim import SGD
@@ -73,6 +73,7 @@ def test_register_parametrization_uses_upper_triangular_cache() -> None:
 
 class TestTorchScript:
     def test_training_freshly_scripted_model(self) -> None:
+        jit = getattr(torch, "jit", None)
         script = getattr(jit, "script", None)
         if not callable(script):
             pytest.skip("torch.jit.script is unavailable in this PyTorch build")
@@ -84,6 +85,7 @@ class TestTorchScript:
         assert_update_refreshes_parametrized_weight(scripted)
 
     def test_training_deserialized_scripted_model(self) -> None:
+        jit = getattr(torch, "jit", None)
         script = getattr(jit, "script", None)
         save = getattr(jit, "save", None)
         load = getattr(jit, "load", None)
