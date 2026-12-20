@@ -57,19 +57,15 @@ setup:
 
 [doc("Synchronize the development environment for the selected project.")]
 [group("development")]
-[working-directory(project)]
-sync project="." *args: (assert-in-project project)
-    shift && uv sync "$@"
+sync *args:
+    uv sync "$@"
 
 [doc("Lock the workspace at the root or lock a package directory independently.")]
 [group("development")]
 [script]
-[working-directory(project)]
-lock project="." *args: (assert-in-project project)
-    set -v
-    shift
-
+lock *args:
     # Discover the selected project through a symlink outside the workspace.
+    set -v
     project_dir=$(pwd -P)
     lock_dir=$(mktemp -d -- "/tmp/${PROJECT_ROOT##*/}.lock.XXXXXX")
     lock_project="$lock_dir/${project_dir##*/}"
@@ -78,19 +74,17 @@ lock project="." *args: (assert-in-project project)
 
 [doc("Run linters and type checkers.")]
 [group("quality")]
-lint project=".": (ruff project) (ty project) (pyrefly project)
+lint *args: (ruff args) (ty args) (pyrefly args)
 
 [doc("Run Ruff.")]
 [group("quality")]
-[working-directory(project)]
-ruff project="." *args: (assert-in-project project)
-    shift && {{ ruff }} check "$@"
+ruff *args:
+    {{ ruff }} check "$@"
 
 [doc("Run tombi lint (toml linter).")]
 [group("quality")]
-[working-directory(project)]
-tombi-lint project="." *args: (assert-in-project project)
-    shift && {{ tombi }} lint "$@"
+tombi-lint *args:
+    {{ tombi }} lint "$@"
 
 [doc("Run tach.")]
 [group("quality")]
@@ -99,51 +93,45 @@ tach *args:
 
 [doc("Run mypy.")]
 [group("quality")]
-[working-directory(project)]
-mypy project="." *args: (assert-in-project project)
-    shift && {{ mypy }} "$@"
+mypy *args:
+    {{ mypy }} "$@"
 
 [doc("Run ty.")]
 [group("quality")]
-[working-directory(project)]
-ty project="." *args: (assert-in-project project)
-    shift && {{ ty }} check "$@"
+ty *args:
+    {{ ty }} check "$@"
 
 [doc("Run Pyrefly.")]
 [group("quality")]
-[working-directory(project)]
-pyrefly project="." *args: (assert-in-project project)
-    shift && {{ pyrefly }} check "$@"
+pyrefly *args:
+    {{ pyrefly }} check "$@"
 
 [doc("Organize imports and format source code.")]
 [group("quality")]
-[working-directory(project)]
-format project=".": (assert-in-project project)
+format:
     {{ ruff }} check --select I --fix
     {{ ruff }} format
 
 [doc("Run tombi format (toml format).")]
 [group("quality")]
-[working-directory(project)]
-tombi-format project="." *args: (assert-in-project project)
-    shift && {{ tombi }} format "$@"
+tombi-format *args:
+    {{ tombi }} format "$@"
 
 [doc("Run pytest in the selected project directory.")]
 [group("test")]
-[working-directory(project)]
-test project="." *args: (assert-in-project project)
-    shift && uv run pytest "$@"
+test *args:
+    uv run pytest "$@"
 
 [doc("Run pytest benchmarks. Pass . before pytest arguments to use the current project.")]
 [group("test")]
-[working-directory(project)]
-bench project="." *args: (assert-in-project project)
-    shift && exec uv run --with 'pytest-benchmark[histogram]' pytest \
+bench *args:
+    uv run --with 'pytest-benchmark[histogram]' pytest \
         -p benchmark \
         -o 'testpaths=benches' \
         --benchmark-only \
         --benchmark-autosave \
-        --benchmark-compare \
+        # --benchmark-compare \
+        --benchmark-group-by=func \
         --ignore="benches/third_party/test_cpp_kernel_fusion.py" \
         "$@"
 
@@ -156,10 +144,9 @@ profile-imports:
 
 [doc("Run a project's tests and doctests with branch coverage and write .reports/coverage/index.html.")]
 [group("test")]
-[working-directory(project)]
-coverage project="." *args: (assert-in-project project)
+coverage *args:
     mkdir -p .reports/coverage
-    shift && COVERAGE_FILE=.reports/coverage/.coverage \
+    COVERAGE_FILE=.reports/coverage/.coverage \
         uv run --with 'pytest-cov' pytest \
         -p pytest_cov \
         -o 'testpaths=src tests' \
@@ -173,34 +160,29 @@ coverage project="." *args: (assert-in-project project)
 
 [doc("Run tox.")]
 [group("test")]
-[working-directory(project)]
-tox project="." *args: (assert-in-project project)
-    shift && {{ tox }} "$@"
+tox *args:
+    {{ tox }} "$@"
 
 [doc("Build wheel and source distributions.")]
 [group("build")]
-[working-directory(project)]
-build project="." *args: (assert-in-project project)
-    shift && uv build "$@"
+build *args:
+    uv build "$@"
 
 [doc('Build release source and wheel distributions.')]
 [group("build")]
-[working-directory(project)]
-build-release project="." *args: (assert-in-project project)
-    shift && uv build -Ccmake.build-type=Release "$@"
+build-release *args:
+    uv build -Ccmake.build-type=Release "$@"
 
 [doc('Build a debug wheel.')]
 [group("build")]
-[working-directory(project)]
-build-debug project="." *args: (assert-in-project project)
-    shift && uv build --wheel -Ccmake.build-type=Debug "$@"
+build-debug *args:
+    uv build --wheel -Ccmake.build-type=Debug "$@"
 
 clean_exclusions := "-path './third_party' -prune -o -name '.venv' -prune -o"
 
 [doc("Remove generated artifacts and caches.")]
 [group("build")]
-[working-directory(project)]
-clean project=".": (assert-in-project project)
+clean:
     find . -maxdepth 1 -type d -name 'build' -exec rm -rf -- {} +  # scikit-build-core
     find . -maxdepth 1 -type d -name 'dist' -exec rm -rf -- {} +  # uv build
     find . {{ clean_exclusions }} -type d -name '__pycache__' -prune -exec rm -rf -- {} +
@@ -218,6 +200,5 @@ clean project=".": (assert-in-project project)
 [confirm("Publish distributions to PyPI?")]
 [doc("Publish distributions to PyPI.")]
 [group("build")]
-[working-directory(project)]
-publish project="." *args: (assert-in-project project)
-    shift && uv publish "$@"
+publish *args:
+    uv publish "$@"
