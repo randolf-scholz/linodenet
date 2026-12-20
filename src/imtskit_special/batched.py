@@ -4,12 +4,14 @@ __all__ = ["batched_vjp", "batched_jvp", "batched_jvp_safe"]
 
 
 from collections.abc import Callable
+from typing import Literal
 
 import torch
 from torch import Tensor
 from torch.func import jvp, vjp, vmap
 
 type Operator = Callable[[Tensor], Tensor]
+type Randomness = Literal["error", "same", "different"]
 
 
 def batched_vjp(
@@ -17,6 +19,8 @@ def batched_vjp(
     x: Tensor,  # [..., *xs]
     /,
     dim: tuple[int, ...] | int | None = None,  # *us
+    *,
+    randomness: Randomness = "error",
 ) -> tuple[Tensor, Operator]:  # [..., *ys], [..., *ys, *us] -> [..., *xs, *us]
     r"""Construct a reusable batched VJP operator $Uₖ ↦ J(x)ᵀUₖ$.
 
@@ -26,6 +30,8 @@ def batched_vjp(
         dim: The trailing cotangent shape. `None` infers it from each input.
             An integer specifies one trailing dimension, and `()` specifies
             a single cotangent with shape `y.shape`.
+        randomness: The `vmap` policy for PyTorch random operations in the
+            batched pullback.
 
     Returns:
         y: The output of the operator.
@@ -40,7 +46,7 @@ def batched_vjp(
 
     match dim:
         case None:
-            batched = vmap(pullback, -1, -1)
+            batched = vmap(pullback, -1, -1, randomness=randomness)
 
             def dynamic(u: Tensor, /) -> Tensor:
                 assert u.shape[: y.ndim] == y.shape, "Expected shape (*y.shape, ...)"
@@ -60,7 +66,7 @@ def batched_vjp(
             return y, specialized_0
 
         case [d] | int(d):
-            batched = vmap(pullback, -1, -1)
+            batched = vmap(pullback, -1, -1, randomness=randomness)
 
             def specialized_1(u: Tensor, /) -> Tensor:
                 assert u.shape == (*y.shape, d), "Expected shape (*y.shape, d)"
@@ -69,7 +75,7 @@ def batched_vjp(
             return y, specialized_1
 
         case _:
-            batched = vmap(pullback, -1, -1)
+            batched = vmap(pullback, -1, -1, randomness=randomness)
             dims = torch.Size(dim)
             size = dims.numel()
 
@@ -87,6 +93,7 @@ def batched_jvp(
     /,
     *,
     dim: tuple[int, ...] | int | None = None,  # *us
+    randomness: Randomness = "error",
 ) -> tuple[Tensor, Operator]:  # [..., *ys], [..., *xs, *us] -> [..., *ys, *us]
     r"""Construct a reusable batched JVP operator $Uₖ ↦ J(x)Uₖ$.
 
@@ -96,6 +103,8 @@ def batched_jvp(
         dim: The trailing direction shape. `None` infers it from each input.
             An integer specifies one trailing dimension, and `()` specifies
             a single direction with shape `x.shape`.
+        randomness: The `vmap` policy for PyTorch random operations in the
+            batched derivative calculation.
 
     Returns:
         y: The output of the operator.
@@ -117,7 +126,7 @@ def batched_jvp(
     match dim:
         case None:
             _, pushforward, *_ = vjp(backward, torch.zeros_like(y))
-            apply = vmap(lambda u: pushforward(u)[0], -1, -1)
+            apply = vmap(lambda u: pushforward(u)[0], -1, -1, randomness=randomness)
 
             # [..., *xs, ...] ->  [..., *ys, ...]
             def dynamic(u: Tensor, /) -> Tensor:
@@ -140,7 +149,7 @@ def batched_jvp(
             return y, specialized_0
 
         case [d] | int(d):
-            batched_backward = vmap(backward, -1, -1)
+            batched_backward = vmap(backward, -1, -1, randomness=randomness)
             _, pushforward, *_ = vjp(batched_backward, y.new_zeros((*y.shape, d)))
 
             # [..., *xs, d] ->  [..., *ys, d]
@@ -151,7 +160,7 @@ def batched_jvp(
             return y, specialized_1
 
         case _:
-            batched_backward = vmap(backward, -1, -1)
+            batched_backward = vmap(backward, -1, -1, randomness=randomness)
             dims = torch.Size(dim)
             size = dims.numel()
 
@@ -173,6 +182,7 @@ def batched_jvp_safe(
     /,
     *,
     dim: tuple[int, ...] | int | None = None,  # *us
+    randomness: Randomness = "error",
 ) -> tuple[Tensor, Operator]:  # [..., *ys], [..., *xs, *us] -> [..., *ys, *us]
     r"""Construct a reusable batched JVP operator $Uₖ ↦ J(x)Uₖ$.
 
@@ -183,6 +193,8 @@ def batched_jvp_safe(
         dim: The trailing direction shape. `None` infers it from each input.
             An integer specifies one trailing dimension, and `()` specifies
             a single direction with shape `x.shape`.
+        randomness: The `vmap` policy for PyTorch random operations during
+            batched JVP evaluation.
 
     Returns:
         y: The output of the operator at `x`.
@@ -201,7 +213,7 @@ def batched_jvp_safe(
 
     match dim:
         case None:
-            batched = vmap(pushforward, -1, -1)
+            batched = vmap(pushforward, -1, -1, randomness=randomness)
 
             # [..., *xs, ...] ->  [..., *ys, ...]
             def dynamic(u: Tensor, /) -> Tensor:
@@ -222,7 +234,7 @@ def batched_jvp_safe(
             return y, specialized_0
 
         case [d] | int(d):
-            batched = vmap(pushforward, -1, -1)
+            batched = vmap(pushforward, -1, -1, randomness=randomness)
 
             # [..., *xs, d] ->  [..., *ys, d]
             def specialized_1(u: Tensor, /) -> Tensor:
@@ -232,7 +244,7 @@ def batched_jvp_safe(
             return y, specialized_1
 
         case _:
-            batched = vmap(pushforward, -1, -1)
+            batched = vmap(pushforward, -1, -1, randomness=randomness)
             dims = torch.Size(dim)
             size = dims.numel()
 
@@ -253,15 +265,16 @@ def make_batched_op(
     mode: str,
     safe: bool = True,
     dim: tuple[int, ...] | int | None = None,  # *us
+    randomness: Randomness = "error",
 ) -> tuple[Tensor, Operator]:
     match mode:
         case "forward":
             return (
-                batched_jvp_safe(op, x, dim=dim)
+                batched_jvp_safe(op, x, dim=dim, randomness=randomness)
                 if safe
-                else batched_jvp(op, x, dim=dim)
+                else batched_jvp(op, x, dim=dim, randomness=randomness)
             )
         case "reverse":
-            return batched_vjp(op, x, dim=dim)
+            return batched_vjp(op, x, dim=dim, randomness=randomness)
         case _:
             raise ValueError(f"invalid mode {mode!r}")
