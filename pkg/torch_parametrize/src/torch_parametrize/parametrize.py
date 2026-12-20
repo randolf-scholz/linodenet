@@ -50,12 +50,14 @@ __all__ = [
     "get_parametrizations",
     "register_optimizer_hook",
     "update_parametrizations",
-    # torch.nn.utils.parametrizations replacements
+    # torch.nn.utils.parametrize replacements
     "ParametrizationList",
+    "cached",
     "is_parametrized",
     "register_parametrization",
     "remove_parametrizations",
-    "cached",
+    # "transfer_parametrizations_and_params",
+    # "type_before_parametrizations",
 ]
 
 
@@ -130,17 +132,13 @@ class Parametrization(Protocol):
         ...
 
 
-@overload
-def is_parametrization(obj: type, /) -> TypeIs[type[Parametrization]]: ...
-@overload
-def is_parametrization(obj: object, /) -> TypeIs[Parametrization]: ...
-def is_parametrization(obj: object, /) -> bool:
+def is_parametrization(obj: object, /) -> TypeIs[Parametrization]:
     r"""Check whether all members of the parametrization protocol are callable.
 
     The check uses dynamic attribute access and accepts either an instance or
     a class. It checks the interface, without evaluating the parametrization.
     """
-    return all(
+    return isinstance(obj, nn.Module) and all(
         callable(getattr(obj, name, None))
         for name in get_protocol_members(Parametrization)
     )
