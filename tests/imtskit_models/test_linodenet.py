@@ -259,6 +259,21 @@ class TestLinODEnet(TestContinuousTimeModel[LinODEnet]):
             self.assert_self_consistent(model, rng=4)
 
 
+def test_kalman_cell_diagonal_noise_stays_positive_after_optimizer_step() -> None:
+    r"""The observation noise diagonal stays positive as its log scales decrease."""
+    cell = KalmanCell(3, 3, noise="diagonal")
+    optimizer = torch.optim.SGD(cell.noise_cholesky.parameters(), lr=2.0)
+    diagonal = cell.noise_cholesky().diagonal()
+
+    assert torch.all(diagonal > 0)
+    diagonal.sum().backward()
+    optimizer.step()
+
+    updated = cell.noise_cholesky().diagonal()
+    assert torch.all(updated > 0)
+    assert torch.all(updated < diagonal)
+
+
 def test_make_linodenet_instantiates_expected_components() -> None:
     r"""The helper should assemble the default LinearFlow/Linear/update stack."""
     model = make_linodenet(
