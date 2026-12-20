@@ -843,7 +843,28 @@ class HutchinsonEstimator(TraceEstimator):
             op: Function $f$ whose Jacobian trace should be estimated at $x$.
             x: Evaluation point. Its shape, dtype, and device define the domain.
         """
-        return next(self.powers(op, x, 1))
+        probes = self.sampler(x.shape, self.num_samples, dtype=x.dtype, device=x.device)
+
+        match self.mode:
+            case "forward" | "symmetric":
+                # The symmetric scheme starts with a forward Jacobian action.
+                batched_jvp = vmap(
+                    lambda probe: torch.func.jvp(op, (x,), (probe,))[1],
+                    in_dims=-1,
+                    out_dims=-1,
+                    randomness="same",
+                )
+                estimates = vecdot(probes, batched_jvp(probes), dim=-2)
+
+            case "reverse":
+                _, batched_vjp = _make_batched_op(op, x, "reverse")
+                # vecdot conjugates its first argument.
+                estimates = vecdot(batched_vjp(probes), probes, dim=-2)
+
+            case _:
+                raise ValueError(f"invalid mode {self.mode!r}")
+
+        return estimates.mean(dim=-1)
 
     @signature("[{(..., d) -> (..., d)}, (..., d)] -> (...)")
     def powers(
