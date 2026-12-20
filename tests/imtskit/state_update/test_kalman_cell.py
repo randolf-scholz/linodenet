@@ -218,6 +218,31 @@ class TestKalmanCell:
             assert parameter.grad is not None
             assert torch.isfinite(parameter.grad).all()
 
+    def test_multiple_batch_dimensions_match_individual_updates(self) -> None:
+        r"""Preserve all batch dimensions when applying the masked Kalman update."""
+        torch.manual_seed(0)
+        cell = KalmanCell(
+            4,
+            5,
+            covariance_factor="attention",
+            gate="identity",
+            observation_map=nn.Sequential(nn.Linear(5, 4), nn.Tanh()),
+        )
+        x = torch.randn(2, 3, 5)
+        mask = torch.rand(2, 3, 4) < 0.6
+        y = torch.randn(2, 3, 4).masked_fill(~mask, nan)
+
+        expected = torch.stack(
+            [
+                cell(y_i, x_i, mask=mask_i)
+                for y_i, x_i, mask_i in zip(
+                    y.flatten(0, 1), x.flatten(0, 1), mask.flatten(0, 1), strict=True
+                )
+            ]
+        ).reshape_as(x)
+
+        torch.testing.assert_close(cell(y, x, mask=mask), expected)
+
     def test_rejects_missing_observation_map_for_nonsquare_shapes(self) -> None:
         r"""Non-square cells require an explicit observation map."""
         with pytest.raises(
