@@ -316,7 +316,7 @@ class TestMatrixDomains:
         with pytest.raises(TypeError):
             domain_type(rows=3, cols=3)  # type: ignore
         with pytest.raises(FrozenInstanceError):
-            setattr(domain, "rows", 2)  # noqa: B010
+            setattr(domain, "rows", 2)  # ruff: ignore[B010]
 
     def test_rank_one_has_fixed_rank(self) -> None:
         domain = RankOne(2, 3)
@@ -333,7 +333,7 @@ class TestMatrixDomains:
         with pytest.raises(TypeError):
             RankOne(2, 3, 1)  # type: ignore
         with pytest.raises(FrozenInstanceError):
-            setattr(domain, "rank", 2)  # noqa: B010
+            setattr(domain, "rank", 2)  # ruff: ignore[B010]
 
     def test_matrix_domains_are_not_callable(self) -> None:
         assert all(not callable(member.value) for member in M)

@@ -1,5 +1,5 @@
 r"""Prepare Zensical sources: stage content and assets, and generate API Markdown."""
-# ruff: noqa: INP001
+# ruff: file-ignore[INP001]
 
 import ast
 import posixpath
