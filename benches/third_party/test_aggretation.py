@@ -17,7 +17,10 @@ aggregations = {
     "norm2-einsum": lambda x: torch.einsum("..., ... -> ", x, x),
 }
 
-if (jit := getattr(torch, "jit", None)) is not None:
+if (  # fmt
+    (jit := getattr(torch, "jit", None)) is not None
+    and callable(jit_script := getattr(jit, "script", None))
+):
     aggregations["norm2-jit"] = jit.script(square_norm)
 
 
