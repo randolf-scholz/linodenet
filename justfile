@@ -130,6 +130,7 @@ bench *args:
         -o 'testpaths=benches' \
         --benchmark-only \
         --benchmark-autosave \
+        --benchmark-sort=mean \
         --benchmark-group-by=func \
         --ignore="benches/third_party/test_cpp_kernel_fusion.py" \
         "$@"
