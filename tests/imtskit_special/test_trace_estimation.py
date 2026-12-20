@@ -43,6 +43,18 @@ def test_trace_estimator_accepts_hutchinson_alias() -> None:
     assert isinstance(estimator, HutchinsonEstimator)
 
 
+@pytest.mark.parametrize("mode", ["forward", "reverse", "symmetric"])
+def test_hutchinson_forward_matches_complex_trace(mode: str) -> None:
+    r"""A full orthogonal probe basis recovers the complex trace in every mode."""
+    diagonal = torch.tensor([1 + 2j, -0.5j, 2 + 0j], dtype=torch.complex128)
+    x = torch.zeros(2, 4, 3, dtype=diagonal.dtype)
+    estimator = HutchinsonEstimator(3, mode=mode, sampler="orth")
+
+    estimate = estimator(lambda z: diagonal * z, x)
+
+    torch.testing.assert_close(estimate, diagonal.sum().expand(x.shape[:-1]))
+
+
 def test_logabsdet_estimator_accepts_hutchinson_alias() -> None:
     estimator = L.new(
         "hutchinson",
