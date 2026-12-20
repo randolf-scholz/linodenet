@@ -9,7 +9,7 @@ __all__ = [
     "PositiveDefinite",
 ]
 
-from typing import cast
+from typing import Final, cast
 
 import torch
 from torch import Tensor, nn
@@ -85,25 +85,29 @@ class PositiveDefinite(nn.Module):
 class PositiveScalarMatrix(nn.Module):
     r"""Parametrization of a positive scalar matrix $eᶜ𝕀$."""
 
-    eye: Tensor
+    size: Final[int]
 
     def __init__(self, size: int, log_scale: Tensor | float = 0.0) -> None:
         super().__init__()
+        self.size = size
         self.log_scale = nn.Parameter(torch.as_tensor(log_scale))
-        self.register_buffer("eye", torch.eye(size))
 
     def forward(self) -> Tensor:
-        return self.eye * torch.exp(self.log_scale)
+        return self.log_scale.exp().expand(self.size).diag_embed()
 
 
 class PositiveDiagonalMatrix(nn.Module):
     r"""Parametrization of a positive diagonal matrix as $\diag(eᵛ)$."""
 
+    size: Final[int]
+
     def __init__(self, size: int, log_scales: Tensor | float = 0.0) -> None:
         super().__init__()
-        self.register_buffer("eye", torch.eye(size))
+        self.size = size
         # store diagonal (v_1, v_2, ..., v_n)
-        self.log_scales = nn.Parameter(torch.as_tensor(log_scales).expand(size))
+        # Note: clone needed to ensure nn.Parameter does not hold a view.
+        values = torch.as_tensor(log_scales).expand(size).clone()
+        self.log_scales = nn.Parameter(values)
 
     def forward(self) -> Tensor:
-        return self.log_scales.diag_embed()
+        return self.log_scales.exp().diag_embed()
