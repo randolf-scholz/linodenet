@@ -16,12 +16,16 @@ def batched_vjp(
     op: Operator,  # [..., *xs] -> [..., *ys]
     x: Tensor,  # [..., *xs]
     /,
+    dim: tuple[int, ...] | int | None = None,  # *us
 ) -> tuple[Tensor, Operator]:  # [..., *ys], [..., *ys, *us] -> [..., *xs, *us]
     r"""Construct a reusable batched VJP operator $Uₖ ↦ J(x)ᵀUₖ$.
 
     Args:
         op: The operator to differentiate.
         x: The input to the operator.
+        dim: The trailing cotangent shape. `None` infers it from each input.
+            An integer specifies one trailing dimension, and `()` specifies
+            a single cotangent with shape `y.shape`.
 
     Returns:
         y: The output of the operator.
@@ -30,16 +34,51 @@ def batched_vjp(
             `x.shape` and preserves those trailing dimensions.
     """
     y, vjp_fn, *_ = vjp(op, x)
-    batched_vjp_fn = vmap(lambda u: vjp_fn(u)[0], -1, -1)
 
-    def fully_vectorized(u: Tensor, /) -> Tensor:
-        assert u.shape[: y.ndim] == y.shape, "Expected shape (*y.shape, ...)"
-        original_shape = u.shape[y.ndim :]
-        flattened = u.reshape((*y.shape, original_shape.numel()))
-        result = batched_vjp_fn(flattened)
-        return result.reshape((*x.shape, *original_shape))
+    def pullback(u: Tensor, /) -> Tensor:
+        return vjp_fn(u)[0]
 
-    return y, fully_vectorized
+    match dim:
+        case None:
+            batched = vmap(pullback, -1, -1)
+
+            def dynamic(u: Tensor, /) -> Tensor:
+                assert u.shape[: y.ndim] == y.shape, "Expected shape (*y.shape, ...)"
+                original_shape = u.shape[y.ndim :]
+                flattened = u.reshape((*y.shape, original_shape.numel()))
+                result = batched(flattened)
+                return result.reshape((*x.shape, *original_shape))
+
+            return y, dynamic
+
+        case []:
+
+            def specialized_0(u: Tensor, /) -> Tensor:
+                assert u.shape == y.shape, "Expected shape (*y.shape,)"
+                return pullback(u)
+
+            return y, specialized_0
+
+        case [d] | int(d):
+            batched = vmap(pullback, -1, -1)
+
+            def specialized_1(u: Tensor, /) -> Tensor:
+                assert u.shape == (*y.shape, d), "Expected shape (*y.shape, d)"
+                return batched(u)
+
+            return y, specialized_1
+
+        case _:
+            batched = vmap(pullback, -1, -1)
+            dims = torch.Size(dim)
+            size = dims.numel()
+
+            def specialized_n(u: Tensor, /) -> Tensor:
+                assert u.shape == (*y.shape, *dims), "Expected shape (*y.shape, *us)"
+                result = batched(u.reshape((*y.shape, size)))
+                return result.reshape((*x.shape, *dims))
+
+            return y, specialized_n
 
 
 def batched_jvp(
@@ -223,9 +262,6 @@ def make_batched_op(
                 else batched_jvp(op, x, dim=dim)
             )
         case "reverse":
-            if dim is not None:
-                raise ValueError("dim must be None for reverse mode")
-
-            return batched_vjp(op, x)
+            return batched_vjp(op, x, dim=dim)
         case _:
             raise ValueError(f"invalid mode {mode!r}")
