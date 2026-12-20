@@ -366,12 +366,25 @@ class KalmanCell(nn.Module, SparseVectorStateUpdate):
 
     A supplied mask uses true entries for observed coordinates. Missing values
     must be masked explicitly; without a mask, NaNs propagate into the solve.
-    The gate options match `InnovationCell`: `"rezero"`, `"identity"`,
-    `None`, or a custom `nn.Module`.
 
     For nonlinear $h$, the Jacobian gives the local linearization used by an
     extended Kalman filter. This cell updates the state vector; it does not
     return an updated covariance.
+
+    Args:
+        input_size: Observation dimension `n`.
+        hidden_size: Hidden-state dimension `m`.
+        noise: `"scalar"` for shared observation variance or `"diagonal"` for
+            per-coordinate variance.
+        gate: `"rezero"`, `"identity"`, `None`, or a module with signature
+            `Tensor[..., m] -> Tensor[..., m]` applied to the correction.
+            `"identity"` and `None` pass the correction through.
+        observation_map: A module with signature `Tensor[..., m] -> Tensor[..., n]`
+            that supports forward-mode autodiff. `None` selects the identity
+            and requires `input_size == hidden_size`.
+        covariance_factor: `"constant"`, `"attention"`, or a module with signature
+            `Tensor[..., m] -> Tensor[..., m, m]`. The factor's batch dimensions
+            may broadcast to those of the hidden state.
 
     Notes:
         LMMSE means linear minimum mean squared error, the best affine estimator
@@ -406,9 +419,9 @@ class KalmanCell(nn.Module, SparseVectorStateUpdate):
         hidden_size: int,
         *,
         noise: str = "scalar",
-        covariance_factor: str | nn.Module = "constant",
-        gate: str | nn.Module | None = "rezero",
+        gate: nn.Module | str | None = "rezero",
         observation_map: nn.Module | None = None,
+        covariance_factor: nn.Module | str = "constant",
     ) -> None:
         super().__init__()
         SparseVectorStateUpdate.__init__(
@@ -482,20 +495,31 @@ class KalmanCell(nn.Module, SparseVectorStateUpdate):
 
     @signature("[(..., n), (..., m)] -> (..., m)")
     def forward(self, y: Tensor, x: Tensor, /, mask: Tensor | None = None) -> Tensor:
-        assert y.shape[-1] == self.input_size
-        assert x.shape[-1] == self.hidden_size
-        *batch_shape, _ = x.shape
-
-        y_pred, jvp_fn = torch.func.linearize(self.observation_map, x)
-        batched_jvp_fn = torch.func.vmap(jvp_fn, -1, -1)
+        *batch_shape_x, m = x.shape
+        *batch_shape_y, n = y.shape
+        batch_shape = torch.broadcast_shapes(batch_shape_x, batch_shape_y)
+        assert m == self.hidden_size
+        assert n == self.input_size
 
         # TODO: consider solving only over unmasked coordinates (requires flattening).
-        L = self.covariance_factor(x).expand(
-            *batch_shape, self.hidden_size, self.hidden_size
+        L = self.covariance_factor(x).expand(*batch_shape_x, m, m)
+        J = self.noise_cholesky.expand(*batch_shape_y, n, n)
+
+        batched_jvp = torch.func.vmap(
+            torch.func.jvp,
+            # Share the observation map and x across the columns of L.
+            in_dims=(None, None, -1),
+            # Keep the prediction's shape and stack the JVPs along the last axis.
+            # PyTorch's annotation omits None within tuples.
+            out_dims=(None, -1),  # type: ignore
+            randomness="same",
         )
-        # Push the covariance-factor columns through 𝐃h(x) to obtain 𝐃h(x)L(x).
-        HL = batched_jvp_fn(L)
-        J = self.noise_cholesky.expand(*batch_shape, self.input_size, self.input_size)
+        y_pred, HL, *_ = batched_jvp(self.observation_map, (x,), (L,))
+
+        assert L.shape == (*batch_shape_x, self.hidden_size, self.hidden_size)
+        assert J.shape == (*batch_shape_y, self.input_size, self.input_size)
+        assert HL.shape == (*batch_shape_x, self.input_size, self.hidden_size)
+
         r = y_pred - y
 
         if mask is not None:
@@ -504,10 +528,6 @@ class KalmanCell(nn.Module, SparseVectorStateUpdate):
             # Replace unobserved noise blocks by the identity to keep the solve well-posed.
             J = torch.where(mask.unsqueeze(-2), J, self.eye)
             HL = torch.where(mask[..., None], HL, 0.0)  # shape: (..., n, m)
-
-        assert L.shape == (*batch_shape, self.hidden_size, self.hidden_size)
-        assert J.shape == (*batch_shape, self.input_size, self.input_size)
-        assert HL.shape == (*batch_shape, self.input_size, self.hidden_size)
 
         # u = (M(𝐃h(x)LLᵀ𝐃h(x)ᵀ + JJᵀ)M + I_missing)⁻¹r
         # note: M(𝐃h(x)LLᵀ𝐃h(x)ᵀ + JJᵀ)M + I_missing = J(𝕀 + BBᵀ)Jᵀ, B = J⁻¹M𝐃h(x)L
