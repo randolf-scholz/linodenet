@@ -43,10 +43,12 @@ from typing import Any, Final, Protocol, overload
 
 import torch
 from torch import Tensor, nn, vmap
-from torch.func import linearize, vjp
+from torch.func import jvp, linearize
 from torch.linalg import qr, solve_triangular, vecdot, vector_norm
 
 from signatures import signature
+
+from .batched import make_batched_op
 
 logging.basicConfig(level=logging.WARNING)
 __logger__ = logging.getLogger(__package__)
@@ -266,22 +268,38 @@ class OrthSampler(nn.Module):
         return math.sqrt(n) * q
 
 
-@signature(
-    "[{(..., d) -> (..., d)}, (..., d), str] -> [(..., d), {(..., d, n) -> (..., d, n)}]"
-)
-def _make_batched_op(
-    op: Fn[[Tensor], Tensor], x: Tensor, /, mode: str
-) -> tuple[Tensor, Fn[[Tensor], Tensor]]:
-    r"""Construct `op(x)` together with a batched Jacobian action $V ↦ AV$ or $V ↦ AᵀV$."""
-    match mode:
-        case "forward":
-            y, jvp_fn = linearize(op, x)
-            return y, vmap(jvp_fn, -1, -1)
-        case "reverse":
-            y, vjp_fn, *_ = vjp(op, x)
-            return y, vmap(lambda z: vjp_fn(z)[0], -1, -1)
-        case _:
-            raise ValueError(f"invalid mode {mode!r}")
+def _apply_batched_op(
+    op: Fn[[Tensor], Tensor], x: Tensor, probes: Tensor, /, *, mode: str
+) -> tuple[Tensor, Tensor]:
+    r"""Evaluate the primal and apply one batch of Jacobian actions."""
+    if mode == "forward":
+        batched_fn = vmap(
+            lambda probe: jvp(op, (x,), (probe,)),
+            in_dims=-1,
+            out_dims=(None, -1),  # pyrefly: ignore[bad-argument-type]
+            randomness="same",
+        )
+        y, g, *_ = batched_fn(probes)
+        return y, g
+    y, apply = make_batched_op(op, x, mode=mode, dim=probes.shape[-1])
+    return y, apply(probes)
+
+
+def _make_reusable_batched_op(
+    op: Fn[[Tensor], Tensor], x: Tensor, /, *, mode: str, dim: int | None = None
+) -> Fn[[Tensor], Tensor]:
+    r"""Construct an action for repeated batches against a fixed Jacobian.
+
+    Forward-mode calls reevaluate `op`. Keep the default `vmap` randomness
+    policy so successive actions cannot quietly draw different Jacobians.
+    """
+    if mode == "forward":
+        _, jvp_fn = linearize(op, x)
+        return vmap(jvp_fn, -1, -1)
+    if mode == "forward":
+        return vmap(lambda probe: jvp(op, (x,), (probe,))[1], -1, -1)
+    _, apply = make_batched_op(op, x, mode=mode, dim=dim)
+    return apply
 
 
 @signature("[{(..., d) -> (..., d)}, (..., d)] -> (...)")
@@ -300,8 +318,7 @@ def exact_trace(
     """
     dim = x.shape[-1]
     eye = torch.eye(dim, device=x.device, dtype=x.dtype).expand(*x.shape, dim)
-    _, batched_op = _make_batched_op(op, x, mode)
-    matrix = batched_op(eye)
+    _, matrix = _apply_batched_op(op, x, eye, mode=mode)
     return torch.einsum("...ii -> ...", matrix)
 
 
@@ -312,8 +329,7 @@ def exact_powers(
     r"""Yield $\tr(𝐃f(x)ᵏ)$ for powers from one through `max_power`."""
     dim = x.shape[-1]
     eye = torch.eye(dim, device=x.device, dtype=x.dtype).expand(*x.shape, dim)
-    _, batched_op = _make_batched_op(op, x, mode)
-    matrix = batched_op(eye)
+    _, matrix = _apply_batched_op(op, x, eye, mode=mode)
     eigenvalues = torch.linalg.eigvals(matrix)
     for power in range(1, max_power + 1):
         trace_power = eigenvalues.pow(power).sum(dim=-1)
@@ -345,9 +361,8 @@ def exact_logabsdet(
     """
     dim = x.shape[-1]
     eye = torch.eye(dim, device=x.device, dtype=x.dtype).expand(*x.shape, dim)
-    y, batched_op = _make_batched_op(op, x, mode)
-    reverse_matrix = batched_op(eye)
-    matrix = eye + reverse_matrix
+    y, jacobian = _apply_batched_op(op, x, eye, mode=mode)
+    matrix = eye + jacobian
     _, value = torch.linalg.slogdet(matrix)
     return y, value
 
@@ -367,6 +382,8 @@ def logabsdet_series(
 
     Note:
         Assumes $𝐃f(x)$ is a contraction, i.e. $‖𝐃f(x)‖₂ < 1$.
+        The primal evaluation and power estimates must use the same realization
+        of `op`. Fix any operator randomness before calling this function.
 
     For dense Jacobian actions, the cost is $𝓞(kmN²)$, where $N$ is the domain
     dimension, $k$ is `num_terms`, and $m$ is the matrix-vector product budget
@@ -382,11 +399,11 @@ def logabsdet_series(
         y: $f(x)$
         ldj: estimated $\log|\det(𝕀 + 𝐃f(x))|$
     """
-    y, jvp_fn = linearize(op, x)
+    y = op(x)
 
     result = torch.zeros(x.shape[:-1], device=x.device, dtype=x.dtype)
     sign = 1.0
-    for k, tr_k in enumerate(estimator.powers(jvp_fn, x, num_terms), start=1):
+    for k, tr_k in enumerate(estimator.powers(op, x, num_terms), start=1):
         # log(1 + x) = x - ½x² + ⅓x³ - ¼x⁴ + …
         result = result + (sign / k) * tr_k
         sign = -sign
@@ -425,8 +442,7 @@ def hutchinson_estimator(
         raise ValueError("num_samples must be at least 1")
 
     probes = sampler(x.shape, num_matvecs, dtype=x.dtype, device=x.device)
-    _, batched_op = _make_batched_op(op, x, mode)
-    reverse_probes = batched_op(probes)
+    _, reverse_probes = _apply_batched_op(op, x, probes, mode=mode)
     estimate = vecdot(probes, reverse_probes, dim=-2).mean(dim=-1)
     return estimate
 
@@ -462,7 +478,8 @@ def hutchpp_estimator(
     samples = sampler(x.shape, num_samples, device=x.device, dtype=x.dtype)
     residual_samples = sampler(x.shape, num_samples, device=x.device, dtype=x.dtype)
 
-    _, batched_op = _make_batched_op(op, x, mode)
+    dim = samples.shape[-1] if samples.shape[-1] <= x.shape[-1] else None
+    batched_op = _make_reusable_batched_op(op, x, mode=mode, dim=dim)
     sketch = batched_op(samples)
     q, _ = qr(sketch, mode="reduced")  # (...dr)
 
@@ -494,7 +511,7 @@ def xtrace_naive_estimator(
     *batch, N = x.shape
     k = min(N, num_samples)
 
-    _, batched_op = _make_batched_op(op, x, mode)
+    batched_op = _make_reusable_batched_op(op, x, mode=mode)
     tr = torch.zeros(batch, dtype=x.dtype, device=x.device)
 
     samples = sampler(x.shape, k, device=x.device, dtype=x.dtype)
@@ -541,7 +558,6 @@ def xtrace_estimator(
     Returns:
         An XTrace estimate of $\tr(𝐃f(x))$.
     """
-    _, batched_op = _make_batched_op(op, x, mode)
     if num_matvecs < 2:
         raise ValueError("num_matvecs must be at least 2")
 
@@ -549,6 +565,7 @@ def xtrace_estimator(
     num_samples = num_matvecs // 2
     k = min(N, num_samples)
 
+    batched_op = _make_reusable_batched_op(op, x, mode=mode, dim=k)
     samples = sampler(x.shape, k, device=x.device, dtype=x.dtype)
     Y = batched_op(samples)  # (...dk)
     Q, R = qr(Y, mode="reduced")  # (...dk), (...kk)
@@ -604,9 +621,8 @@ def xtrace_estimator_matlab(
         raise ValueError("num_matvecs must be at least 2")
 
     samples = sampler(x.shape, num_matvecs // 2, dtype=x.dtype, device=x.device)
-    _, batched_op = _make_batched_op(op, x, mode)
-
     *_, d, m = samples.shape
+    batched_op = _make_reusable_batched_op(op, x, mode=mode, dim=m)
 
     # MATLAB: Om = sqrt(N) * cnormc(randn(N, m))
     # Here we reuse the provided probes as the m columns of Ω.
@@ -848,18 +864,14 @@ class HutchinsonEstimator(TraceEstimator):
         match self.mode:
             case "forward" | "symmetric":
                 # The symmetric scheme starts with a forward Jacobian action.
-                batched_jvp = vmap(
-                    lambda probe: torch.func.jvp(op, (x,), (probe,))[1],
-                    in_dims=-1,
-                    out_dims=-1,
-                    randomness="same",
-                )
-                estimates = vecdot(probes, batched_jvp(probes), dim=-2)
+                _, actions = _apply_batched_op(op, x, probes, mode="forward")
+                estimates = vecdot(probes, actions, dim=-2)
 
             case "reverse":
-                _, batched_vjp = _make_batched_op(op, x, "reverse")
+                _, apply = make_batched_op(op, x, mode="reverse", dim=self.num_samples)
+                actions = apply(probes)
                 # vecdot conjugates its first argument.
-                estimates = vecdot(batched_vjp(probes), probes, dim=-2)
+                estimates = vecdot(actions, probes, dim=-2)
 
             case _:
                 raise ValueError(f"invalid mode {self.mode!r}")
@@ -888,7 +900,7 @@ class HutchinsonEstimator(TraceEstimator):
         match self.mode:
             case "forward":
                 # use x ↦ Ax only
-                _, batched_jvp_fn = _make_batched_op(op, x, "forward")
+                batched_jvp_fn = _make_reusable_batched_op(op, x, mode="forward")
 
                 for _ in range(max_power):
                     right_samples = batched_jvp_fn(right_samples)
@@ -896,7 +908,9 @@ class HutchinsonEstimator(TraceEstimator):
 
             case "reverse":
                 # use x ↦ Aᵀx only
-                _, batched_vjp_fn = _make_batched_op(op, x, "reverse")
+                _, batched_vjp_fn = make_batched_op(
+                    op, x, mode="reverse", dim=left_samples.shape[-1]
+                )
 
                 for _ in range(max_power):
                     left_samples = batched_vjp_fn(left_samples)
@@ -905,8 +919,10 @@ class HutchinsonEstimator(TraceEstimator):
             case "symmetric":
                 # alternate between Ax and Aᵀx, which is good for forward sensitivity.
                 # as it grows exponentially in the number of matvecs.
-                _, batched_jvp_fn = _make_batched_op(op, x, "forward")
-                _, batched_vjp_fn = _make_batched_op(op, x, "reverse")
+                batched_jvp_fn = _make_reusable_batched_op(op, x, mode="forward")
+                _, batched_vjp_fn = make_batched_op(
+                    op, x, mode="reverse", dim=self.num_samples
+                )
 
                 power = 0
                 while power < max_power:
@@ -1026,10 +1042,11 @@ class HutchPP_Estimator(TraceEstimator):
             device=x.device,
             dtype=x.dtype,
         )
+        dim = samples.shape[-1] if samples.shape[-1] <= x.shape[-1] else None
 
         match self.mode:
             case "forward":
-                _, batched_jvp_fn = _make_batched_op(op, x, "forward")
+                batched_jvp_fn = _make_reusable_batched_op(op, x, mode="forward")
                 sketch = batched_jvp_fn(samples)
                 Q, _ = qr(sketch, mode="reduced")  # (...dr)
 
@@ -1049,7 +1066,7 @@ class HutchPP_Estimator(TraceEstimator):
                     yield low_rank + residual
 
             case "reverse":
-                _, batched_vjp_fn = _make_batched_op(op, x, "reverse")
+                _, batched_vjp_fn = make_batched_op(op, x, mode="reverse", dim=dim)
                 sketch = batched_vjp_fn(samples)
                 Q, _ = qr(sketch, mode="reduced")  # (...dr)
 
@@ -1069,8 +1086,8 @@ class HutchPP_Estimator(TraceEstimator):
                     yield low_rank + residual
 
             case "symmetric":
-                _, batched_jvp_fn = _make_batched_op(op, x, "forward")
-                _, batched_vjp_fn = _make_batched_op(op, x, "reverse")
+                batched_jvp_fn = _make_reusable_batched_op(op, x, mode="forward")
+                _, batched_vjp_fn = make_batched_op(op, x, mode="reverse")
 
                 # Hutch++ uses a fixed projector P = QQᵀ and the exact split
                 #   tr(Aᵏ) = tr(Qᵀ Aᵏ Q) + tr((I-P) Aᵏ (I-P)).
