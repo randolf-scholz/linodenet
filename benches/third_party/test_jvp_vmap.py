@@ -1,6 +1,6 @@
 r"""Compare batched Jacobian actions at a fixed input.
 
-The operator is the square nonlinear residual `0.5 * (z + tanh(z @ A))`. The analytic
+The operator is the square nonlinear residual `z + 0.5 * tanh(z @ A)`. The analytic
 baseline applies its Jacobian or transpose using matrix products and elementwise
 scaling. The correctness check uses the eager analytic action outside timing.
 
@@ -42,23 +42,24 @@ NUM_STEPS = 1024
 class Residual(nn.Module):
     matrix: Tensor
 
-    def __init__(self, matrix: Tensor) -> None:
+    def __init__(self, matrix: Tensor, *, num_steps: int) -> None:
         super().__init__()
-        self.scale = 0.5  # With ‖A‖₂ ≤ 1, the scaled Jacobian has norm at most 1.
+        self.scale = 0.5
+        self.num_steps = num_steps
         norm = torch.linalg.matrix_norm(matrix, ord=2)
-        self.register_buffer("matrix", matrix / norm.clamp_min(1))
+        # Bound ‖J‖₂ by 1 + 1/512 to limit growth over 1024 float32 steps.
+        self.register_buffer("matrix", matrix / (256 * norm).clamp_min(1))
 
     def forward(self, x: Tensor) -> Tensor:
-        return self.scale * (x + (x @ self.matrix).tanh())
+        return x + self.scale * (x @ self.matrix).tanh()
 
     def analytic_action(self, x: Tensor, *, reverse: bool) -> Operator:
         r"""Build a matrix-free Jacobian or transpose action at x."""
         matrix = self.matrix
-        scale = self.scale
-        factor = (1 - (x @ matrix).tanh().square()).unsqueeze(-1)  # (batch, n, 1)
+        factor = self.scale * (1 - (x @ matrix).tanh().square()).unsqueeze(-1)
         if reverse:
-            return lambda u: scale * (u + matrix @ (factor * u))
-        return lambda u: scale * (u + factor * (matrix.mT @ u))
+            return lambda u: u + matrix @ (factor * u)
+        return lambda u: u + factor * (matrix.mT @ u)
 
     def fixed_point(
         self,
@@ -66,21 +67,18 @@ class Residual(nn.Module):
         u0: Tensor,
         *,
         make_action: Implementation,
-        num_steps: int,
     ) -> Tensor:
         r"""Build the action at x once and apply it to each successive state."""
         action = make_action(self, x)
         state = u0
-        for _ in range(num_steps):
+        for _ in range(self.num_steps):
             state = action(state)
         return state
 
-    def expected(
-        self, x: Tensor, u0: Tensor, *, reverse: bool, num_steps: int
-    ) -> Tensor:
+    def expected(self, x: Tensor, u0: Tensor, *, reverse: bool) -> Tensor:
         r"""Run the fixed-point iteration eagerly with the analytic action."""
         make_action = partial(type(self).analytic_action, reverse=reverse)
-        return self.fixed_point(x, u0, make_action=make_action, num_steps=num_steps)
+        return self.fixed_point(x, u0, make_action=make_action)
 
 
 def linearize_vmap(op: Operator, x: Tensor) -> Operator:
@@ -147,7 +145,7 @@ def _benchmark(
 ) -> None:
     rng = torch.Generator(device=device).manual_seed(0)
     batch_size, n = 32, 512
-    op = Residual(torch.randn(n, n, device=device, generator=rng))
+    op = Residual(torch.randn(n, n, device=device, generator=rng), num_steps=num_steps)
 
     x = torch.randn(batch_size, n, device=device, generator=rng)  # (batch, n)
     initial = torch.randn(batch_size, n, NUM_DIRECTIONS, device=device, generator=rng)
@@ -163,10 +161,10 @@ def _benchmark(
         return partial(step, impl(op, x))
 
     def run() -> Tensor:
-        return op.fixed_point(x, initial, make_action=make_action, num_steps=num_steps)
+        return op.fixed_point(x, initial, make_action=make_action)
 
     result = run()
-    expected = op.expected(x, initial, reverse=reverse, num_steps=num_steps)
+    expected = op.expected(x, initial, reverse=reverse)
     torch.testing.assert_close(result, expected, atol=5e-5, rtol=1e-4)
 
     if device.type == "cuda":
