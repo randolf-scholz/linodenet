@@ -1,9 +1,11 @@
 r"""Tests for batched Jacobian actions."""
 
 from collections.abc import Callable
+from typing import Any
 
 import pytest
 import torch
+from torch import Tensor
 from torch._dynamo.testing import CompileCounter
 
 from imtskit_special.batched import (
@@ -116,6 +118,106 @@ def test_make_batched_op_forwards_randomness(dims: tuple[int, ...]) -> None:
     torch.testing.assert_close(tangents, tangents[:1].expand_as(tangents))
 
 
+def _residual(z: Tensor) -> Tensor:
+    return z + z.tanh()
+
+
+def _coupled(state: tuple[Tensor, Tensor]) -> tuple[Tensor, Tensor]:
+    a, b = state
+    return a + b.tanh(), a * b
+
+
+def _coupled_jacobian(
+    state: tuple[Tensor, Tensor], directions: tuple[Tensor, Tensor], *, reverse: bool
+) -> tuple[Tensor, Tensor]:
+    r"""Apply the elementwise Jacobian of `_coupled` or its transpose."""
+    a, b = state
+    u, v = directions
+    sech2 = 1 - b.tanh().square()
+    if reverse:
+        return u + b * v, sech2 * u + a * v
+    return u + sech2 * v, b * u + a * v
+
+
+@pytest.mark.parametrize("dims", [(), (3,), (2, 3)])
+@pytest.mark.parametrize(
+    ("factory", "reverse"),
+    [(batched_vjp, True), (batched_jvp, False), (batched_jvp_safe, False)],
+    ids=["batched_vjp", "batched_jvp", "batched_jvp_safe"],
+)
+def test_tuple_state(
+    factory: Callable[
+        ..., tuple[tuple[Tensor, Tensor], Callable[..., tuple[Tensor, Tensor]]]
+    ],
+    reverse: bool,
+    dims: tuple[int, ...],
+) -> None:
+    state = (torch.randn(4), torch.randn(4))
+    directions = (torch.randn(*dims, 4), torch.randn(*dims, 4))
+
+    y, apply = factory(_coupled, state)
+    actual = apply(directions)
+
+    torch.testing.assert_close(y, _coupled(state))
+    assert isinstance(actual, tuple)
+    torch.testing.assert_close(
+        actual, _coupled_jacobian(state, directions, reverse=reverse)
+    )
+    # Input and output share one structure, so the action can be iterated.
+    torch.testing.assert_close(
+        apply(actual), _coupled_jacobian(state, actual, reverse=reverse)
+    )
+
+
+@pytest.mark.parametrize("dims", [(), (3,), (2, 3)])
+@pytest.mark.parametrize("safe", [False, True], ids=["double-vjp", "forward-ad"])
+def test_tuple_to_tensor(safe: bool, dims: tuple[int, ...]) -> None:
+    def op(state: tuple[Tensor, Tensor]) -> Tensor:
+        return state[0] * state[1]
+
+    a, b = torch.randn(4), torch.randn(4)
+    u, v = torch.randn(*dims, 4), torch.randn(*dims, 4)
+
+    _, forward = (batched_jvp_safe if safe else batched_jvp)(op, (a, b))
+    _, reverse = batched_vjp(op, (a, b))
+
+    torch.testing.assert_close(forward((u, v)), b * u + a * v)
+    torch.testing.assert_close(reverse(u), (b * u, a * u))
+
+
+@pytest.mark.parametrize(
+    "directions",
+    [
+        pytest.param((torch.ones(2, 4), torch.ones(3, 4)), id="leading_mismatch"),
+        pytest.param((torch.ones(2, 4), torch.ones(2, 5)), id="trailing_mismatch"),
+    ],
+)
+def test_tuple_state_rejects_wrong_shapes(directions: tuple[Tensor, Tensor]) -> None:
+    _, apply = batched_jvp_safe(_coupled, (torch.ones(4), torch.ones(4)))
+
+    with pytest.raises(AssertionError, match="Expected shape"):
+        apply(directions)
+
+
+def test_tuple_state_rejects_wrong_structure() -> None:
+    _, apply = batched_jvp_safe(_coupled, (torch.ones(4), torch.ones(4)))
+
+    wrong: Any = torch.ones(2, 4)
+
+    with pytest.raises(AssertionError, match="Expected structure"):
+        apply(wrong)
+
+
+def test_make_batched_op_runtime_mode_types() -> None:
+    mode: str = "reverse"
+    _, apply = make_batched_op(_coupled, (torch.ones(4), torch.ones(4)), mode=mode)
+
+    result = apply((torch.ones(4), torch.ones(4)))
+
+    assert isinstance(result, tuple)
+    assert len(result) == 2
+
+
 @pytest.mark.parametrize(
     "direction_shapes",
     [
@@ -135,18 +237,31 @@ def test_make_batched_op_forwards_randomness(dims: tuple[int, ...]) -> None:
     ],
 )
 @pytest.mark.parametrize(
+    ("op", "make_state"),
+    [
+        pytest.param(_residual, lambda *s: torch.randn(*s, 2, 4), id="tensor"),
+        pytest.param(
+            _coupled,
+            lambda *s: (torch.randn(*s, 2, 4), torch.randn(*s, 2, 4)),
+            id="tuple",
+        ),
+    ],
+)
+@pytest.mark.parametrize(
     "factory",
     [batched_vjp, batched_jvp, batched_jvp_safe],
     ids=["batched_vjp", "batched_jvp", "batched_jvp_safe"],
 )
 def test_dynamic_directions_compile_once(
-    factory: Callable[..., tuple[torch.Tensor, Callable[[torch.Tensor], torch.Tensor]]],
+    factory: Callable[..., tuple[object, Callable[..., object]]],
+    op: Callable[..., object],
+    make_state: Callable[..., object],
     direction_shapes: list[tuple[int, ...]],
 ) -> None:
-    x = torch.randn(2, 4)
+    x = make_state()
 
-    def action(directions: torch.Tensor) -> torch.Tensor:
-        _, apply = factory(lambda z: z + z.tanh(), x)
+    def action(directions: object) -> object:
+        _, apply = factory(op, x)
         return apply(directions)
 
     torch.compiler.reset()
@@ -154,7 +269,7 @@ def test_dynamic_directions_compile_once(
     compiled = torch.compile(action, backend=counter, fullgraph=True, dynamic=True)
 
     for shape in direction_shapes:
-        directions = torch.randn(*shape, *x.shape)
+        directions = make_state(*shape)
         torch.testing.assert_close(compiled(directions), action(directions))
 
     assert counter.frame_count == 1, f"Recompiled: {counter.frame_count=}"
