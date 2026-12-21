@@ -29,7 +29,7 @@ from collections.abc import Callable
 from typing import Any, Literal, NamedTuple, Protocol, overload
 
 import torch
-from torch import Tensor, nn
+from torch import Size, Tensor, nn
 from torch.func import jvp, vjp, vmap
 from torch.fx import Graph, GraphModule
 from torch.fx.experimental.proxy_tensor import make_fx
@@ -331,35 +331,38 @@ class _TracedLinearization:
 
     def __call__(self, x: Tree, /) -> tuple[Any, Callable[[Any], Any]]:
         leaves = tree_leaves(x)
+        events = [t.shape[t.ndim - self.event_ndim :] for t in leaves]
+
         assert len(leaves) > 0, "Expected at least one input tensor"
         assert all(t.ndim >= self.event_ndim for t in leaves), (
             f"Expected every tensor to have at least {self.event_ndim} dimensions"
         )
-        batch = leaves[0].shape[: leaves[0].ndim - self.event_ndim]
-        assert all(t.shape[: t.ndim - self.event_ndim] == batch for t in leaves), (
-            "Expected one batch shape for all tensors"
-        )
-        events = [t.shape[t.ndim - self.event_ndim :] for t in leaves]
+        batch_shape: Size = leaves[0].shape[: leaves[0].ndim - self.event_ndim]
+        assert all(
+            t.shape[: t.ndim - self.event_ndim] == batch_shape for t in leaves
+        ), "Expected one batch shape for all tensors"
         self.ensure_traced(*leaves, is_tuple=isinstance(x, tuple))
+
         assert self.split is not None
-        split, state = self.split, self.state()
+        split = self.split
+        state = self.state()
         num_saved = len(split.saved_dims)
+        batch_numel = batch_shape.numel()
 
         # Flatten the batch dimensions into one `vmap` axis. The trace has one
         # sample, so the per-sample slices must be contiguous like its examples.
-        size = batch.numel()
-        flat_x = [
-            t.reshape((size, *e)).contiguous()
-            for t, e in zip(leaves, events, strict=True)
-        ]
         prepare = vmap(
             split.prepare,
-            in_dims=(*(None,) * len(state), *(0,) * len(flat_x)),
+            in_dims=(*(None,) * len(state), *(0,) * len(leaves)),
             randomness=self.randomness,
         )
+        flat_x = [
+            t.reshape((batch_numel, *e)).contiguous()
+            for t, e in zip(leaves, events, strict=True)
+        ]
         values = prepare(*state.values(), *flat_x)
         y = tree_unflatten(
-            [t.reshape((*batch, *t.shape[1:])) for t in values[num_saved:]],
+            [t.reshape((*batch_shape, *t.shape[1:])) for t in values[num_saved:]],
             split.y_spec,
         )
         # Values that depend only on the module state, like a weight matrix, are
@@ -378,12 +381,12 @@ class _TracedLinearization:
 
         def action(u: Any, /) -> Any:  # [*batch, *events] -> [*batch, *events]
             flat_u = [
-                t.reshape((size, *t.shape[len(batch) :])).contiguous()
+                t.reshape((batch_numel, *t.shape[len(batch_shape) :])).contiguous()
                 for t in tree_leaves(u)
             ]
-            result, spec = tree_flatten(apply_batch(*flat_u, *saved))
-            return tree_unflatten(
-                [t.reshape((*batch, *t.shape[1:])) for t in result], spec
+            return tree_map(
+                lambda t: t.reshape((*batch_shape, *t.shape[1:])),
+                apply_batch(*flat_u, *saved),
             )
 
         # Map over directions only. All of them share the saved values.
@@ -734,9 +737,9 @@ def _vectorize[X: Tree, R: Tree](
         flattened = [
             t.reshape((size, *s)) for t, s in zip(leaves, in_shapes, strict=True)
         ]
-        result, result_spec = tree_flatten(batched(tree_unflatten(flattened, spec)))
-        return tree_unflatten(
-            [t.reshape((*head, *t.shape[1:])) for t in result], result_spec
+        return tree_map(
+            lambda t: t.reshape((*head, *t.shape[1:])),
+            batched(tree_unflatten(flattened, spec)),
         )
 
     return apply
