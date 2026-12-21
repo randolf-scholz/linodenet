@@ -741,10 +741,9 @@ def _vectorize[X: Tree, R: Tree](
     """
     x_leaves: list[Tensor]
     x_leaves, x_spec = tree_flatten(x)
-    if not x_leaves:
-        raise ValueError("Expected at least one input tensor")
+    assert len(x_leaves) > 0, "Expected at least one input tensor"
     in_shapes = [t.shape for t in x_leaves]
-    batched = vmap(fn, randomness=randomness)
+    batched_fn = vmap(fn, randomness=randomness)
 
     def apply(u: X, /) -> R:
         leaves: list[Tensor]
@@ -752,18 +751,13 @@ def _vectorize[X: Tree, R: Tree](
         assert spec == x_spec, f"Expected structure {x_spec}"
         split = leaves[0].ndim - len(in_shapes[0])
         head = leaves[0].shape[:split]
-        assert [t.shape for t in leaves] == [(*head, *s) for s in in_shapes], (
+        assert [t.shape for t in leaves] == [(*head, *s) for s in in_shapes], (  # ignore: multiline-assert
             f"Expected shape (..., *xs) for xs in {[tuple(s) for s in in_shapes]}"
-        )
+        )  # fmt: skip
         if split == 0:
             return fn(u)
-        size = head.numel()
-        flattened = [
-            t.reshape((size, *s)) for t, s in zip(leaves, in_shapes, strict=True)
-        ]
-        return tree_map(
-            lambda t: t.reshape((*head, *t.shape[1:])),
-            batched(tree_unflatten(flattened, spec)),
-        )
+        flattened = tree_map(lambda t: t.reshape((head.numel(), *t.shape[split:])), u)
+        result = batched_fn(flattened)
+        return tree_map(lambda t: t.reshape((*head, *t.shape[1:])), result)
 
     return apply
