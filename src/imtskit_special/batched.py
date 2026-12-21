@@ -1,13 +1,26 @@
 r"""Operator batching utilities with leading direction axes.
 
 The operators take a single argument, either a tensor or a tuple of tensors, and
-return a tensor or a tuple of tensors. Directions share the structure of the
-corresponding argument or output, and every tensor in a direction carries the
-same leading direction shape `us`.
+return a tensor or a tuple of tensors.
 
 `make_jvp` and `make_vjp` trace an operator once and reuse the trace for every
 batch, so they suit compiled loops such as fixed-point solves. They require
 per-sample operators, whose samples along the batch dimensions do not interact.
+
+### Terminology
+
+- **primal** `x`: The point at which the operator is linearized.
+- **output** `y`: The value of the operator at the primal.
+- **direction** `u`: What the Jacobian $J = J(x)$ is applied to, structured
+  like `x` for $u ↦ Ju$ and like `y` for $u ↦ Jᵀu$.
+- **action**: The result $Ju$ or $Jᵀu$ of applying the Jacobian to a direction.
+- **tangent**, **cotangent**: The directions and actions of the forward mode
+  $u ↦ Ju$ and of the reverse mode $u ↦ Jᵀu$, respectively.
+- **direction shape** `us`: The leading shape shared by every tensor of a
+  stack of directions. The action carries the same leading shape.
+- **sample**: One element of the primal along its batch dimensions. Its
+  trailing `event_ndim` dimensions form the event shape.
+- **state**: The parameters and buffers of the module that defines the operator.
 """
 
 __all__ = [
@@ -58,7 +71,7 @@ class VJP_Factory[X: Tree, R: Tree](Protocol):
     r"""Linearizes a fixed operator at any point and returns its batched VJP."""
 
     def __call__(self, x: X, /) -> tuple[R, Callable[[R], X]]:
-        r"""Return `op(x)` and the action $V ↦ J(x)ᵀV$ over any leading direction shape."""
+        r"""Return `op(x)` and the action $U ↦ J(x)ᵀU$ over any leading direction shape."""
         ...
 
 
@@ -122,18 +135,18 @@ class _SplitTrace(NamedTuple):
         # The inputs are the state, the primals and the directions, in this
         # order. The output is the pair `(y, action)`, each a tree of nodes.
         inputs = [node for node in graph.nodes if node.op == "placeholder"]
-        tangents = inputs[num_primals:]
+        directions = inputs[num_state + num_primals :]
         [output_node] = (node for node in graph.nodes if node.op == "output")
-        [(y_nodes, t_nodes)] = output_node.args
+        [(y_nodes, action_nodes)] = output_node.args
         y_leaves, y_spec = tree_flatten(y_nodes)
-        t_leaves, t_spec = tree_flatten(t_nodes)
+        action_leaves, action_spec = tree_flatten(action_nodes)
 
         # Mark the nodes that depend on the directions, which go to `apply`, and
         # those that depend on the primal, which differ between samples. Nodes
         # come in topological order, so one pass propagates both through every
         # input edge. The output node belongs to neither graph and is skipped.
-        apply_nodes = set(tangents)
-        sample_nodes = set(inputs[num_state:num_primals])
+        apply_nodes = set(directions)
+        sample_nodes = set(inputs[num_state : num_state + num_primals])
         for node in graph.nodes:
             if node.op == "output":
                 continue
@@ -151,17 +164,17 @@ class _SplitTrace(NamedTuple):
             for node in graph.nodes
             if node not in apply_nodes
             and node.op not in {"get_attr", "output"}
-            and (apply_nodes.intersection(node.users) or node in t_leaves)
+            and (apply_nodes.intersection(node.users) or node in action_leaves)
         ]
 
         # Copy every node into the graph that computes it. The maps translate
         # nodes of the trace into nodes of the new graphs. In `apply`, the
         # directions and the saved values become placeholders.
         prepare_graph = Graph()
-        apply_graph = Graph()
         prepare_values = {}
+        apply_graph = Graph()
         apply_values = {
-            node: apply_graph.placeholder(node.name) for node in (*tangents, *saved)
+            node: apply_graph.placeholder(node.name) for node in (*directions, *saved)
         }
         for node in graph.nodes:
             if node.op == "output":
@@ -174,7 +187,7 @@ class _SplitTrace(NamedTuple):
                 prepare_values[node] = prepare_graph.node_copy(
                     node, prepare_values.__getitem__
                 )
-            elif node not in tangents:
+            elif node not in directions:
                 apply_values[node] = apply_graph.node_copy(
                     node, apply_values.__getitem__
                 )
@@ -185,7 +198,7 @@ class _SplitTrace(NamedTuple):
             tuple(prepare_values[node] for node in (*saved, *y_leaves))
         )
         apply_graph.output(
-            tree_unflatten([apply_values[node] for node in t_leaves], t_spec)
+            tree_unflatten([apply_values[node] for node in action_leaves], action_spec)
         )
 
         # Drop the attribute reads that each graph does not use, since both
@@ -250,20 +263,23 @@ class _TracedLinearization:
         x = tuple(examples) if signature.is_tuple else examples[0]
         x_spec = tree_flatten(x)[1]
         names = list(state)
-        num_state, num_x = len(names), len(examples)
+        num_state, num_primals = len(names), len(examples)
 
         def flat(*args: Tensor) -> Tree | tuple[Tree, Tree]:
             params = dict(zip(names, args[:num_state], strict=True))
-            primal = tree_unflatten(list(args[num_state : num_state + num_x]), x_spec)
-            leaves = list(args[num_state + num_x :])
+            primal = tree_unflatten(
+                list(args[num_state : num_state + num_primals]), x_spec
+            )
+            directions = list(args[num_state + num_primals :])
             with _reparametrize_module(self.module, params):
-                if not leaves:
+                if not directions:
                     return self.op(primal)
                 if self.reverse:
                     y, vjp_fn, *_ = vjp(self.op, primal)
-                    return y, vjp_fn(tree_unflatten(leaves, y_spec))[0]
-                y, t, *_ = jvp(self.op, (primal,), (tree_unflatten(leaves, x_spec),))
-                return y, t
+                    return y, vjp_fn(tree_unflatten(directions, y_spec))[0]
+                u = tree_unflatten(directions, x_spec)
+                y, action, *_ = jvp(self.op, (primal,), (u,))
+                return y, action
 
         try:
             # Fake tensors reject tensors that `op` captures from elsewhere. Check
@@ -288,7 +304,7 @@ class _TracedLinearization:
         return _SplitTrace.from_graph(
             traced,
             num_state=num_state,
-            num_primals=num_state + num_x,
+            num_primals=num_primals,
         )
 
     @torch.compiler.assume_constant_result
@@ -424,7 +440,7 @@ def make_jvp[X: Tree, R: Tree](
 
     Returns:
         A factory. Calling it at a point `x` returns `op(x)` and the JVP
-        operator at `x`. The operator maps directions structured like `x`, with
+        operator at `x`. The operator maps tangents structured like `x`, with
         shapes `(*us, *x.shape)`, to tangents structured like `op(x)`, with
         shapes `(*us, *y.shape)`, for any leading direction shape `us`,
         including `()`. It also works inside `torch.while_loop`.
@@ -474,7 +490,7 @@ def make_vjp[X: Tree, R: Tree](
     event_ndim: int = 1,
     randomness: Randomness = "error",
 ) -> VJP_Factory[X, R]:  # x ↦ ([*ys], [*us, *ys] -> [*us, *xs])
-    r"""Construct a factory of batched VJP operators $Vₖ ↦ J(x)ᵀVₖ$ with reverse-mode semantics.
+    r"""Construct a factory of batched VJP operators $Uₖ ↦ J(x)ᵀUₖ$ with reverse-mode semantics.
 
     Args:
         op: The operator to differentiate: an `nn.Module`, or a method bound to
@@ -492,7 +508,7 @@ def make_vjp[X: Tree, R: Tree](
     Returns:
         A factory. Calling it at a point `x` returns `y = op(x)` and the VJP
         operator at `x`. The operator maps cotangents structured like `y`, with
-        shapes `(*us, *y.shape)`, to gradients structured like `x`, with shapes
+        shapes `(*us, *y.shape)`, to cotangents structured like `x`, with shapes
         `(*us, *x.shape)`, for any leading direction shape `us`, including
         `()`. It also works inside `torch.while_loop`.
 
@@ -548,12 +564,12 @@ def batched_vjp[X: Tree, R: Tree](
     Returns:
         y: The output of the operator.
         fn: The VJP operator. It maps cotangents structured like `y`, with
-            shapes `(*us, *y.shape)`, to gradients structured like `x`, with
+            shapes `(*us, *y.shape)`, to cotangents structured like `x`, with
             shapes `(*us, *x.shape)`, for any leading direction shape `us`,
             including `()`.
     """
     y, vjp_fn, *_ = vjp(op, x)
-    return y, _vectorize(lambda v: vjp_fn(v)[0], y, randomness=randomness)
+    return y, _vectorize(lambda u: vjp_fn(u)[0], y, randomness=randomness)
 
 
 def batched_jvp[X: Tree, R: Tree](
@@ -574,7 +590,7 @@ def batched_jvp[X: Tree, R: Tree](
 
     Returns:
         y: The output of the operator.
-        fn: The JVP operator. It maps directions structured like `x`, with
+        fn: The JVP operator. It maps tangents structured like `x`, with
             shapes `(*us, *x.shape)`, to tangents structured like `y`, with
             shapes `(*us, *y.shape)`, for any leading direction shape `us`,
             including `()`.
@@ -624,7 +640,7 @@ def batched_jvp_safe[X: Tree, R: Tree](
 
     Returns:
         y: The output of the operator at `x`.
-        fn: The JVP operator. It maps directions structured like `x`, with
+        fn: The JVP operator. It maps tangents structured like `x`, with
             shapes `(*us, *x.shape)`, to tangents structured like `y`, with
             shapes `(*us, *y.shape)`, for any leading direction shape `us`,
             including `()`.
