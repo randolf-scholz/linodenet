@@ -34,7 +34,7 @@ import pytest
 import torch
 from pytest_benchmark.fixture import BenchmarkFixture
 from torch import Tensor, nn
-from torch.func import jvp, linearize, vjp, vmap
+from torch.func import vmap
 from torch.fx import Graph, GraphModule
 from torch.fx.experimental.proxy_tensor import make_fx
 from torch.utils._pytree import tree_flatten, tree_leaves, tree_unflatten
@@ -108,13 +108,13 @@ class Residual(nn.Module):
 
 
 def linearize_vmap(op: Operator, x: Tensor) -> Operator:
-    _, jvp_fn = linearize(op, x)
+    _, jvp_fn = torch.func.linearize(op, x)
     return vmap(jvp_fn)
 
 
 def jvp_vmap(op: Operator, x: Tensor) -> Operator:
     # yields batched u -> J(x)u
-    return vmap(lambda direction: jvp(op, (x,), (direction,))[1])
+    return vmap(lambda direction: torch.func.jvp(op, (x,), (direction,))[1])
 
 
 def _trace_prototype[X: Tree, R: Tree](
@@ -160,7 +160,7 @@ def _trace_prototype[X: Tree, R: Tree](
     def flat_jvp(*leaves: Tensor) -> R:
         primal = tree_unflatten(list(leaves[:num_leaves]), x_spec)
         tangent = tree_unflatten(list(leaves[num_leaves:]), x_spec)
-        return jvp(op, (primal,), (tangent,))[1]
+        return torch.func.jvp(op, (primal,), (tangent,))[1]
 
     examples = [torch.zeros_like(t) for t in x_leaves]
     traced = make_fx(flat_jvp)(*x_leaves, *examples)
@@ -260,17 +260,17 @@ def vjp_vmap_vjp(
     op: Operator, x: Tensor, *, num_directions: int = NUM_DIRECTIONS
 ) -> Operator:
     # yields batched u -> J(x)u
-    y, pullback, *_ = vjp(op, x)
+    y, pullback, *_ = torch.func.vjp(op, x)
     batched_pullback = vmap(lambda v: pullback(v)[0])
     zeros = y.new_zeros((num_directions, *y.shape))
-    _, pushforward, *_ = vjp(batched_pullback, zeros)
+    _, pushforward, *_ = torch.func.vjp(batched_pullback, zeros)
     return lambda directions: pushforward(directions)[0]
 
 
 def _double_vjp(op: Operator, x: Tensor) -> Operator:
     # yields unbatched u -> J(x)u
-    y, pullback, *_ = vjp(op, x)
-    _, pushforward, *_ = vjp(lambda v: pullback(v)[0], torch.zeros_like(y))
+    y, pullback, *_ = torch.func.vjp(op, x)
+    _, pushforward, *_ = torch.func.vjp(lambda v: pullback(v)[0], torch.zeros_like(y))
     return lambda direction: pushforward(direction)[0]
 
 
@@ -281,16 +281,16 @@ def double_vjp_vmap(op: Operator, x: Tensor) -> Operator:
 
 def vjp_vmap(op: Operator, x: Tensor) -> Operator:
     # yield batched u -> J(x)ᵀu
-    _, vjp_fn, *_ = vjp(op, x)
+    _, vjp_fn, *_ = torch.func.vjp(op, x)
     return vmap(lambda direction: vjp_fn(direction)[0])
 
 
 def _jvp_vjp(op: Operator, x: Tensor) -> Operator:
     # yields u -> J(x)ᵀu
     def pushforward(direction: Tensor) -> Tensor:
-        return jvp(op, (x,), (direction,))[1]
+        return torch.func.jvp(op, (x,), (direction,))[1]
 
-    _, pullback, *_ = vjp(pushforward, torch.zeros_like(x))
+    _, pullback, *_ = torch.func.vjp(pushforward, torch.zeros_like(x))
     return lambda direction: pullback(direction)[0]
 
 
