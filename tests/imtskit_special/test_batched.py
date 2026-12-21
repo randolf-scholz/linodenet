@@ -1,7 +1,10 @@
 r"""Tests for batched Jacobian actions."""
 
+from collections.abc import Callable
+
 import pytest
 import torch
+from torch._dynamo.testing import CompileCounter
 
 from imtskit_special.batched import (
     batched_jvp,
@@ -117,3 +120,47 @@ def test_make_batched_op_forwards_randomness(dim: tuple[int, ...] | int | None) 
     tangents = apply(directions).reshape(4, 3)
 
     torch.testing.assert_close(tangents, tangents[:1].expand_as(tangents))
+
+
+@pytest.mark.parametrize(
+    "direction_shapes",
+    [
+        pytest.param([(3,), (7,)], id="same_rank"),
+        pytest.param(
+            [(6,), (1, 2, 3)],
+            id="dynamic_rank",
+            marks=pytest.mark.xfail(
+                reason=(
+                    "Dynamo guards on the number of input dimensions; dynamic shapes"
+                    " cover sizes but not rank, so a new rank recompiles"
+                    " (no upstream issue found)."
+                ),
+                strict=True,
+            ),
+        ),
+    ],
+)
+@pytest.mark.parametrize(
+    "factory",
+    [batched_vjp, batched_jvp, batched_jvp_safe],
+    ids=["batched_vjp", "batched_jvp", "batched_jvp_safe"],
+)
+def test_dynamic_dim_compiles_once(
+    factory: Callable[..., tuple[torch.Tensor, Callable[[torch.Tensor], torch.Tensor]]],
+    direction_shapes: list[tuple[int, ...]],
+) -> None:
+    x = torch.randn(2, 4)
+
+    def action(directions: torch.Tensor) -> torch.Tensor:
+        _, apply = factory(lambda z: z + z.tanh(), x, dim=None)
+        return apply(directions)
+
+    torch.compiler.reset()
+    counter = CompileCounter()
+    compiled = torch.compile(action, backend=counter, fullgraph=True, dynamic=True)
+
+    for shape in direction_shapes:
+        directions = torch.randn(*shape, *x.shape)
+        torch.testing.assert_close(compiled(directions), action(directions))
+
+    assert counter.frame_count == 1, f"Recompiled: {counter.frame_count=}"
