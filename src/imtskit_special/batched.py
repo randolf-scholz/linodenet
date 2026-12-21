@@ -43,6 +43,8 @@ from typing import Any, Literal, NamedTuple, Protocol, overload
 
 import torch
 from torch import Tensor, nn
+from torch._guards import tracing
+from torch._subclasses.fake_tensor import FakeTensorMode
 from torch.func import jvp, vjp, vmap
 from torch.fx import Graph, GraphModule
 from torch.fx.experimental.proxy_tensor import make_fx
@@ -222,13 +224,19 @@ def _fake_trace(fn: Callable[..., Any], /, *args: Any) -> GraphModule:
     `make_fx` can flatten structured arguments itself, but then it also flattens
     the output into a private spec that it omits under `torch.compile`. Passing
     the leaves instead keeps the structure of the output in the graph.
+
+    The trace runs in the fake mode of the tensors in `args`. Inside
+    `torch.compile`, `make_fx` would otherwise switch to the fake mode of the
+    compiler, whose shapes are dynamic, so the trace would depend on where it
+    is first created.
     """
     leaves, spec = tree_flatten(args)
     tracer = make_fx(
         lambda *nodes: fn(*tree_unflatten(nodes, spec)),
         tracing_mode="fake",
     )
-    return tracer(*leaves)
+    with tracing(None):
+        return tracer(*leaves)
 
 
 class _TracedLinearization:
@@ -268,17 +276,16 @@ class _TracedLinearization:
         r"""The current parameters and buffers of the module, by name."""
         return dict(self.module.named_parameters()) | dict(self.module.named_buffers())
 
-    def linearize(
-        self, params: dict[str, Tensor], primal: Tree, u: Tree | None, /
-    ) -> Tree | tuple[Tree, Tree]:
-        r"""Evaluate the operator and its action on `u`, with the module state `params`.
-
-        Returns the output `y` alone if `u` is `None`, and `(y, action)` otherwise.
-        """
+    def forward(self, params: dict[str, Tensor], primal: Tree, /) -> Tree:
+        r"""Evaluate the operator with the module state `params`."""
         with _reparametrize_module(self.module, params):
-            if u is None:
-                return self.op(primal)
+            return self.op(primal)
 
+    def linearize(
+        self, params: dict[str, Tensor], primal: Tree, u: Tree, /
+    ) -> tuple[Tree, Tree]:
+        r"""Evaluate the operator and its action on `u`, with the module state `params`."""
+        with _reparametrize_module(self.module, params):
             if self.reverse:
                 y, vjp_fn, *_ = vjp(self.op, primal)
                 [action] = vjp_fn(u)
@@ -289,17 +296,24 @@ class _TracedLinearization:
 
     def trace(self, signature: _Signature, /) -> _SplitTrace:
         r"""Trace the split action for one sample that matches `signature`."""
-        state_dict = self.state_dict()
-        x_examples = [
-            torch.ones(leaf.event_shape, dtype=leaf.dtype, device=leaf.device)
-            for leaf in signature.leaves
-        ]
+        # Tracing reads only the shapes, dtypes and devices of its inputs, so it
+        # runs on fake tensors of one strict mode with static shapes. The mode
+        # rejects tensors that `op` captures from elsewhere.
+        fake_mode = FakeTensorMode()  # pyright: ignore[reportCallIssue]
+        params: dict[str, Tensor] = {
+            k: fake_mode.from_tensor(v) for k, v in self.state_dict().items()
+        }
+        with fake_mode:
+            x_examples = [
+                torch.empty(leaf.event_shape, dtype=leaf.dtype, device=leaf.device)
+                for leaf in signature.leaves
+            ]
         x = tuple(x_examples) if signature.is_tuple else x_examples[0]
 
         try:
-            # Fake tensors reject tensors that `op` captures from elsewhere. Check
-            # the plain forward pass, since AD can fail on them less clearly.
-            _fake_trace(self.linearize, state_dict, x, None)
+            # Check the plain forward pass, since AD can fail on captured
+            # tensors less clearly.
+            _fake_trace(self.forward, params, x)
         except AssertionError as e:
             if "FakeTensor" not in str(e):
                 raise
@@ -308,14 +322,14 @@ class _TracedLinearization:
                 " buffers of its module; register them on the module instead."
             ) from e
 
-        with torch.no_grad():
-            y = self.op(x)
+        with fake_mode:
+            y = self.forward(params, x)
+            u_example = tree_map(torch.empty_like, y if self.reverse else x)
 
-        u_example = tree_map(torch.zeros_like, y if self.reverse else x)
-        traced = _fake_trace(self.linearize, state_dict, x, u_example)
+        traced = _fake_trace(self.linearize, params, x, u_example)
         return _SplitTrace.from_graph(
             traced,
-            num_state=len(state_dict),
+            num_state=len(params),
             num_primals=len(x_examples),
         )
 
