@@ -267,18 +267,20 @@ class _TracedLinearization:
 
         def flat(*args: Tensor) -> Tree | tuple[Tree, Tree]:
             params = dict(zip(names, args[:num_state], strict=True))
-            primal = tree_unflatten(
-                list(args[num_state : num_state + num_primals]), x_spec
-            )
-            directions = list(args[num_state + num_primals :])
+            primal = tree_unflatten(args[num_state : num_state + num_primals], x_spec)
+            directions = args[num_state + num_primals :]
             with _reparametrize_module(self.module, params):
                 if not directions:
                     return self.op(primal)
+
                 if self.reverse:
+                    u = tree_unflatten(directions, y_spec)
                     y, vjp_fn, *_ = vjp(self.op, primal)
-                    return y, vjp_fn(tree_unflatten(directions, y_spec))[0]
-                u = tree_unflatten(directions, x_spec)
-                y, action, *_ = jvp(self.op, (primal,), (u,))
+                    [action] = vjp_fn(u)
+                else:
+                    u = tree_unflatten(directions, x_spec)
+                    y, action, *_ = jvp(self.op, (primal,), (u,))
+
                 return y, action
 
         try:
