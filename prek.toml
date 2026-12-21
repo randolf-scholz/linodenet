@@ -140,7 +140,7 @@ hooks = [
             \#\x20+          # Comment marker followed by spaces.
             (?!              # Exclude recognized pragma names followed by a colon.
                 (?:
-                    type|pyright|pyrefly|doctest|ty|noqa|fmt|shape|mypy|ruff
+                    type|pyright|pyrefly|doctest|ty|noqa|fmt|shape|mypy|ruff|ignore
                     |(?i:FIXME|SEE|NOTE|TODO)
                 ):
             )
