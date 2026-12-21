@@ -29,7 +29,7 @@ from collections.abc import Callable
 from typing import Any, Literal, NamedTuple, Protocol, overload
 
 import torch
-from torch import Size, Tensor, nn
+from torch import Tensor, nn
 from torch.func import jvp, vjp, vmap
 from torch.fx import Graph, GraphModule
 from torch.fx.experimental.proxy_tensor import make_fx
@@ -252,7 +252,7 @@ class _TracedLinearization:
         names = list(state)
         num_state, num_x = len(names), len(examples)
 
-        def flat(*args: Tensor) -> Any:
+        def flat(*args: Tensor) -> Tree | tuple[Tree, Tree]:
             params = dict(zip(names, args[:num_state], strict=True))
             primal = tree_unflatten(list(args[num_state : num_state + num_x]), x_spec)
             leaves = list(args[num_state + num_x :])
@@ -279,7 +279,9 @@ class _TracedLinearization:
         with torch.no_grad():
             y = self.op(x)
         y_spec = tree_flatten(y)[1]
-        directions = tree_leaves(tree_map(torch.zeros_like, y if self.reverse else x))
+        directions: list[Tensor] = tree_leaves(
+            tree_map(torch.zeros_like, y if self.reverse else x)
+        )
         traced = make_fx(flat, tracing_mode="fake")(
             *state.values(), *examples, *directions
         )
@@ -330,17 +332,20 @@ class _TracedLinearization:
                 )
 
     def __call__(self, x: Tree, /) -> tuple[Any, Callable[[Any], Any]]:
-        leaves = tree_leaves(x)
+        # Split every tensor into its batch shape and its event shape.
+        leaves: list[Tensor] = tree_leaves(x)
         events = [t.shape[t.ndim - self.event_ndim :] for t in leaves]
+        batch_shapes = [t.shape[: t.ndim - self.event_ndim] for t in leaves]
 
         assert len(leaves) > 0, "Expected at least one input tensor"
         assert all(t.ndim >= self.event_ndim for t in leaves), (
             f"Expected every tensor to have at least {self.event_ndim} dimensions"
         )
-        batch_shape: Size = leaves[0].shape[: leaves[0].ndim - self.event_ndim]
-        assert all(
-            t.shape[: t.ndim - self.event_ndim] == batch_shape for t in leaves
-        ), "Expected one batch shape for all tensors"
+        assert all(s == batch_shapes[0] for s in batch_shapes), (
+            "Expected one batch shape for all tensors"
+        )
+
+        batch_shape = batch_shapes[0]
         self.ensure_traced(*leaves, is_tuple=isinstance(x, tuple))
 
         assert self.split is not None
@@ -360,8 +365,8 @@ class _TracedLinearization:
             t.reshape((batch_numel, *e)).contiguous()
             for t, e in zip(leaves, events, strict=True)
         ]
-        values = prepare(*state.values(), *flat_x)
-        y = tree_unflatten(
+        values: tuple[Tensor, ...] = prepare(*state.values(), *flat_x)
+        y: Tree = tree_unflatten(
             [t.reshape((*batch_shape, *t.shape[1:])) for t in values[num_saved:]],
             split.y_spec,
         )
@@ -379,10 +384,11 @@ class _TracedLinearization:
             randomness=self.randomness,
         )
 
-        def action(u: Any, /) -> Any:  # [*batch, *events] -> [*batch, *events]
+        def action(u: Tree, /) -> Tree:  # [*batch, *events] -> [*batch, *events]
+            u_leaves: list[Tensor] = tree_leaves(u)
             flat_u = [
                 t.reshape((batch_numel, *t.shape[len(batch_shape) :])).contiguous()
-                for t in tree_leaves(u)
+                for t in u_leaves
             ]
             return tree_map(
                 lambda t: t.reshape((*batch_shape, *t.shape[1:])),
@@ -717,6 +723,7 @@ def _vectorize[X: Tree, R: Tree](
     `torch.compile`, each number of leading axes compiles separately, while
     their sizes can stay dynamic.
     """
+    x_leaves: list[Tensor]
     x_leaves, x_spec = tree_flatten(x)
     if not x_leaves:
         raise ValueError("Expected at least one input tensor")
@@ -724,6 +731,7 @@ def _vectorize[X: Tree, R: Tree](
     batched = vmap(fn, randomness=randomness)
 
     def apply(u: X, /) -> R:
+        leaves: list[Tensor]
         leaves, spec = tree_flatten(u)
         assert spec == x_spec, f"Expected structure {x_spec}"
         split = leaves[0].ndim - len(in_shapes[0])
