@@ -157,18 +157,19 @@ class _SplitTrace(NamedTuple):
         # Copy every node into the graph that computes it. The maps translate
         # nodes of the trace into nodes of the new graphs. In `apply`, the
         # directions and the saved values become placeholders.
-        prepare_graph, apply_graph = Graph(), Graph()
+        prepare_graph = Graph()
+        apply_graph = Graph()
         prepare_values = {}
         apply_values = {
             node: apply_graph.placeholder(node.name) for node in (*tangents, *saved)
         }
         for node in graph.nodes:
+            if node.op == "output":
+                continue
             if node.op == "get_attr":
                 # Captured attributes can be read directly by either graph.
                 prepare_values[node] = prepare_graph.node_copy(node)
                 apply_values[node] = apply_graph.node_copy(node)
-            elif node.op == "output":
-                continue
             elif node not in apply_nodes:
                 prepare_values[node] = prepare_graph.node_copy(
                     node, prepare_values.__getitem__
