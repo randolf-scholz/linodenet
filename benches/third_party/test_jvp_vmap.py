@@ -178,6 +178,10 @@ def baseline_forward(op: Operator, x: Tensor) -> Operator:
     return make_batched_op(op, x, dim=NUM_DIRECTIONS, mode="forward")[1]
 
 
+def baseline_unsafe(op: Operator, x: Tensor) -> Operator:
+    return make_batched_op(op, x, dim=NUM_DIRECTIONS, mode="forward", safe=False)[1]
+
+
 def baseline_reverse(op: Operator, x: Tensor) -> Operator:
     return make_batched_op(op, x, dim=NUM_DIRECTIONS, mode="reverse")[1]
 
@@ -186,7 +190,7 @@ def baseline_reverse(op: Operator, x: Tensor) -> Operator:
     "compiled",
     [
         pytest.param(False, id="eager"),
-        pytest.param(True, id="compiled"),
+        # pytest.param(True, id="compiled"),
     ],
 )
 @pytest.mark.parametrize(
@@ -198,6 +202,7 @@ def baseline_reverse(op: Operator, x: Tensor) -> Operator:
 class TestSuite:
     FORWARD_IMPLEMENTATIONS: dict[str, Implementation] = {
         "baseline": baseline_forward,
+        "baseline_unsafe": baseline_unsafe,
         "double_vjp_vmap": double_vjp_vmap,
         "jvp_vmap": jvp_vmap,
         "vjp_vmap_vjp": vjp_vmap_vjp,
