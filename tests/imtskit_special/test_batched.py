@@ -277,7 +277,7 @@ def test_factory_reuses_trace_for_new_batches(
     module = nn.Sequential(nn.Linear(4, 4), nn.Tanh())
     factory = make(module)
     factory(torch.randn(2, 4))
-    traced = factory.apply
+    traced = factory.split
 
     # New batch shapes, including another number of batch dimensions.
     for batch in ((5,), (2, 3), ()):
@@ -287,7 +287,7 @@ def test_factory_reuses_trace_for_new_batches(
         torch.testing.assert_close(y, expected_y)
         torch.testing.assert_close(apply(directions), expected(directions))
 
-    assert factory.apply is traced
+    assert factory.split is traced
 
 
 @pytest.mark.parametrize(

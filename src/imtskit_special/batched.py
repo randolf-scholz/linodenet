@@ -34,7 +34,13 @@ from torch.func import jvp, vjp, vmap
 from torch.fx import Graph, GraphModule
 from torch.fx.experimental.proxy_tensor import make_fx
 from torch.nn.utils.stateless import _reparametrize_module
-from torch.utils._pytree import tree_flatten, tree_leaves, tree_map, tree_unflatten
+from torch.utils._pytree import (
+    TreeSpec,
+    tree_flatten,
+    tree_leaves,
+    tree_map,
+    tree_unflatten,
+)
 
 type Tree = Tensor | tuple[Tensor, ...]
 type Randomness = Literal["error", "same", "different"]
@@ -71,18 +77,10 @@ class _Signature(NamedTuple):
     leaves: tuple[_LeafSignature, ...]
 
 
-def _split_trace(
-    traced: GraphModule, /, *, num_state: int, num_primals: int
-) -> tuple[GraphModule, GraphModule, tuple[int | None, ...], Any]:
-    r"""Split a traced `(state, primals, directions) ↦ (y, action)` graph.
+class _SplitTrace(NamedTuple):
+    r"""A traced action split into a preparation and an application part.
 
-    For a fixed primal $x$, split the computation at the values $S(x)$ that are
-    independent of the directions $U$ but needed for the action. The output $y$
-    is also independent of $U$, so preparation computes it as well:
-
-    $$ \op{action}(U) = \op{apply}(U, S(x)), \qquad (S(x), y) = \op{prepare}(x) $$
-
-    Returns:
+    Attributes:
         prepare: Maps the state and primal inputs to the saved values followed
             by the tensors of `y`.
         apply: Maps the directions followed by the saved values to the action.
@@ -90,112 +88,99 @@ def _split_trace(
             `None` if it depends only on the state, so all samples share it.
         y_spec: The structure of `y`.
     """
-    # Forward-mode AD inserts shape checks such as `aten.is_same_size`. Their
-    # results are unused and are not tensors, which `torch.compile` rejects.
-    for node in list(traced.graph.nodes):
-        if (
-            node.op == "call_function"
-            and not node.users
-            and not isinstance(node.meta.get("val"), Tensor)
-        ):
-            traced.graph.erase_node(node)
-    traced.graph.eliminate_dead_code()
-    inputs = [node for node in traced.graph.nodes if node.op == "placeholder"]
-    tangents = inputs[num_primals:]
-    sample_nodes = set(inputs[num_state:num_primals])
-    (output_node,) = (node for node in traced.graph.nodes if node.op == "output")
-    ((y_nodes, t_nodes),) = output_node.args
-    y_leaves, y_spec = tree_flatten(y_nodes)
-    t_leaves, t_spec = tree_flatten(t_nodes)
-    apply_nodes = set(tangents)
-    # In topological order, propagate dependence on the directions and on the
-    # primal through every input edge. The output node is split below.
-    for node in traced.graph.nodes:
-        if node.op == "output":
-            continue
-        if apply_nodes.intersection(node.all_input_nodes):
-            apply_nodes.add(node)
-        if sample_nodes.intersection(node.all_input_nodes):
-            sample_nodes.add(node)
 
-    # These are the values crossing the split. Their order defines both the
-    # preparation outputs and the corresponding application inputs. A constant
-    # action returns a value that does not depend on the directions, so it crosses too.
-    saved = [
-        node
-        for node in traced.graph.nodes
-        if node not in apply_nodes
-        and node.op not in {"get_attr", "output"}
-        and (apply_nodes.intersection(node.users) or node in t_leaves)
-    ]
-    prepare_graph, apply_graph = Graph(), Graph()
-    prepare_values = {}
-    apply_values = {
-        node: apply_graph.placeholder(node.name) for node in (*tangents, *saved)
-    }
-    for node in traced.graph.nodes:
-        if node.op == "get_attr":
-            # Captured attributes can be read directly by either graph.
-            prepare_values[node] = prepare_graph.node_copy(node)
-            apply_values[node] = apply_graph.node_copy(node)
-        elif node.op == "output":
-            continue
-        elif node not in apply_nodes:
-            prepare_values[node] = prepare_graph.node_copy(
-                node, prepare_values.__getitem__
-            )
-        elif node not in tangents:
-            apply_values[node] = apply_graph.node_copy(node, apply_values.__getitem__)
+    prepare: GraphModule
+    apply: GraphModule
+    saved_dims: tuple[int | None, ...]
+    y_spec: TreeSpec
 
-    prepare_graph.output(tuple(prepare_values[node] for node in (*saved, *y_leaves)))
-    apply_graph.output(
-        tree_unflatten([apply_values[node] for node in t_leaves], t_spec)
-    )
-    # Drop unused attribute reads after copying them into both graphs.
-    prepare_graph.eliminate_dead_code()
-    apply_graph.eliminate_dead_code()
-    prepare = GraphModule(traced, prepare_graph)
-    apply = GraphModule(traced, apply_graph)
-    saved_dims = tuple(0 if node in sample_nodes else None for node in saved)
-    return prepare, apply, saved_dims, y_spec
+    @classmethod
+    def from_graph(
+        cls, traced: GraphModule, /, *, num_state: int, num_primals: int
+    ) -> _SplitTrace:
+        r"""Split a traced `(state, primals, directions) ↦ (y, action)` graph.
 
+        For a fixed primal $x$, split the computation at the values $S(x)$ that are
+        independent of the directions $U$ but needed for the action. The output $y$
+        is also independent of $U$, so preparation computes it as well:
 
-@torch.compiler.assume_constant_result
-def _ensure_traced(
-    factory: _TracedLinearization, /, *leaves: Tensor, is_tuple: bool
-) -> bool:
-    r"""Trace on the first call; reject a different signature later.
+        $$ \op{action}(U) = \op{apply}(U, S(x)), \qquad (S(x), y) = \op{prepare}(x) $$
+        """
+        # Forward-mode AD inserts shape checks such as `aten.is_same_size`. Their
+        # results are unused and are not tensors, which `torch.compile` rejects.
+        for node in list(traced.graph.nodes):
+            if (
+                node.op == "call_function"
+                and not node.users
+                and not isinstance(node.meta.get("val"), Tensor)
+            ):
+                traced.graph.erase_node(node)
+        traced.graph.eliminate_dead_code()
+        inputs = [node for node in traced.graph.nodes if node.op == "placeholder"]
+        tangents = inputs[num_primals:]
+        sample_nodes = set(inputs[num_state:num_primals])
+        (output_node,) = (node for node in traced.graph.nodes if node.op == "output")
+        ((y_nodes, t_nodes),) = output_node.args
+        y_leaves, y_spec = tree_flatten(y_nodes)
+        t_leaves, t_spec = tree_flatten(t_nodes)
+        apply_nodes = set(tangents)
+        # In topological order, propagate dependence on the directions and on the
+        # primal through every input edge. The output node is split below.
+        for node in traced.graph.nodes:
+            if node.op == "output":
+                continue
+            if apply_nodes.intersection(node.all_input_nodes):
+                apply_nodes.add(node)
+            if sample_nodes.intersection(node.all_input_nodes):
+                sample_nodes.add(node)
 
-    `torch.compile` runs this eagerly during capture and treats the result as a
-    constant, so tracing never happens inside the captured graph. Dynamo passes
-    tensors and flags here but garbles structured constants, so the primal
-    arrives as its tensors plus a flag that tells whether they form a tuple.
-    """
-    if not hasattr(factory, "signature"):
-        # Dynamo only applies attribute writes of objects it created in the
-        # compiled region once capture ends, so this hook sees an empty factory.
-        raise RuntimeError(
-            "Create the factory outside `torch.compile`, for example in `__init__`."
+        # These are the values crossing the split. Their order defines both the
+        # preparation outputs and the corresponding application inputs. A
+        # constant action returns a value that does not depend on the
+        # directions, so it crosses too.
+        saved = [
+            node
+            for node in traced.graph.nodes
+            if node not in apply_nodes
+            and node.op not in {"get_attr", "output"}
+            and (apply_nodes.intersection(node.users) or node in t_leaves)
+        ]
+        prepare_graph, apply_graph = Graph(), Graph()
+        prepare_values = {}
+        apply_values = {
+            node: apply_graph.placeholder(node.name) for node in (*tangents, *saved)
+        }
+        for node in traced.graph.nodes:
+            if node.op == "get_attr":
+                # Captured attributes can be read directly by either graph.
+                prepare_values[node] = prepare_graph.node_copy(node)
+                apply_values[node] = apply_graph.node_copy(node)
+            elif node.op == "output":
+                continue
+            elif node not in apply_nodes:
+                prepare_values[node] = prepare_graph.node_copy(
+                    node, prepare_values.__getitem__
+                )
+            elif node not in tangents:
+                apply_values[node] = apply_graph.node_copy(
+                    node, apply_values.__getitem__
+                )
+
+        prepare_graph.output(
+            tuple(prepare_values[node] for node in (*saved, *y_leaves))
         )
-    signature = _Signature(
-        is_tuple=is_tuple,
-        leaves=tuple(
-            _LeafSignature(
-                event_shape=tuple(t.shape[t.ndim - factory.event_ndim :]),
-                dtype=t.dtype,
-                device=t.device,
-            )
-            for t in leaves
-        ),
-    )
-    if factory.signature is None:
-        factory.trace(signature)
-    elif factory.signature != signature:
-        raise ValueError(
-            f"This factory was traced for {factory.signature}, got {signature}."
-            " Only the leading batch sizes may change; create a new factory."
+        apply_graph.output(
+            tree_unflatten([apply_values[node] for node in t_leaves], t_spec)
         )
-    return True
+        # Drop unused attribute reads after copying them into both graphs.
+        prepare_graph.eliminate_dead_code()
+        apply_graph.eliminate_dead_code()
+        return _SplitTrace(
+            prepare=GraphModule(traced, prepare_graph),
+            apply=GraphModule(traced, apply_graph),
+            saved_dims=tuple(0 if node in sample_nodes else None for node in saved),
+            y_spec=y_spec,
+        )
 
 
 class _TracedLinearization:
@@ -229,16 +214,13 @@ class _TracedLinearization:
         self.event_ndim = event_ndim
         self.randomness: Randomness = randomness
         self.signature: _Signature | None = None
-        self.prepare: GraphModule | None = None
-        self.apply: GraphModule | None = None
-        self.saved_dims: tuple[int | None, ...] = ()
-        self.y_spec: Any = None
+        self.split: _SplitTrace | None = None
 
     def state(self) -> dict[str, Tensor]:
         r"""The current parameters and buffers of the module, by name."""
         return dict(self.module.named_parameters()) | dict(self.module.named_buffers())
 
-    def trace(self, signature: _Signature, /) -> None:
+    def trace(self, signature: _Signature, /) -> _SplitTrace:
         r"""Trace the split action for one sample that matches `signature`."""
         state = self.state()
         examples = [
@@ -281,12 +263,51 @@ class _TracedLinearization:
         traced = make_fx(flat, tracing_mode="fake")(
             *state.values(), *examples, *directions
         )
-        self.prepare, self.apply, self.saved_dims, self.y_spec = _split_trace(
+        return _SplitTrace.from_graph(
             traced,
             num_state=num_state,
             num_primals=num_state + num_x,
         )
-        self.signature = signature
+
+    @torch.compiler.assume_constant_result
+    def ensure_traced(self, *leaves: Tensor, is_tuple: bool) -> None:
+        r"""Trace on the first call; reject a different signature later.
+
+        `torch.compile` runs this eagerly during capture and treats the result
+        as a constant, so tracing never happens inside the captured graph.
+        Dynamo passes tensors and flags here but garbles structured constants,
+        so the primal arrives as its tensors plus a flag that tells whether
+        they form a tuple.
+        """
+        if not hasattr(self, "signature"):
+            # Dynamo only applies attribute writes of objects it created in the
+            # compiled region once capture ends, so this hook sees an empty
+            # factory.
+            raise RuntimeError(
+                "Create the factory outside `torch.compile`, for example in `__init__`."
+            )
+        signature = _Signature(
+            is_tuple=is_tuple,
+            leaves=tuple(
+                _LeafSignature(
+                    event_shape=tuple(t.shape[t.ndim - self.event_ndim :]),
+                    dtype=t.dtype,
+                    device=t.device,
+                )
+                for t in leaves
+            ),
+        )
+        match self.signature:
+            case None:
+                self.signature = signature
+                self.split = self.trace(signature)
+            case _ if self.signature == signature:
+                pass
+            case _:
+                raise ValueError(
+                    f"This factory was traced for {self.signature}, got {signature}."
+                    " Only the leading batch sizes may change; create a new factory."
+                )
 
     def __call__(self, x: Tree, /) -> tuple[Any, Callable[[Any], Any]]:
         leaves = tree_leaves(x)
@@ -299,11 +320,10 @@ class _TracedLinearization:
             "Expected one batch shape for all tensors"
         )
         events = [t.shape[t.ndim - self.event_ndim :] for t in leaves]
-        _ensure_traced(self, *leaves, is_tuple=isinstance(x, tuple))
-        assert self.prepare is not None
-        assert self.apply is not None
-        saved_dims, state = self.saved_dims, self.state()
-        num_saved = len(saved_dims)
+        self.ensure_traced(*leaves, is_tuple=isinstance(x, tuple))
+        assert self.split is not None
+        split, state = self.split, self.state()
+        num_saved = len(split.saved_dims)
 
         # Flatten the batch dimensions into one `vmap` axis. The trace has one
         # sample, so the per-sample slices must be contiguous like its examples.
@@ -313,26 +333,26 @@ class _TracedLinearization:
             for t, e in zip(leaves, events, strict=True)
         ]
         prepare = vmap(
-            self.prepare,
+            split.prepare,
             in_dims=(*(None,) * len(state), *(0,) * len(flat_x)),
             randomness=self.randomness,
         )
         values = prepare(*state.values(), *flat_x)
         y = tree_unflatten(
             [t.reshape((*batch, *t.shape[1:])) for t in values[num_saved:]],
-            self.y_spec,
+            split.y_spec,
         )
         # Values that depend only on the module state, like a weight matrix, are
         # the same for every sample. Keep them unbatched, so the action applies
         # them to all samples at once rather than sample by sample.
         saved = [
             t if d == 0 else t[0]
-            for t, d in zip(values[:num_saved], saved_dims, strict=True)
+            for t, d in zip(values[:num_saved], split.saved_dims, strict=True)
         ]
         num_directions = len(tree_leaves(y if self.reverse else x))
         apply_batch = vmap(
-            self.apply,
-            in_dims=(*(0,) * num_directions, *saved_dims),
+            split.apply,
+            in_dims=(*(0,) * num_directions, *split.saved_dims),
             randomness=self.randomness,
         )
 
@@ -347,9 +367,8 @@ class _TracedLinearization:
             )
 
         # Map over directions only. All of them share the saved values.
-        return y, _over_leading_axes(
-            action, y if self.reverse else x, randomness=self.randomness
-        )
+        fn = _vectorize(action, y if self.reverse else x, randomness=self.randomness)
+        return y, fn
 
 
 def make_jvp[X: Tree, R: Tree](
@@ -505,7 +524,7 @@ def batched_vjp[X: Tree, R: Tree](
             including `()`.
     """
     y, vjp_fn, *_ = vjp(op, x)
-    return y, _over_leading_axes(lambda v: vjp_fn(v)[0], y, randomness=randomness)
+    return y, _vectorize(lambda v: vjp_fn(v)[0], y, randomness=randomness)
 
 
 def batched_jvp[X: Tree, R: Tree](
@@ -554,7 +573,7 @@ def batched_jvp[X: Tree, R: Tree](
     y, pullback, *_ = vjp(op, x)
     zeros = tree_map(torch.zeros_like, y)
     _, pushforward, *_ = vjp(lambda v: pullback(v)[0], zeros)
-    return y, _over_leading_axes(lambda u: pushforward(u)[0], x, randomness=randomness)
+    return y, _vectorize(lambda u: pushforward(u)[0], x, randomness=randomness)
 
 
 def batched_jvp_safe[X: Tree, R: Tree](
@@ -587,9 +606,7 @@ def batched_jvp_safe[X: Tree, R: Tree](
         at `x` on each call.
     """
     y = op(x)
-    return y, _over_leading_axes(
-        lambda u: jvp(op, (x,), (u,))[1], x, randomness=randomness
-    )
+    return y, _vectorize(lambda u: jvp(op, (x,), (u,))[1], x, randomness=randomness)
 
 
 @overload
@@ -661,7 +678,7 @@ def make_batched_op(
             raise ValueError(f"invalid mode {mode!r}")
 
 
-def _over_leading_axes[X: Tree, R: Tree](
+def _vectorize[X: Tree, R: Tree](
     fn: Callable[[X], R],  # [*xs] -> [*ys]
     /,
     x: X,
