@@ -106,27 +106,35 @@ class _SplitTrace(NamedTuple):
 
         $$ \op{action}(U) = \op{apply}(U, S(x)), \qquad (S(x), y) = \op{prepare}(x) $$
         """
+        graph = traced.graph
+
         # Forward-mode AD inserts shape checks such as `aten.is_same_size`. Their
         # results are unused and are not tensors, which `torch.compile` rejects.
-        for node in list(traced.graph.nodes):
+        for node in list(graph.nodes):
             if (
                 node.op == "call_function"
                 and not node.users
                 and not isinstance(node.meta.get("val"), Tensor)
             ):
-                traced.graph.erase_node(node)
-        traced.graph.eliminate_dead_code()
-        inputs = [node for node in traced.graph.nodes if node.op == "placeholder"]
+                graph.erase_node(node)
+        graph.eliminate_dead_code()
+
+        # The inputs are the state, the primals and the directions, in this
+        # order. The output is the pair `(y, action)`, each a tree of nodes.
+        inputs = [node for node in graph.nodes if node.op == "placeholder"]
         tangents = inputs[num_primals:]
-        sample_nodes = set(inputs[num_state:num_primals])
-        (output_node,) = (node for node in traced.graph.nodes if node.op == "output")
-        ((y_nodes, t_nodes),) = output_node.args
+        [output_node] = (node for node in graph.nodes if node.op == "output")
+        [(y_nodes, t_nodes)] = output_node.args
         y_leaves, y_spec = tree_flatten(y_nodes)
         t_leaves, t_spec = tree_flatten(t_nodes)
+
+        # Mark the nodes that depend on the directions, which go to `apply`, and
+        # those that depend on the primal, which differ between samples. Nodes
+        # come in topological order, so one pass propagates both through every
+        # input edge. The output node belongs to neither graph and is skipped.
         apply_nodes = set(tangents)
-        # In topological order, propagate dependence on the directions and on the
-        # primal through every input edge. The output node is split below.
-        for node in traced.graph.nodes:
+        sample_nodes = set(inputs[num_state:num_primals])
+        for node in graph.nodes:
             if node.op == "output":
                 continue
             if apply_nodes.intersection(node.all_input_nodes):
@@ -134,23 +142,27 @@ class _SplitTrace(NamedTuple):
             if sample_nodes.intersection(node.all_input_nodes):
                 sample_nodes.add(node)
 
-        # These are the values crossing the split. Their order defines both the
-        # preparation outputs and the corresponding application inputs. A
-        # constant action returns a value that does not depend on the
-        # directions, so it crosses too.
+        # The saved values cross the split: `prepare` computes them and `apply`
+        # uses them. Their order defines both the trailing outputs of `prepare`
+        # and the trailing inputs of `apply`. An action that does not depend on
+        # the directions, like the derivative of a constant, is saved as well.
         saved = [
             node
-            for node in traced.graph.nodes
+            for node in graph.nodes
             if node not in apply_nodes
             and node.op not in {"get_attr", "output"}
             and (apply_nodes.intersection(node.users) or node in t_leaves)
         ]
+
+        # Copy every node into the graph that computes it. The maps translate
+        # nodes of the trace into nodes of the new graphs. In `apply`, the
+        # directions and the saved values become placeholders.
         prepare_graph, apply_graph = Graph(), Graph()
         prepare_values = {}
         apply_values = {
             node: apply_graph.placeholder(node.name) for node in (*tangents, *saved)
         }
-        for node in traced.graph.nodes:
+        for node in graph.nodes:
             if node.op == "get_attr":
                 # Captured attributes can be read directly by either graph.
                 prepare_values[node] = prepare_graph.node_copy(node)
@@ -166,15 +178,22 @@ class _SplitTrace(NamedTuple):
                     node, apply_values.__getitem__
                 )
 
+        # `prepare` returns the saved values followed by the tensors of `y`, and
+        # `apply` returns the action with its original structure.
         prepare_graph.output(
             tuple(prepare_values[node] for node in (*saved, *y_leaves))
         )
         apply_graph.output(
             tree_unflatten([apply_values[node] for node in t_leaves], t_spec)
         )
-        # Drop unused attribute reads after copying them into both graphs.
+
+        # Drop the attribute reads that each graph does not use, since both
+        # graphs copied all of them.
         prepare_graph.eliminate_dead_code()
         apply_graph.eliminate_dead_code()
+
+        # Saved values that do not depend on the primal are the same for every
+        # sample, so `vmap` must not map over them.
         return _SplitTrace(
             prepare=GraphModule(traced, prepare_graph),
             apply=GraphModule(traced, apply_graph),
