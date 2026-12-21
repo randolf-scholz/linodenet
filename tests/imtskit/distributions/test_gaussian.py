@@ -35,9 +35,11 @@ def test_multi_head_log_prob_matches_torch(
     raw_scale.diagonal(dim1=-2, dim2=-1).fill_(-2.0)
     model = MultiHeadGaussian(n_heads, n_feats, means=means, covs=raw_scale).to(dtype)
     reference = MultivariateNormal(model.means, scale_tril=model.get_cholesky())
-    values = torch.cat(
-        (means.unsqueeze(0), reference.sample((8,)), (means + 5).unsqueeze(0))
-    )
+    values = torch.cat((
+        means.unsqueeze(0),
+        reference.sample((8,)),
+        (means + 5).unsqueeze(0),
+    ))
 
     actual = model.log_prob(values)
     expected = reference.log_prob(values)
@@ -768,9 +770,10 @@ class TestArgminForwardKL:
         covariance_prior = (
             torch.eye(dim, dtype=torch.float64).expand(1, dim, dim).clone()
         )
-        theta_prior = parametrization.from_covariance(
-            (mean_prior.detach(), covariance_prior)
-        )
+        theta_prior = parametrization.from_covariance((
+            mean_prior.detach(),
+            covariance_prior,
+        ))
         matrix_prior = theta_prior[1].detach().clone().requires_grad_(True)
         rho_mu_tensor = torch.tensor(rho_mu, dtype=torch.float64, requires_grad=True)
         rho_sigma_tensor = torch.tensor(
@@ -1050,9 +1053,10 @@ class TestArgminReverseKL:
         covariance_prior = (
             torch.eye(dim, dtype=torch.float64).expand(1, dim, dim).clone()
         )
-        theta_prior = parametrization.from_covariance(
-            (mean_prior.detach(), covariance_prior)
-        )
+        theta_prior = parametrization.from_covariance((
+            mean_prior.detach(),
+            covariance_prior,
+        ))
         matrix_prior = theta_prior[1].detach().clone().requires_grad_(True)
         rho_mu_tensor = torch.tensor(rho_mu, dtype=torch.float64, requires_grad=True)
         rho_sigma_tensor = torch.tensor(

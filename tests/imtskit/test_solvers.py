@@ -62,12 +62,10 @@ class MultivariateLinearSystem(NamedTuple):
 
     def analytic_solution(self) -> Tensor:
         r"""Return the exact states ``exp(A(t-t₀))x₀`` at ``t_eval``."""
-        return torch.stack(
-            [
-                torch.linalg.matrix_exp((time - self.t0) * self.matrix) @ self.x0
-                for time in self.t_eval
-            ]
-        )
+        return torch.stack([
+            torch.linalg.matrix_exp((time - self.t0) * self.matrix) @ self.x0
+            for time in self.t_eval
+        ])
 
 
 class HarmonicOscillator(NamedTuple):
@@ -87,12 +85,10 @@ class HarmonicOscillator(NamedTuple):
         r"""Return the oscillator matrix ``[[0, 1], [-ω², 0]]``."""
         zero = torch.zeros_like(frequency)
         one = torch.ones_like(frequency)
-        return torch.stack(
-            [
-                torch.stack([zero, one]),
-                torch.stack([-frequency.square(), zero]),
-            ]
-        )
+        return torch.stack([
+            torch.stack([zero, one]),
+            torch.stack([-frequency.square(), zero]),
+        ])
 
     def vector_field(
         self,
@@ -107,12 +103,10 @@ class HarmonicOscillator(NamedTuple):
     def analytic_solution(self) -> Tensor:
         r"""Return the exact states at ``t_eval`` via matrix exponential."""
         matrix = self.matrix(self.frequency)
-        return torch.stack(
-            [
-                torch.linalg.matrix_exp((time - self.t0) * matrix) @ self.x0
-                for time in self.t_eval
-            ]
-        )
+        return torch.stack([
+            torch.linalg.matrix_exp((time - self.t0) * matrix) @ self.x0
+            for time in self.t_eval
+        ])
 
 
 class TestSolver:

@@ -277,25 +277,23 @@ def test_kalman_cell_diagonal_noise_stays_positive_after_optimizer_step() -> Non
 def test_make_linodenet_instantiates_expected_components() -> None:
     r"""The helper should assemble the default LinearFlow/Linear/update stack."""
     model = make_linodenet(
-        linodenet=MappingProxyType(
-            {"input_size": 3, "latent_size": 5, "batch_first": False}
-        ),
+        linodenet=MappingProxyType({
+            "input_size": 3,
+            "latent_size": 5,
+            "batch_first": False,
+        }),
         decoder=MappingProxyType({"in_features": 5, "out_features": 3, "bias": False}),
-        state_propagator=MappingProxyType(
-            {
-                "input_size": 5,
-                "kernel_initialization": "zero",
-                "kernel_parametrization": "identity",
-                "use_rezero": False,
-                "use_bias": True,
-            }
-        ),
-        state_updater=MappingProxyType(
-            {
-                "loss": "l1",
-                "step_size": 0.5,
-            }
-        ),
+        state_propagator=MappingProxyType({
+            "input_size": 5,
+            "kernel_initialization": "zero",
+            "kernel_parametrization": "identity",
+            "use_rezero": False,
+            "use_bias": True,
+        }),
+        state_updater=MappingProxyType({
+            "loss": "l1",
+            "step_size": 0.5,
+        }),
     )
 
     assert isinstance(model, LinODEnet)

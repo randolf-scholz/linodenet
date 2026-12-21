@@ -54,13 +54,11 @@ class TestUpdateMasked:
     r"""Tests for applying functions only to valid batch elements via update_masked."""
 
     def test_applies_unary_torch_function(self) -> None:
-        x = torch.tensor(
-            [
-                [1.0, -2.0],
-                [torch.nan, torch.nan],
-                [3.0, -4.0],
-            ]
-        )
+        x = torch.tensor([
+            [1.0, -2.0],
+            [torch.nan, torch.nan],
+            [3.0, -4.0],
+        ])
         mask = x.isfinite().all(dim=-1)
         target = torch.full_like(x, -1.0)
 
@@ -71,30 +69,24 @@ class TestUpdateMasked:
             batch_mask=mask,
         )
 
-        expected = torch.tensor(
-            [
-                [1.0, 4.0],
-                [-1.0, -1.0],
-                [9.0, 16.0],
-            ]
-        )
+        expected = torch.tensor([
+            [1.0, 4.0],
+            [-1.0, -1.0],
+            [9.0, 16.0],
+        ])
         assert torch.equal(result, expected)
 
     def test_applies_binary_torch_function(self) -> None:
-        x = torch.tensor(
-            [
-                [1.0, 2.0],
-                [torch.nan, torch.nan],
-                [3.0, 4.0],
-            ]
-        )
-        y = torch.tensor(
-            [
-                [10.0, 20.0],
-                [torch.nan, torch.nan],
-                [30.0, 40.0],
-            ]
-        )
+        x = torch.tensor([
+            [1.0, 2.0],
+            [torch.nan, torch.nan],
+            [3.0, 4.0],
+        ])
+        y = torch.tensor([
+            [10.0, 20.0],
+            [torch.nan, torch.nan],
+            [30.0, 40.0],
+        ])
         mask = x.isfinite().all(dim=-1) & y.isfinite().all(dim=-1)
         target = torch.zeros_like(x)
         result = update_masked(
@@ -104,13 +96,11 @@ class TestUpdateMasked:
             batch_mask=mask,
         )
 
-        expected = torch.tensor(
-            [
-                [11.0, 22.0],
-                [0.0, 0.0],
-                [33.0, 44.0],
-            ]
-        )
+        expected = torch.tensor([
+            [11.0, 22.0],
+            [0.0, 0.0],
+            [33.0, 44.0],
+        ])
         assert torch.equal(result, expected)
 
     def test_preserves_multi_dimensional_batch_shape(self) -> None:
@@ -459,17 +449,15 @@ def test_build_cru_instantiates_from_dataclass_config() -> None:
 
 
 def test_build_cru_instantiates_from_mapping_config() -> None:
-    model = build_cru(
-        {
-            "input_size": 2,
-            "output_size": 1,
-            "latent_size": 2,
-            "encoder": {"input_size": 2, "output_size": 2, "hidden_size": 3},
-            "decoder": {"input_size": 2, "output_size": 1, "hidden_size": 5},
-            "num_basis": 2,
-            "bandwidth": 1,
-        }
-    )
+    model = build_cru({
+        "input_size": 2,
+        "output_size": 1,
+        "latent_size": 2,
+        "encoder": {"input_size": 2, "output_size": 2, "hidden_size": 3},
+        "decoder": {"input_size": 2, "output_size": 1, "hidden_size": 5},
+        "num_basis": 2,
+        "bandwidth": 1,
+    })
 
     assert isinstance(model, CRU)
     assert model.encoder.output_size == 2
@@ -478,17 +466,15 @@ def test_build_cru_instantiates_from_mapping_config() -> None:
 
 
 def test_transition_matrix_model_packs_banded_blocks_in_quadrants() -> None:
-    model = build_cru(
-        {
-            "input_size": 2,
-            "output_size": 1,
-            "latent_size": 3,
-            "encoder": {"input_size": 2, "output_size": 3, "hidden_size": 5},
-            "decoder": {"input_size": 3, "output_size": 1, "hidden_size": 7},
-            "num_basis": 1,
-            "bandwidth": 0,
-        }
-    )
+    model = build_cru({
+        "input_size": 2,
+        "output_size": 1,
+        "latent_size": 3,
+        "encoder": {"input_size": 2, "output_size": 3, "hidden_size": 5},
+        "decoder": {"input_size": 3, "output_size": 1, "hidden_size": 7},
+        "num_basis": 1,
+        "bandwidth": 0,
+    })
 
     parameters = 1 + torch.arange(
         model.transition_matrix_parameters.numel(),

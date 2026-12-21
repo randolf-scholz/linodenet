@@ -189,7 +189,8 @@ class ExampleWithKnownSVD:
         dist = MarchenkoPastur(gamma=gamma, sigma2=1.0, validate_args=False)
         torch_generator = as_torch_generator(seed, device=dist.gamma.device)
         S = (
-            dist.sample_positive((k,), rng=torch_generator)
+            dist
+            .sample_positive((k,), rng=torch_generator)
             .to(dtype=dtype, device=device)
             .sqrt()
             .sort(descending=True)

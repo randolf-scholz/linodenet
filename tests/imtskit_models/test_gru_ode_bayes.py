@@ -378,22 +378,18 @@ class TestGRUODEBayes:
         )
         # context: t=0.0 (ch 0,1), t=0.5 (ch 0,2), t=1.5 (ch 0,1,2)
         context_times = torch.tensor([0.0, 0.5, 1.5])
-        context_mask = torch.tensor(
-            [
-                [True, True, False],
-                [True, False, True],
-                [True, True, True],
-            ]
-        )
+        context_mask = torch.tensor([
+            [True, True, False],
+            [True, False, True],
+            [True, True, True],
+        ])
         context_values = torch.randn(3, 3).masked_fill(~context_mask, nan)
         # query: t=0.5 (ch 1), t=1.0 (ch 0,2)
         query_times = torch.tensor([0.5, 1.0])
-        query_mask = torch.tensor(
-            [
-                [False, True, False],
-                [True, False, True],
-            ]
-        )
+        query_mask = torch.tensor([
+            [False, True, False],
+            [True, False, True],
+        ])
         values = torch.randn(2, 3).masked_fill(~query_mask, nan)
 
         log_prob = model.log_prob(
@@ -440,21 +436,17 @@ class TestGRUODEBayes:
         )
         # context: t=0.0 (ch 0,2), t=1.0 (ch 0,1)
         context_times = torch.tensor([0.0, 1.0])
-        context_mask = torch.tensor(
-            [
-                [True, False, True],
-                [True, True, False],
-            ]
-        )
+        context_mask = torch.tensor([
+            [True, False, True],
+            [True, True, False],
+        ])
         context_values = torch.randn(2, 3).masked_fill(~context_mask, nan)
         # query: t=0.0 (ch 1), t=0.5 (ch 0,2)
         query_times = torch.tensor([0.0, 0.5])
-        query_mask = torch.tensor(
-            [
-                [False, True, False],
-                [True, False, True],
-            ]
-        )
+        query_mask = torch.tensor([
+            [False, True, False],
+            [True, False, True],
+        ])
 
         samples = model.sample(
             5,
@@ -489,20 +481,16 @@ class TestGRUODEBayes:
         # batch 0: context at t=0.0,1.0; query at t=0.0,0.5
         # batch 1: context at t=0.0,0.25; query at t=0.25,0.75
         context_times = torch.tensor([[0.0, 1.0], [0.0, 0.25]])
-        context_mask = torch.tensor(
-            [
-                [[True, False, True], [True, True, True]],
-                [[True, True, False], [True, False, True]],
-            ]
-        )
+        context_mask = torch.tensor([
+            [[True, False, True], [True, True, True]],
+            [[True, True, False], [True, False, True]],
+        ])
         context_values = torch.randn(2, 2, 3).masked_fill(~context_mask, nan)
         query_times = torch.tensor([[0.0, 0.5], [0.25, 0.75]])
-        query_mask = torch.tensor(
-            [
-                [[False, True, False], [True, False, True]],
-                [[False, True, False], [True, True, False]],
-            ]
-        )
+        query_mask = torch.tensor([
+            [[False, True, False], [True, False, True]],
+            [[False, True, False], [True, True, False]],
+        ])
 
         samples, log_prob = model.sample_and_log_prob(
             (2, 3),

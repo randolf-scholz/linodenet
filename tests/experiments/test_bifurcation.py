@@ -221,7 +221,8 @@ def _split_trajectories(times: Tensor, values: Tensor, t0: Tensor, /) -> SplitTi
         ~query_valid, nan
     )
     target_values = (
-        values.gather(dim=-1, index=query_indices)
+        values
+        .gather(dim=-1, index=query_indices)
         .unsqueeze(-1)
         .masked_fill(~query_valid[..., None], nan)
     )

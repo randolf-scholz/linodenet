@@ -304,7 +304,8 @@ def test_attention_gain_matches_scaled_dot_product_attention() -> None:
         -1, (gain.input_size, gain.num_heads, gain.head_dim)
     )
     expected = (
-        F.scaled_dot_product_attention(
+        F
+        .scaled_dot_product_attention(
             query.swapaxes(-2, -3),
             key.swapaxes(-2, -3),
             r.unsqueeze(-1).unsqueeze(-1).swapaxes(-2, -3),

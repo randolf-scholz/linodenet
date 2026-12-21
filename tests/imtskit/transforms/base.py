@@ -20,16 +20,14 @@ class TestTransform(TestSuite):
         rtol: float,
     ) -> None:
         _, logabsdet = transform.encode_and_logabsdet(arg)
-        estimates = torch.stack(
-            [
-                self._finite_difference_logabsdet(
-                    transform,
-                    point,
-                    step=step,
-                )
-                for point in arg
-            ]
-        )
+        estimates = torch.stack([
+            self._finite_difference_logabsdet(
+                transform,
+                point,
+                step=step,
+            )
+            for point in arg
+        ])
         self.assert_close(logabsdet, estimates, atol=atol, rtol=rtol)
 
     def _finite_difference_logabsdet(

@@ -463,7 +463,8 @@ class TestImplementation:
         assert x_star.item() > 0
         tail_values = torch.linspace(10 * x_star, 100 * x_star, steps=1000, dtype=dtype)
         tail = (
-            torch.cat([tail_values, tail_values.neg()])
+            torch
+            .cat([tail_values, tail_values.neg()])
             .to(dtype=dtype)
             .requires_grad_(True)
         )
@@ -518,7 +519,8 @@ class TestImplementation:
         assert y_star.item() > 0
         tail_values = torch.linspace(10 * y_star, 100 * y_star, steps=1000, dtype=dtype)
         tail = (
-            torch.cat([tail_values, tail_values.neg()])
+            torch
+            .cat([tail_values, tail_values.neg()])
             .to(dtype=dtype)
             .requires_grad_(True)
         )

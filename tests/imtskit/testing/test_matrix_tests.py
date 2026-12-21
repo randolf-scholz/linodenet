@@ -153,12 +153,10 @@ def test_matrix_tests_support_non_default_matrix_dims() -> None:
     symmetric = torch.eye(4).expand(2, -1, -1).movedim((-2, -1), (0, 2))
     assert is_symmetric(symmetric, size=4, dim=(0, 2)).all()
 
-    skew_symmetric = torch.tensor(
-        [
-            [[0.0, 1.0], [-1.0, 0.0]],
-            [[0.0, 2.0], [-2.0, 0.0]],
-        ]
-    ).movedim((-2, -1), (0, 2))
+    skew_symmetric = torch.tensor([
+        [[0.0, 1.0], [-1.0, 0.0]],
+        [[0.0, 2.0], [-2.0, 0.0]],
+    ]).movedim((-2, -1), (0, 2))
     assert is_skew_symmetric(skew_symmetric, size=2, dim=(0, 2)).all()
 
     tall = torch.randn(2, 4, 3).movedim((-2, -1), (0, 2))
@@ -166,36 +164,28 @@ def test_matrix_tests_support_non_default_matrix_dims() -> None:
     assert is_tall(tall, shape=(4, 3), dim=(0, 2)).all()
     assert is_wide(wide, shape=(3, 4), dim=(0, 2)).all()
 
-    toeplitz = torch.tensor(
-        [
-            [[1.0, 2.0, 3.0], [4.0, 1.0, 2.0]],
-            [[2.0, -1.0, 0.0], [5.0, 2.0, -1.0]],
-        ]
-    ).movedim((-2, -1), (0, 2))
-    circulant = torch.tensor(
-        [
-            [[1.0, 2.0, 3.0], [3.0, 1.0, 2.0], [2.0, 3.0, 1.0]],
-            [[0.0, 1.0, -1.0], [-1.0, 0.0, 1.0], [1.0, -1.0, 0.0]],
-        ]
-    ).movedim((-2, -1), (0, 2))
+    toeplitz = torch.tensor([
+        [[1.0, 2.0, 3.0], [4.0, 1.0, 2.0]],
+        [[2.0, -1.0, 0.0], [5.0, 2.0, -1.0]],
+    ]).movedim((-2, -1), (0, 2))
+    circulant = torch.tensor([
+        [[1.0, 2.0, 3.0], [3.0, 1.0, 2.0], [2.0, 3.0, 1.0]],
+        [[0.0, 1.0, -1.0], [-1.0, 0.0, 1.0], [1.0, -1.0, 0.0]],
+    ]).movedim((-2, -1), (0, 2))
     assert is_toeplitz(toeplitz, shape=(2, 3), dim=(0, 2)).all()
     assert is_circulant(circulant, size=3, dim=(0, 2)).all()
 
-    block_diagonal = torch.tensor(
-        [
-            [[1.0, 2.0, 0.0], [3.0, 4.0, 0.0], [0.0, 0.0, 5.0]],
-            [[2.0, 0.0, 0.0], [0.0, 3.0, 0.0], [0.0, 0.0, 6.0]],
-        ]
-    ).movedim((-2, -1), (0, 2))
+    block_diagonal = torch.tensor([
+        [[1.0, 2.0, 0.0], [3.0, 4.0, 0.0], [0.0, 0.0, 5.0]],
+        [[2.0, 0.0, 0.0], [0.0, 3.0, 0.0], [0.0, 0.0, 6.0]],
+    ]).movedim((-2, -1), (0, 2))
     result = is_block_diagonal(block_diagonal, block_sizes=(2, 1), size=3, dim=(0, 2))
     assert result.all()
 
-    centered = torch.tensor(
-        [
-            [[1.0, -1.0], [-1.0, 1.0]],
-            [[2.0, -2.0], [-2.0, 2.0]],
-        ]
-    ).movedim((-2, -1), (0, 2))
+    centered = torch.tensor([
+        [[1.0, -1.0], [-1.0, 1.0]],
+        [[2.0, -2.0], [-2.0, 2.0]],
+    ]).movedim((-2, -1), (0, 2))
     assert is_row_centered(centered, shape=(2, 2), dim=(0, 2)).all()
     assert is_column_centered(centered, shape=(2, 2), dim=(0, 2)).all()
     assert is_doubly_centered(centered, shape=(2, 2), dim=(0, 2)).all()
@@ -278,12 +268,12 @@ def test_toeplitz_and_circulant_matrix_tests() -> None:
 
 def test_block_diagonal_matrix_test() -> None:
     block_diagonal = torch.tensor([[[1.0, 2.0, 0.0], [3.0, 4.0, 0.0], [0.0, 0.0, 5.0]]])
-    other_block_diagonal = torch.tensor(
-        [[[2.0, 0.0, 0.0], [0.0, 3.0, 4.0], [0.0, 5.0, 6.0]]]
-    )
-    non_block_diagonal = torch.tensor(
-        [[[1.0, 2.0, 7.0], [3.0, 4.0, 0.0], [0.0, 0.0, 5.0]]]
-    )
+    other_block_diagonal = torch.tensor([
+        [[2.0, 0.0, 0.0], [0.0, 3.0, 4.0], [0.0, 5.0, 6.0]]
+    ])
+    non_block_diagonal = torch.tensor([
+        [[1.0, 2.0, 7.0], [3.0, 4.0, 0.0], [0.0, 0.0, 5.0]]
+    ])
 
     assert is_block_diagonal(block_diagonal, block_sizes=(2, 1)).all()
     assert is_block_diagonal(other_block_diagonal, block_sizes=(1, 2)).all()
@@ -357,16 +347,14 @@ def test_low_rank_square_matrix_test() -> None:
 
 def test_low_rank_skew_symmetric_matrix_test() -> None:
     low_rank = torch.tensor([[[0.0, 2.0, 0.0], [-2.0, 0.0, 0.0], [0.0, 0.0, 0.0]]])
-    high_rank = torch.tensor(
+    high_rank = torch.tensor([
         [
-            [
-                [0.0, 1.0, 0.0, 0.0],
-                [-1.0, 0.0, 0.0, 0.0],
-                [0.0, 0.0, 0.0, 3.0],
-                [0.0, 0.0, -3.0, 0.0],
-            ]
+            [0.0, 1.0, 0.0, 0.0],
+            [-1.0, 0.0, 0.0, 0.0],
+            [0.0, 0.0, 0.0, 3.0],
+            [0.0, 0.0, -3.0, 0.0],
         ]
-    )
+    ])
     non_skew = torch.tensor([[[0.0, 1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 0.0]]])
 
     assert torch.equal(is_low_rank_skew_symmetric(low_rank, 1), torch.tensor([True]))
@@ -418,28 +406,24 @@ def test_positive_scalar_matrix_test() -> None:
 
 
 def test_positive_diagonal_test() -> None:
-    matrices = torch.tensor(
-        [
-            [[2.0, 0.0], [0.0, 1.0]],
-            [[0.5, 0.0], [0.0, 0.5]],
-            [[2.0, 0.0], [0.0, 0.0]],
-            [[-1.0, 0.0], [0.0, 2.0]],
-            [[1.0, 1.0], [0.0, 1.0]],
-        ]
-    )
+    matrices = torch.tensor([
+        [[2.0, 0.0], [0.0, 1.0]],
+        [[0.5, 0.0], [0.0, 0.5]],
+        [[2.0, 0.0], [0.0, 0.0]],
+        [[-1.0, 0.0], [0.0, 2.0]],
+        [[1.0, 1.0], [0.0, 1.0]],
+    ])
     expected = torch.tensor([True, True, False, False, False])
     assert torch.equal(is_positive_diagonal(matrices), expected)
 
 
 def test_negative_diagonal_test() -> None:
-    matrices = torch.tensor(
-        [
-            [[-2.0, 0.0], [0.0, -1.0]],
-            [[-0.5, 0.0], [0.0, -0.5]],
-            [[-2.0, 0.0], [0.0, 0.0]],
-            [[1.0, 0.0], [0.0, -2.0]],
-            [[-1.0, 1.0], [0.0, -1.0]],
-        ]
-    )
+    matrices = torch.tensor([
+        [[-2.0, 0.0], [0.0, -1.0]],
+        [[-0.5, 0.0], [0.0, -0.5]],
+        [[-2.0, 0.0], [0.0, 0.0]],
+        [[1.0, 0.0], [0.0, -2.0]],
+        [[-1.0, 1.0], [0.0, -1.0]],
+    ])
     expected = torch.tensor([True, True, False, False, False])
     assert torch.equal(is_negative_diagonal(matrices), expected)

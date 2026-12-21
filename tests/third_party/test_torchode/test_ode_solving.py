@@ -40,9 +40,9 @@ class LinearSystem(nn.Module):
         matrix = self.linear.weight.detach()
         if y0.ndim == 1:
             initial = y0.detach()
-            return torch.stack(
-                [torch.linalg.matrix_exp(time * matrix) @ initial for time in t_eval]
-            )
+            return torch.stack([
+                torch.linalg.matrix_exp(time * matrix) @ initial for time in t_eval
+            ])
 
         rows = []
         for initial, times in zip(y0.detach(), t_eval, strict=True):
@@ -195,7 +195,8 @@ class TestSolvers:
                 dtype=torch.float64,
             )
             times.append(
-                torch.cat([torch.zeros(1, dtype=torch.float64), random_times])
+                torch
+                .cat([torch.zeros(1, dtype=torch.float64), random_times])
                 .sort()
                 .values
             )

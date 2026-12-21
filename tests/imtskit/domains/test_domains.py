@@ -342,13 +342,11 @@ class TestMatrixDomains:
         assert set(M.__members__.values()) <= set(M.ALIASES.values())
 
     def test_domain_mapping_exact_and_lub_lookup(self) -> None:
-        mapping = DomainMapping(
-            {
-                M.RECTANGULAR: M.RECTANGULAR,
-                M.SQUARE: M.SQUARE,
-                M.SYMMETRIC: M.POSITIVE_DEFINITE,
-            }
-        )
+        mapping = DomainMapping({
+            M.RECTANGULAR: M.RECTANGULAR,
+            M.SQUARE: M.SQUARE,
+            M.SYMMETRIC: M.POSITIVE_DEFINITE,
+        })
 
         assert mapping[M.SYMMETRIC] is M.POSITIVE_DEFINITE
         assert mapping[M.SKEW_SYMMETRIC] is M.SQUARE
@@ -356,20 +354,16 @@ class TestMatrixDomains:
 
     def test_domain_mapping_rejects_non_monotone_mapping(self) -> None:
         with pytest.raises(ValueError, match="monotone domain mapping"):
-            DomainMapping(
-                {
-                    M.SQUARE: M.INVERTIBLE,
-                    M.SYMMETRIC: M.RECTANGULAR,
-                }
-            )
+            DomainMapping({
+                M.SQUARE: M.INVERTIBLE,
+                M.SYMMETRIC: M.RECTANGULAR,
+            })
 
     def test_domain_mapping_returns_join_for_ambiguous_lub_lookup(self) -> None:
-        mapping = DomainMapping(
-            {
-                M.TALL: M.LEFT_INVERTIBLE,
-                M.WIDE: M.RIGHT_INVERTIBLE,
-            }
-        )
+        mapping = DomainMapping({
+            M.TALL: M.LEFT_INVERTIBLE,
+            M.WIDE: M.RIGHT_INVERTIBLE,
+        })
 
         codomain = mapping[M.SQUARE]
         assert isinstance(codomain, Join)
@@ -587,9 +581,11 @@ class TestMatrixDomains:
 
     def test_low_rank_symmetric_membership(self) -> None:
         low_rank_symmetric = tensor([[2.0, 0.0], [0.0, -1.0]])
-        high_rank_symmetric = tensor(
-            [[1.0, 0.0, 0.0], [0.0, 2.0, 0.0], [0.0, 0.0, 3.0]]
-        )
+        high_rank_symmetric = tensor([
+            [1.0, 0.0, 0.0],
+            [0.0, 2.0, 0.0],
+            [0.0, 0.0, 3.0],
+        ])
         non_symmetric = tensor([[0.0, 1.0], [0.0, 0.0]])
 
         assert low_rank_symmetric in LowRankSymmetric(rank=1)
@@ -613,14 +609,12 @@ class TestMatrixDomains:
 
     def test_low_rank_skew_symmetric_membership(self) -> None:
         low_rank_skew_symmetric = tensor([[0.0, 2.0], [-2.0, 0.0]])
-        high_rank_skew_symmetric = tensor(
-            [
-                [0.0, 1.0, 0.0, 0.0],
-                [-1.0, 0.0, 0.0, 0.0],
-                [0.0, 0.0, 0.0, 3.0],
-                [0.0, 0.0, -3.0, 0.0],
-            ]
-        )
+        high_rank_skew_symmetric = tensor([
+            [0.0, 1.0, 0.0, 0.0],
+            [-1.0, 0.0, 0.0, 0.0],
+            [0.0, 0.0, 0.0, 3.0],
+            [0.0, 0.0, -3.0, 0.0],
+        ])
         non_skew_symmetric = tensor([[0.0, 1.0], [1.0, 0.0]])
 
         assert low_rank_skew_symmetric in LowRankSkewSymmetric(rank=1)

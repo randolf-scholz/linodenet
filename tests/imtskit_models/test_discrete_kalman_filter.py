@@ -36,13 +36,11 @@ def test_forward_returns_posterior_latent_states() -> None:
     model = make_model()
     steps = torch.tensor([0, 1, 3])
     context_values = torch.randn(3, 3)
-    context_mask = torch.tensor(
-        [
-            [True, True, False],
-            [False, False, False],
-            [True, False, True],
-        ]
-    )
+    context_mask = torch.tensor([
+        [True, True, False],
+        [False, False, False],
+        [True, False, True],
+    ])
     context_values = context_values.masked_fill(~context_mask, torch.nan)
     query_mask = torch.zeros_like(context_mask)
 
@@ -68,13 +66,11 @@ def test_predict_returns_query_marginals() -> None:
     model = make_model()
     context_steps = torch.tensor([0, 1, 2])
     context_values = torch.randn(3, 3)
-    context_mask = torch.tensor(
-        [
-            [True, False, True],
-            [True, True, False],
-            [False, False, False],
-        ]
-    )
+    context_mask = torch.tensor([
+        [True, False, True],
+        [True, True, False],
+        [False, False, False],
+    ])
     context_values = context_values.masked_fill(~context_mask, torch.nan)
     query_steps = torch.tensor([1, 3])
     query_mask = torch.tensor([[False, True, False], [True, False, True]])
@@ -100,20 +96,16 @@ def test_sample_and_log_prob_consistent() -> None:
     model = make_model()
     context_steps = torch.tensor([[0, 1, 2], [0, 2, 0]])
     context_values = torch.randn(2, 3, 3)
-    context_mask = torch.tensor(
-        [
-            [[True, False, True], [False, False, False], [True, True, True]],
-            [[True, True, False], [True, False, True], [False, False, False]],
-        ]
-    )
+    context_mask = torch.tensor([
+        [[True, False, True], [False, False, False], [True, True, True]],
+        [[True, True, False], [True, False, True], [False, False, False]],
+    ])
     context_values = context_values.masked_fill(~context_mask, torch.nan)
     query_steps = torch.tensor([[1, 3], [2, 4]])
-    query_mask = torch.tensor(
-        [
-            [[False, True, False], [True, False, True]],
-            [[False, True, False], [True, True, False]],
-        ]
-    )
+    query_mask = torch.tensor([
+        [[False, True, False], [True, False, True]],
+        [[False, True, False], [True, True, False]],
+    ])
 
     samples, log_prob = model.sample_and_log_prob(
         (2, 3),
@@ -269,23 +261,19 @@ class TestDiscreteKalmanFilter(TestDiscreteTimeModel[DiscreteTimeKalmanFilter]):
         dim = self.STANDARD_CONFIG.input_size
         steps = torch.tensor([0, 1, 2, 4])
         context_values = torch.randn(4, dim)
-        context_mask = torch.tensor(
-            [
-                [True, True, False],
-                [True, False, True],
-                [False, False, False],
-                [True, True, True],
-            ]
-        )
+        context_mask = torch.tensor([
+            [True, True, False],
+            [True, False, True],
+            [False, False, False],
+            [True, True, True],
+        ])
         context_values = context_values.masked_fill(~context_mask, torch.nan)
-        query_mask = torch.tensor(
-            [
-                [False, False, False],
-                [False, True, False],
-                [True, False, True],
-                [False, False, False],
-            ]
-        )
+        query_mask = torch.tensor([
+            [False, False, False],
+            [False, True, False],
+            [True, False, True],
+            [False, False, False],
+        ])
         values = torch.randn(4, dim).masked_fill(~query_mask, torch.nan)
 
         ctx_steps = context_mask.any(dim=-1)  # [T, T, F, T]
@@ -326,21 +314,17 @@ class TestDiscreteKalmanFilter(TestDiscreteTimeModel[DiscreteTimeKalmanFilter]):
         dim = self.STANDARD_CONFIG.input_size
         steps = torch.tensor([0, 1, 3])
         context_values = torch.randn(3, dim)
-        context_mask = torch.tensor(
-            [
-                [True, False, True],
-                [False, False, False],
-                [True, True, False],
-            ]
-        )
+        context_mask = torch.tensor([
+            [True, False, True],
+            [False, False, False],
+            [True, True, False],
+        ])
         context_values = context_values.masked_fill(~context_mask, torch.nan)
-        query_mask = torch.tensor(
-            [
-                [False, True, False],
-                [True, False, True],
-                [False, False, False],
-            ]
-        )
+        query_mask = torch.tensor([
+            [False, True, False],
+            [True, False, True],
+            [False, False, False],
+        ])
 
         ctx_steps = context_mask.any(dim=-1)  # [T, F, T]
         q_steps = query_mask.any(dim=-1)  # [T, T, F]

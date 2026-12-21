@@ -200,12 +200,10 @@ class TestFlowSequence:
         torch.manual_seed(0)
         num_steps = 5
         latent_dim = 4
-        flow = ConditionalFlowSequence(
-            [
-                ProFITiBlock(latent_dim=latent_dim, num_layers=1),
-                ProFITiBlock(latent_dim=latent_dim, num_layers=1),
-            ]
-        )
+        flow = ConditionalFlowSequence([
+            ProFITiBlock(latent_dim=latent_dim, num_layers=1),
+            ProFITiBlock(latent_dim=latent_dim, num_layers=1),
+        ])
         context = torch.randn(num_steps, latent_dim)
         x = torch.randn(num_steps)
 
@@ -225,12 +223,10 @@ class TestFlowSequence:
         torch.manual_seed(0)
         num_steps = 5
         latent_dim = 4
-        flow = ConditionalFlowSequence(
-            [
-                ProFITiBlock(latent_dim=latent_dim, num_layers=1),
-                ProFITiBlock(latent_dim=latent_dim, num_layers=1),
-            ]
-        )
+        flow = ConditionalFlowSequence([
+            ProFITiBlock(latent_dim=latent_dim, num_layers=1),
+            ProFITiBlock(latent_dim=latent_dim, num_layers=1),
+        ])
         context = torch.randn(num_steps, latent_dim)
         x = torch.randn(num_steps)
 
@@ -299,12 +295,10 @@ class TestProFITiBlock:
         max_targets = 5
         latent_dim = 4
         block = ProFITiBlock(latent_dim=latent_dim, num_layers=1)
-        valid_mask = torch.tensor(
-            [
-                [True, True, True, True, True],
-                [True, True, True, False, False],
-            ]
-        )
+        valid_mask = torch.tensor([
+            [True, True, True, True, True],
+            [True, True, True, False, False],
+        ])
         raw_context = torch.randn(
             2,
             max_targets,
@@ -438,13 +432,11 @@ class TestProfiti(TestPathModel[ProFITi]):
         context_values = torch.tensor([[1.0, torch.nan], [2.0, 3.0]])
         context_mask = context_values.isfinite()
         query_times = torch.tensor([2.0, 3.0, 4.0])
-        query_mask = torch.tensor(
-            [
-                [True, False],
-                [True, True],
-                [False, True],
-            ]
-        )
+        query_mask = torch.tensor([
+            [True, False],
+            [True, True],
+            [False, True],
+        ])
 
         samples, log_prob = model.sample_and_log_prob(
             5,
@@ -490,20 +482,16 @@ class TestProfiti(TestPathModel[ProFITi]):
             conditional_flow=_ScaleDecodeFlow(scale=scale),
         )
         context_times = torch.tensor([[0.0, 1.0], [0.0, 1.0]])
-        context_values = torch.tensor(
-            [
-                [[1.0, torch.nan], [2.0, 3.0]],
-                [[4.0, 5.0], [torch.nan, 6.0]],
-            ]
-        )
+        context_values = torch.tensor([
+            [[1.0, torch.nan], [2.0, 3.0]],
+            [[4.0, 5.0], [torch.nan, 6.0]],
+        ])
         context_mask = context_values.isfinite()
         query_times = torch.tensor([[2.0, 3.0, 4.0], [2.0, 3.0, 4.0]])
-        query_mask = torch.tensor(
-            [
-                [[True, False], [True, True], [False, True]],
-                [[False, True], [True, False], [True, True]],
-            ]
-        )
+        query_mask = torch.tensor([
+            [[True, False], [True, True], [False, True]],
+            [[False, True], [True, False], [True, True]],
+        ])
 
         samples, log_prob = model.sample_and_log_prob(
             (2, 3),
@@ -541,13 +529,11 @@ class TestProfiti(TestPathModel[ProFITi]):
         context_mask = context_values.isfinite()
         query_times = torch.tensor([2.0, 3.0, 4.0])
 
-        values = torch.tensor(
-            [
-                [1.0, torch.nan],
-                [2.0, 3.0],
-                [torch.nan, 4.0],
-            ]
-        )
+        values = torch.tensor([
+            [1.0, torch.nan],
+            [2.0, 3.0],
+            [torch.nan, 4.0],
+        ])
         query_mask = values.isfinite()
 
         log_prob = model.log_prob(
@@ -587,12 +573,10 @@ class TestProfiti(TestPathModel[ProFITi]):
         query_times = torch.tensor(
             [[2.0, 3.0, 4.0], [2.0, 3.0, 4.0]],
         )
-        query_mask = torch.tensor(
-            [
-                [[True, False], [True, True], [False, True]],
-                [[False, True], [False, False], [True, False]],
-            ]
-        )
+        query_mask = torch.tensor([
+            [[True, False], [True, True], [False, True]],
+            [[False, True], [False, False], [True, False]],
+        ])
 
         samples, log_prob = model.sample_and_log_prob(
             3,

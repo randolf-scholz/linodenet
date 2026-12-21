@@ -178,14 +178,12 @@ class TestGradientStepUpdater:
         decoder = nn.Linear(4, 4, bias=True)
         with torch.no_grad():
             decoder.weight.copy_(
-                torch.tensor(
-                    [
-                        [1.0, 0.5, 0.0, -0.5],
-                        [0.0, 1.5, -0.5, 0.0],
-                        [0.25, 0.0, 0.75, 0.5],
-                        [-0.5, 0.25, 0.0, 1.25],
-                    ]
-                )
+                torch.tensor([
+                    [1.0, 0.5, 0.0, -0.5],
+                    [0.0, 1.5, -0.5, 0.0],
+                    [0.25, 0.0, 0.75, 0.5],
+                    [-0.5, 0.25, 0.0, 1.25],
+                ])
             )
             decoder.bias.copy_(torch.tensor([0.25, -0.5, 1.0, -1.5]))
 

@@ -177,9 +177,10 @@ class TestModuleMapping:
 
         DIM_IN = 5
         DIM_OUT = 2
-        model = Bar(
-            {"m1": nn.Linear(DIM_IN, DIM_OUT), "m2": nn.Linear(DIM_IN, DIM_OUT)}
-        )
+        model = Bar({
+            "m1": nn.Linear(DIM_IN, DIM_OUT),
+            "m2": nn.Linear(DIM_IN, DIM_OUT),
+        })
         x = torch.randn(BATCH_SIZE, DIM_IN)
 
         assert_export_compatible(model, call_args=(x,), call_kwargs={})

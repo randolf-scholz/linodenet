@@ -28,22 +28,18 @@ from .base import make_continuous_time_request
 def test_discrete_time_event_batch_uses_zero_step_padding() -> None:
     r"""Check integer event batches use masks for validity and zero step padding."""
     context_steps = torch.tensor([1, 3, 0])
-    context_mask = torch.tensor(
-        [
-            [True, False],
-            [False, True],
-            [False, False],
-        ]
-    )
+    context_mask = torch.tensor([
+        [True, False],
+        [False, True],
+        [False, False],
+    ])
     context_values = torch.tensor([[10.0, nan], [nan, 31.0], [nan, nan]])
     query_steps = torch.tensor([2, 3, 0])
-    query_mask = torch.tensor(
-        [
-            [True, False],
-            [True, True],
-            [False, False],
-        ]
-    )
+    query_mask = torch.tensor([
+        [True, False],
+        [True, True],
+        [False, False],
+    ])
     target_values = torch.tensor([[20.0, nan], [30.0, 31.0], [nan, nan]])
 
     batch = DiscreteTimeEventBatch.from_request(
@@ -56,27 +52,23 @@ def test_discrete_time_event_batch_uses_zero_step_padding() -> None:
     )
 
     assert_close(batch.steps, torch.tensor([1, 2, 3, 3, 0, 0]))
-    expected_context_mask = torch.tensor(
-        [
-            [True, False],
-            [False, False],
-            [False, True],
-            [False, False],
-            [False, False],
-            [False, False],
-        ]
-    )
+    expected_context_mask = torch.tensor([
+        [True, False],
+        [False, False],
+        [False, True],
+        [False, False],
+        [False, False],
+        [False, False],
+    ])
     assert torch.equal(batch.context_mask, expected_context_mask)
-    expected_query_mask = torch.tensor(
-        [
-            [False, False],
-            [True, False],
-            [False, False],
-            [True, True],
-            [False, False],
-            [False, False],
-        ]
-    )
+    expected_query_mask = torch.tensor([
+        [False, False],
+        [True, False],
+        [False, False],
+        [True, True],
+        [False, False],
+        [False, False],
+    ])
     assert torch.equal(batch.query_mask, expected_query_mask)
     assert_close(batch.query_mask[batch.query_indices], query_mask)
 
@@ -1432,7 +1424,8 @@ class TestSplitTimeData:
             context_values=context_values,
             context_mask=context_values.isfinite(),
             query_times=query_times,
-            query_mask=query_times.isfinite()
+            query_mask=query_times
+            .isfinite()
             .unsqueeze(-1)
             .expand(*query_times.shape, 2),
         )
@@ -1575,98 +1568,74 @@ class TestMergedTimeData:
     def test_eq_uses_tensor_value_comparison(self) -> None:
         lhs = MergedTimeData(
             timestamps=torch.tensor([1.0, 2.0, nan]),
-            context_values=torch.tensor(
-                [
-                    [10.0, nan],
-                    [nan, nan],
-                    [nan, nan],
-                ]
-            ),
-            context_mask=torch.tensor(
-                [
-                    [True, False],
-                    [False, False],
-                    [False, False],
-                ]
-            ),
-            query_mask=torch.tensor(
-                [
-                    [False, False],
-                    [True, False],
-                    [False, False],
-                ]
-            ),
-            target_values=torch.tensor(
-                [
-                    [nan, nan],
-                    [20.0, nan],
-                    [nan, nan],
-                ]
-            ),
+            context_values=torch.tensor([
+                [10.0, nan],
+                [nan, nan],
+                [nan, nan],
+            ]),
+            context_mask=torch.tensor([
+                [True, False],
+                [False, False],
+                [False, False],
+            ]),
+            query_mask=torch.tensor([
+                [False, False],
+                [True, False],
+                [False, False],
+            ]),
+            target_values=torch.tensor([
+                [nan, nan],
+                [20.0, nan],
+                [nan, nan],
+            ]),
             static_covariates=torch.tensor([3.0, nan]),
         )
         rhs = MergedTimeData(
             timestamps=torch.tensor([1.0, 2.0, nan]),
-            context_values=torch.tensor(
-                [
-                    [10.0, nan],
-                    [nan, nan],
-                    [nan, nan],
-                ]
-            ),
-            context_mask=torch.tensor(
-                [
-                    [True, False],
-                    [False, False],
-                    [False, False],
-                ]
-            ),
-            query_mask=torch.tensor(
-                [
-                    [False, False],
-                    [True, False],
-                    [False, False],
-                ]
-            ),
-            target_values=torch.tensor(
-                [
-                    [nan, nan],
-                    [20.0, nan],
-                    [nan, nan],
-                ]
-            ),
+            context_values=torch.tensor([
+                [10.0, nan],
+                [nan, nan],
+                [nan, nan],
+            ]),
+            context_mask=torch.tensor([
+                [True, False],
+                [False, False],
+                [False, False],
+            ]),
+            query_mask=torch.tensor([
+                [False, False],
+                [True, False],
+                [False, False],
+            ]),
+            target_values=torch.tensor([
+                [nan, nan],
+                [20.0, nan],
+                [nan, nan],
+            ]),
             static_covariates=torch.tensor([3.0, nan]),
         )
         other = MergedTimeData(
             timestamps=torch.tensor([1.0, 2.0, nan]),
-            context_values=torch.tensor(
-                [
-                    [10.0, nan],
-                    [nan, nan],
-                    [nan, nan],
-                ]
-            ),
-            context_mask=torch.tensor(
-                [
-                    [True, False],
-                    [False, False],
-                    [False, False],
-                ]
-            ),
-            query_mask=torch.tensor(
-                [
-                    [False, False],
-                    [False, True],
-                    [False, False],
-                ]
-            ),
-            target_values=torch.tensor(
-                [
-                    [nan, nan],
-                    [nan, 20.0],
-                    [nan, nan],
-                ]
-            ),
+            context_values=torch.tensor([
+                [10.0, nan],
+                [nan, nan],
+                [nan, nan],
+            ]),
+            context_mask=torch.tensor([
+                [True, False],
+                [False, False],
+                [False, False],
+            ]),
+            query_mask=torch.tensor([
+                [False, False],
+                [False, True],
+                [False, False],
+            ]),
+            target_values=torch.tensor([
+                [nan, nan],
+                [nan, 20.0],
+                [nan, nan],
+            ]),
             static_covariates=torch.tensor([3.0, nan]),
         )
 
@@ -1720,46 +1689,34 @@ class TestMergedTimeData:
     def test_is_trimmed(self) -> None:
         trimmed = MergedTimeData(
             timestamps=torch.tensor([[1.0, 2.0], [3.0, nan]]),
-            context_values=torch.tensor(
-                [
-                    [[10.0], [nan]],
-                    [[30.0], [nan]],
-                ]
-            ),
-            context_mask=torch.tensor(
-                [
-                    [[True], [False]],
-                    [[True], [False]],
-                ]
-            ),
-            query_mask=torch.tensor(
-                [
-                    [[False], [True]],
-                    [[False], [False]],
-                ]
-            ),
+            context_values=torch.tensor([
+                [[10.0], [nan]],
+                [[30.0], [nan]],
+            ]),
+            context_mask=torch.tensor([
+                [[True], [False]],
+                [[True], [False]],
+            ]),
+            query_mask=torch.tensor([
+                [[False], [True]],
+                [[False], [False]],
+            ]),
         )
         assert trimmed.is_trimmed()
         untrimmed = MergedTimeData(
             timestamps=torch.tensor([[1.0, nan], [2.0, nan]]),
-            context_values=torch.tensor(
-                [
-                    [[10.0], [nan]],
-                    [[20.0], [nan]],
-                ]
-            ),
-            context_mask=torch.tensor(
-                [
-                    [[True], [False]],
-                    [[True], [False]],
-                ]
-            ),
-            query_mask=torch.tensor(
-                [
-                    [[False], [False]],
-                    [[False], [False]],
-                ]
-            ),
+            context_values=torch.tensor([
+                [[10.0], [nan]],
+                [[20.0], [nan]],
+            ]),
+            context_mask=torch.tensor([
+                [[True], [False]],
+                [[True], [False]],
+            ]),
+            query_mask=torch.tensor([
+                [[False], [False]],
+                [[False], [False]],
+            ]),
         )
         assert not untrimmed.is_trimmed()
 

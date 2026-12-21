@@ -418,12 +418,10 @@ class TestTraceEstimator(TestSuite):
             device=device,
             rng=generator,
         )
-        spectrum = torch.cat(
-            [
-                torch.ones(rank, device=device, dtype=work_dtype),
-                torch.zeros(input_size - rank, device=device, dtype=work_dtype),
-            ]
-        ).expand(batch_size, -1)
+        spectrum = torch.cat([
+            torch.ones(rank, device=device, dtype=work_dtype),
+            torch.zeros(input_size - rank, device=device, dtype=work_dtype),
+        ]).expand(batch_size, -1)
         matrix = torch.einsum("...ik, ...k, ...jk -> ...ij", q, spectrum, q)
         return TraceCase(
             name="low_rank",
@@ -1016,7 +1014,8 @@ class TestVisualizations(TestTraceEstimator):
         fig.text(
             0.01,
             0.01,
-            dt.datetime.now(tz=dt.UTC)
+            dt.datetime
+            .now(tz=dt.UTC)
             .replace(tzinfo=None)
             .isoformat(timespec="seconds"),
             ha="left",

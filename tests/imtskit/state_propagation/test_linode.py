@@ -225,7 +225,8 @@ def get_error_plots(
     # add current git commit hash to the figure
     try:
         git_hash = (
-            subprocess.check_output(["/usr/bin/git", "rev-parse", "--short", "HEAD"])
+            subprocess
+            .check_output(["/usr/bin/git", "rev-parse", "--short", "HEAD"])
             .strip()
             .decode("utf-8")
         )

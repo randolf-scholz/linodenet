@@ -28,35 +28,31 @@ def test_marginal_gaussian_log_prob_matches_explicit_subvectors() -> None:
     r"""Check masked Gaussian scoring equals explicit marginal scoring."""
     mean = torch.tensor([[1.0, -2.0, 0.5], [0.0, 3.0, -1.0]])
     values = torch.tensor([[1.5, 10.0, -0.25], [99.0, 2.5, 10.0]])
-    cov = torch.tensor(
+    cov = torch.tensor([
         [
-            [
-                [2.0, 0.3, 0.4],
-                [0.3, 1.0, 0.2],
-                [0.4, 0.2, 1.5],
-            ],
-            [
-                [1.0, 0.1, 0.2],
-                [0.1, 2.0, 0.5],
-                [0.2, 0.5, 3.0],
-            ],
-        ]
-    )
+            [2.0, 0.3, 0.4],
+            [0.3, 1.0, 0.2],
+            [0.4, 0.2, 1.5],
+        ],
+        [
+            [1.0, 0.1, 0.2],
+            [0.1, 2.0, 0.5],
+            [0.2, 0.5, 3.0],
+        ],
+    ])
     mask = torch.tensor([[True, False, True], [False, True, False]])
 
     actual = marginal_gaussian_log_prob(values, mean=mean, cov=cov, mask=mask)
-    expected = torch.stack(
-        [
-            MultivariateNormal(
-                mean[0, [0, 2]],
-                covariance_matrix=cov[0][[0, 2]][:, [0, 2]],
-            ).log_prob(values[0, [0, 2]]),
-            MultivariateNormal(
-                mean[1, [1]],
-                covariance_matrix=cov[1][[1]][:, [1]],
-            ).log_prob(values[1, [1]]),
-        ]
-    )
+    expected = torch.stack([
+        MultivariateNormal(
+            mean[0, [0, 2]],
+            covariance_matrix=cov[0][[0, 2]][:, [0, 2]],
+        ).log_prob(values[0, [0, 2]]),
+        MultivariateNormal(
+            mean[1, [1]],
+            covariance_matrix=cov[1][[1]][:, [1]],
+        ).log_prob(values[1, [1]]),
+    ])
 
     assert_close(actual, expected)
 
@@ -77,20 +73,18 @@ def test_marginal_gaussian_sample_uses_masked_marginals() -> None:
     r"""Check masked Gaussian samples have sample shape and NaN padding."""
     torch.manual_seed(0)
     mean = torch.tensor([[1.0, -2.0, 0.5], [0.0, 3.0, -1.0]])
-    cov = torch.tensor(
+    cov = torch.tensor([
         [
-            [
-                [2.0, 0.3, 0.4],
-                [0.3, 1.0, 0.2],
-                [0.4, 0.2, 1.5],
-            ],
-            [
-                [1.0, 0.1, 0.2],
-                [0.1, 2.0, 0.5],
-                [0.2, 0.5, 3.0],
-            ],
-        ]
-    )
+            [2.0, 0.3, 0.4],
+            [0.3, 1.0, 0.2],
+            [0.4, 0.2, 1.5],
+        ],
+        [
+            [1.0, 0.1, 0.2],
+            [0.1, 2.0, 0.5],
+            [0.2, 0.5, 3.0],
+        ],
+    ])
     mask = torch.tensor([[True, False, True], [False, True, False]])
 
     samples = marginal_gaussian_sample((2, 3), mean=mean, cov=cov, mask=mask)
@@ -111,20 +105,18 @@ def test_marginal_gaussian_sample_and_log_prob_reuses_samples() -> None:
     r"""Check joint sampling/scoring matches standalone masked scoring."""
     torch.manual_seed(0)
     mean = torch.tensor([[1.0, -2.0, 0.5], [0.0, 3.0, -1.0]])
-    cov = torch.tensor(
+    cov = torch.tensor([
         [
-            [
-                [2.0, 0.3, 0.4],
-                [0.3, 1.0, 0.2],
-                [0.4, 0.2, 1.5],
-            ],
-            [
-                [1.0, 0.1, 0.2],
-                [0.1, 2.0, 0.5],
-                [0.2, 0.5, 3.0],
-            ],
-        ]
-    )
+            [2.0, 0.3, 0.4],
+            [0.3, 1.0, 0.2],
+            [0.4, 0.2, 1.5],
+        ],
+        [
+            [1.0, 0.1, 0.2],
+            [0.1, 2.0, 0.5],
+            [0.2, 0.5, 3.0],
+        ],
+    ])
     mask = torch.tensor([[True, False, True], [False, True, False]])
 
     samples, log_prob = marginal_gaussian_sample_and_log_prob(
@@ -303,23 +295,19 @@ class TestKalmanFilter(TestContinuousTimeModel[ContinuousTimeKalmanFilter]):
         dim = self.STANDARD_CONFIG.input_size
         times = torch.tensor([0.0, 0.5, 1.0, 1.5])
         context_values = torch.randn(4, dim)
-        context_mask = torch.tensor(
-            [
-                [True, True, False],
-                [True, False, True],
-                [False, False, False],
-                [True, True, True],
-            ]
-        )
+        context_mask = torch.tensor([
+            [True, True, False],
+            [True, False, True],
+            [False, False, False],
+            [True, True, True],
+        ])
         context_values = context_values.masked_fill(~context_mask, torch.nan)
-        query_mask = torch.tensor(
-            [
-                [False, False, False],
-                [False, True, False],
-                [True, False, True],
-                [False, False, False],
-            ]
-        )
+        query_mask = torch.tensor([
+            [False, False, False],
+            [False, True, False],
+            [True, False, True],
+            [False, False, False],
+        ])
         values = torch.randn(4, dim).masked_fill(~query_mask, torch.nan)
 
         ctx_steps = context_mask.any(dim=-1)  # [T, T, F, T]
@@ -360,21 +348,17 @@ class TestKalmanFilter(TestContinuousTimeModel[ContinuousTimeKalmanFilter]):
         dim = self.STANDARD_CONFIG.input_size
         times = torch.tensor([0.0, 0.5, 1.0])
         context_values = torch.randn(3, dim)
-        context_mask = torch.tensor(
-            [
-                [True, False, True],
-                [False, False, False],
-                [True, True, False],
-            ]
-        )
+        context_mask = torch.tensor([
+            [True, False, True],
+            [False, False, False],
+            [True, True, False],
+        ])
         context_values = context_values.masked_fill(~context_mask, torch.nan)
-        query_mask = torch.tensor(
-            [
-                [False, True, False],
-                [True, False, True],
-                [False, False, False],
-            ]
-        )
+        query_mask = torch.tensor([
+            [False, True, False],
+            [True, False, True],
+            [False, False, False],
+        ])
 
         ctx_steps = context_mask.any(dim=-1)  # [T, F, T]
         q_steps = query_mask.any(dim=-1)  # [T, T, F]
@@ -404,19 +388,15 @@ class TestKalmanFilter(TestContinuousTimeModel[ContinuousTimeKalmanFilter]):
         dim = self.STANDARD_CONFIG.input_size
         times = torch.tensor([[0.0, 0.5, 1.0], [0.0, 0.25, 0.75]])
         context_values = torch.randn(2, 3, dim)
-        context_mask = torch.tensor(
-            [
-                [[True, False, True], [False, False, False], [True, True, True]],
-                [[True, True, False], [True, False, True], [False, False, False]],
-            ]
-        )
+        context_mask = torch.tensor([
+            [[True, False, True], [False, False, False], [True, True, True]],
+            [[True, True, False], [True, False, True], [False, False, False]],
+        ])
         context_values = context_values.masked_fill(~context_mask, torch.nan)
-        query_mask = torch.tensor(
-            [
-                [[False, True, False], [True, False, True], [False, False, False]],
-                [[False, False, False], [False, True, False], [True, True, False]],
-            ]
-        )
+        query_mask = torch.tensor([
+            [[False, True, False], [True, False, True], [False, False, False]],
+            [[False, False, False], [False, True, False], [True, True, False]],
+        ])
 
         # Both batches have exactly 2 context steps and 2 query steps.
         has_context = context_mask.any(dim=-1)  # (2, 3): [[T,F,T],[T,T,F]]

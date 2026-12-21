@@ -413,12 +413,10 @@ class TestMHA:
         torch.manual_seed(0)
         model = self.make_model()
         q, k, v = self.make_inputs((2,))
-        mask = torch.tensor(
-            [
-                [True, False, True, False, True],
-                [False, True, True, False, False],
-            ]
-        )
+        mask = torch.tensor([
+            [True, False, True, False, True],
+            [False, True, True, False, False],
+        ])
 
         masked = model(q, k, v, key_mask=mask)
         expected = masked.new_empty(masked.shape)
@@ -676,7 +674,8 @@ class TestSeparableEncoder:
         context_valid = inputs["context_times"].isfinite()
         query_valid = inputs["query_times"].isfinite()
         h_mix_valid = (
-            query_valid.unsqueeze(dim=-2)
+            query_valid
+            .unsqueeze(dim=-2)
             .unsqueeze(dim=-1)
             .expand(
                 *batch_shape,

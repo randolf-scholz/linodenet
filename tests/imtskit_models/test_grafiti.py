@@ -117,20 +117,16 @@ def test_gather_target_embeddings_unbatched() -> None:
 def test_gather_target_embeddings_batched_pads_to_max_targets() -> None:
     r"""Check batched target gathering pads shorter target lists with NaNs."""
     x = torch.arange(16.0).reshape(2, 4, 2)
-    target_mask = torch.tensor(
-        [
-            [True, False, True, False],
-            [False, True, False, False],
-        ]
-    )
+    target_mask = torch.tensor([
+        [True, False, True, False],
+        [False, True, False, False],
+    ])
 
     actual = gather_target_embeddings(x, target_mask=target_mask)
-    expected = torch.stack(
-        [
-            torch.stack([x[0, 0], x[0, 2]]),
-            torch.stack([x[1, 1], x.new_full((2,), nan)]),
-        ]
-    )
+    expected = torch.stack([
+        torch.stack([x[0, 0], x[0, 2]]),
+        torch.stack([x[1, 1], x.new_full((2,), nan)]),
+    ])
 
     assert_close(actual, expected, equal_nan=True)
 
@@ -145,12 +141,10 @@ def test_grafiti_forward_embeddings_allow_duplicate_timestamps() -> None:
         num_heads=2,
         output_mode="embeddings",
     )
-    timestamps = torch.tensor(
-        [
-            [1.0, 1.0, 2.0, 2.0],
-            [0.0, 2.0, 2.0, 3.0],
-        ]
-    )
+    timestamps = torch.tensor([
+        [1.0, 1.0, 2.0, 2.0],
+        [0.0, 2.0, 2.0, 3.0],
+    ])
     context_values = torch.tensor([
         [[10.0, 11.0, nan], [nan, nan, nan], [nan, nan, 20.0], [nan, nan, nan]],
         [[nan, 1.0, nan], [20.0, nan, 22.0], [nan, nan, nan], [nan, 31.0, nan]],

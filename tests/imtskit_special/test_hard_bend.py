@@ -43,9 +43,10 @@ class TestCorrectness(TestSuite):
             ],
             dtype=torch.float64,
         )
-        return torch.cat(
-            (torch.linspace(-4 * threshold, 4 * threshold, steps=self.STEPS), points)
-        ).unique()
+        return torch.cat((
+            torch.linspace(-4 * threshold, 4 * threshold, steps=self.STEPS),
+            points,
+        )).unique()
 
     @pytest.mark.parametrize("c", [-3, -2, -0.5, 0.5, 1.0, 3.0], ids=lambda c: f"c={c}")
     @pytest.mark.parametrize("m", [0.125, 0.5, 1.0, 2.0], ids=lambda m: f"m={m}")

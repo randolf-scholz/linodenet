@@ -85,12 +85,10 @@ class TestLinear:
         timedeltas: torch.Tensor,
     ) -> torch.Tensor:
         if timedeltas.ndim == 2:
-            return torch.stack(
-                [
-                    TestLinear._solve_ivp(A, b, x0_i, timedeltas_i)
-                    for x0_i, timedeltas_i in zip(x0, timedeltas, strict=True)
-                ]
-            )
+            return torch.stack([
+                TestLinear._solve_ivp(A, b, x0_i, timedeltas_i)
+                for x0_i, timedeltas_i in zip(x0, timedeltas, strict=True)
+            ])
 
         A_np = A.numpy()
         b_np = None if b is None else b.numpy()

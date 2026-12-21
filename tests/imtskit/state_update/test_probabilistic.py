@@ -108,13 +108,11 @@ class TestGaussianForwardKLUpdater:
             retention=retention,
         )
         mean = torch.tensor([0.4, -0.3, 0.8])
-        log_chol = torch.tensor(
-            [
-                [0.1, 0.0, 0.0],
-                [0.2, -0.2, 0.0],
-                [-0.1, 0.3, 0.4],
-            ]
-        )
+        log_chol = torch.tensor([
+            [0.1, 0.0, 0.0],
+            [0.2, -0.2, 0.0],
+            [-0.1, 0.3, 0.4],
+        ])
         y_obs = torch.tensor([1.1, -0.7, 0.5])
         retention_param = next(updater.retention_mu.parameters())
 
@@ -154,13 +152,11 @@ class TestGaussianForwardKLUpdater:
         compiled = torch.compile(updater, fullgraph=True)
 
         mean = torch.tensor([-0.3, 0.6, 0.1])
-        log_chol = torch.tensor(
-            [
-                [0.25, 0.0, 0.0],
-                [-0.2, 0.1, 0.0],
-                [0.15, -0.05, -0.3],
-            ]
-        )
+        log_chol = torch.tensor([
+            [0.25, 0.0, 0.0],
+            [-0.2, 0.1, 0.0],
+            [0.15, -0.05, -0.3],
+        ])
         y_obs = torch.tensor([0.7, -0.4, 0.5])
 
         expected = updater(y_obs, (mean, log_chol))
@@ -179,20 +175,18 @@ class TestGaussianForwardKLUpdater:
             retention=retention,
         )
         mean = torch.tensor([[0.2, -0.4, 0.6], [-0.4, 0.3, 0.1]])
-        log_chol = torch.tensor(
+        log_chol = torch.tensor([
             [
-                [
-                    [0.0, 0.0, 0.0],
-                    [0.1, 0.2, 0.0],
-                    [-0.2, 0.3, -0.1],
-                ],
-                [
-                    [0.3, 0.0, 0.0],
-                    [-0.1, -0.2, 0.0],
-                    [0.2, 0.1, 0.4],
-                ],
-            ]
-        )
+                [0.0, 0.0, 0.0],
+                [0.1, 0.2, 0.0],
+                [-0.2, 0.3, -0.1],
+            ],
+            [
+                [0.3, 0.0, 0.0],
+                [-0.1, -0.2, 0.0],
+                [0.2, 0.1, 0.4],
+            ],
+        ])
         y_obs = torch.tensor([[0.7, -1.2, 0.4], [-1.2, 0.5, 0.8]])
 
         actual_mean, actual_log_chol = updater(y_obs, (mean, log_chol))
@@ -325,13 +319,11 @@ class TestGaussianReverseKLUpdater:
             retention=retention,
         )
         mean = torch.tensor([0.4, -0.3, 0.8])
-        log_chol = torch.tensor(
-            [
-                [0.1, 0.0, 0.0],
-                [0.2, -0.2, 0.0],
-                [-0.1, 0.3, 0.4],
-            ]
-        )
+        log_chol = torch.tensor([
+            [0.1, 0.0, 0.0],
+            [0.2, -0.2, 0.0],
+            [-0.1, 0.3, 0.4],
+        ])
         y_obs = torch.tensor([1.1, -0.7, 0.5])
         retention_mu_param = next(updater.retention_mu.parameters())
         retention_sigma_param = next(updater.retention_sigma.parameters())
@@ -384,13 +376,11 @@ class TestGaussianReverseKLUpdater:
         compiled = torch.compile(updater, fullgraph=True)
 
         mean = torch.tensor([-0.3, 0.6, 0.1])
-        log_chol = torch.tensor(
-            [
-                [0.25, 0.0, 0.0],
-                [-0.2, 0.1, 0.0],
-                [0.15, -0.05, -0.3],
-            ]
-        )
+        log_chol = torch.tensor([
+            [0.25, 0.0, 0.0],
+            [-0.2, 0.1, 0.0],
+            [0.15, -0.05, -0.3],
+        ])
         y_obs = torch.tensor([0.7, -0.4, 0.5])
 
         expected = updater(y_obs, (mean, log_chol))
@@ -409,20 +399,18 @@ class TestGaussianReverseKLUpdater:
             retention=retention,
         )
         mean = torch.tensor([[0.2, -0.4, 0.6], [-0.4, 0.3, 0.1]])
-        log_chol = torch.tensor(
+        log_chol = torch.tensor([
             [
-                [
-                    [0.0, 0.0, 0.0],
-                    [0.1, 0.2, 0.0],
-                    [-0.2, 0.3, -0.1],
-                ],
-                [
-                    [0.3, 0.0, 0.0],
-                    [-0.1, -0.2, 0.0],
-                    [0.2, 0.1, 0.4],
-                ],
-            ]
-        )
+                [0.0, 0.0, 0.0],
+                [0.1, 0.2, 0.0],
+                [-0.2, 0.3, -0.1],
+            ],
+            [
+                [0.3, 0.0, 0.0],
+                [-0.1, -0.2, 0.0],
+                [0.2, 0.1, 0.4],
+            ],
+        ])
         y_obs = torch.tensor([[0.7, -1.2, 0.4], [-1.2, 0.5, 0.8]])
 
         actual_mean, actual_log_chol = updater(y_obs, (mean, log_chol))

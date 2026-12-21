@@ -26,15 +26,13 @@ class TestKalmanCell:
             cell.covariance_factor.value.diagonal().copy_(torch.tensor([2.0, 3.0, 4.0]))
             cell.noise_cholesky.copy_(torch.sqrt(torch.tensor(3.0)) * torch.eye(3))
 
-        expected_correction = torch.tensor(
+        expected_correction = torch.tensor([
             [
-                [
-                    (4.0 / 7.0) * (4.0 - 1.0),
-                    0.0,
-                    (16.0 / 19.0) * (9.0 - 3.0),
-                ]
+                (4.0 / 7.0) * (4.0 - 1.0),
+                0.0,
+                (16.0 / 19.0) * (9.0 - 3.0),
             ]
-        )
+        ])
         expected = x + expected_correction
 
         torch.testing.assert_close(cell(y, x, mask=mask), expected)
@@ -105,15 +103,13 @@ class TestKalmanCell:
 
         assert isinstance(cell.observation_map, nn.Identity)
 
-        expected_correction = torch.tensor(
+        expected_correction = torch.tensor([
             [
-                [
-                    (4.0 / 7.0) * (4.0 - 1.0),
-                    0.0,
-                    (16.0 / 19.0) * (9.0 - 3.0),
-                ]
+                (4.0 / 7.0) * (4.0 - 1.0),
+                0.0,
+                (16.0 / 19.0) * (9.0 - 3.0),
             ]
-        )
+        ])
         expected = x + expected_correction
 
         torch.testing.assert_close(cell(y, x, mask=mask), expected)
@@ -232,14 +228,12 @@ class TestKalmanCell:
         mask = torch.rand(2, 3, 4) < 0.6
         y = torch.randn(2, 3, 4).masked_fill(~mask, nan)
 
-        expected = torch.stack(
-            [
-                cell(y_i, x_i, mask=mask_i)
-                for y_i, x_i, mask_i in zip(
-                    y.flatten(0, 1), x.flatten(0, 1), mask.flatten(0, 1), strict=True
-                )
-            ]
-        ).reshape_as(x)
+        expected = torch.stack([
+            cell(y_i, x_i, mask=mask_i)
+            for y_i, x_i, mask_i in zip(
+                y.flatten(0, 1), x.flatten(0, 1), mask.flatten(0, 1), strict=True
+            )
+        ]).reshape_as(x)
 
         torch.testing.assert_close(cell(y, x, mask=mask), expected)
 

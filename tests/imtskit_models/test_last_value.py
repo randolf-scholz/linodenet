@@ -79,14 +79,12 @@ def test_last_value_carries_features_independently() -> None:
     model = LastValue()
     query_times = torch.tensor([0.5, 1.5, 2.5, 3.5])
     context_times = torch.tensor([0.0, 1.0, 2.0, 3.0])
-    context_values = torch.tensor(
-        [
-            [1.0, nan],
-            [nan, 2.0],
-            [3.0, nan],
-            [nan, 4.0],
-        ]
-    )
+    context_values = torch.tensor([
+        [1.0, nan],
+        [nan, 2.0],
+        [3.0, nan],
+        [nan, 4.0],
+    ])
 
     actual = model(
         query_times=query_times,
@@ -94,14 +92,12 @@ def test_last_value_carries_features_independently() -> None:
         context_values=context_values,
         context_mask=context_values.isfinite(),
     )
-    expected = torch.tensor(
-        [
-            [1.0, nan],
-            [1.0, 2.0],
-            [3.0, 2.0],
-            [3.0, 4.0],
-        ]
-    )
+    expected = torch.tensor([
+        [1.0, nan],
+        [1.0, 2.0],
+        [3.0, 2.0],
+        [3.0, 4.0],
+    ])
 
     assert_close(actual, expected, equal_nan=True)
 
@@ -111,12 +107,10 @@ def test_last_value_supports_batched_inputs() -> None:
     model = LastValue()
     query_times = torch.tensor([[0.5, 1.5], [1.5, 2.5]])
     context_times = torch.tensor([[0.0, 1.0], [1.0, 2.0]])
-    context_values = torch.tensor(
-        [
-            [[1.0, nan], [nan, 2.0]],
-            [[3.0, 4.0], [5.0, nan]],
-        ]
-    )
+    context_values = torch.tensor([
+        [[1.0, nan], [nan, 2.0]],
+        [[3.0, 4.0], [5.0, nan]],
+    ])
 
     actual = model(
         query_times=query_times,
@@ -124,12 +118,10 @@ def test_last_value_supports_batched_inputs() -> None:
         context_values=context_values,
         context_mask=context_values.isfinite(),
     )
-    expected = torch.tensor(
-        [
-            [[1.0, nan], [1.0, 2.0]],
-            [[3.0, 4.0], [5.0, 4.0]],
-        ]
-    )
+    expected = torch.tensor([
+        [[1.0, nan], [1.0, 2.0]],
+        [[3.0, 4.0], [5.0, 4.0]],
+    ])
 
     assert_close(actual, expected, equal_nan=True)
 
@@ -139,12 +131,10 @@ def test_last_value_uses_initial_state_before_observations() -> None:
     model = LastValue()
     query_times = torch.tensor([-1.0, 0.5, 1.5, 2.5])
     context_times = torch.tensor([0.0, 2.0])
-    context_values = torch.tensor(
-        [
-            [1.0, nan],
-            [nan, 4.0],
-        ]
-    )
+    context_values = torch.tensor([
+        [1.0, nan],
+        [nan, 4.0],
+    ])
     initial_state = torch.tensor([0.0, -1.0])
 
     actual = model(
@@ -154,14 +144,12 @@ def test_last_value_uses_initial_state_before_observations() -> None:
         context_mask=context_values.isfinite(),
         initial_state=initial_state,
     )
-    expected = torch.tensor(
-        [
-            [0.0, -1.0],
-            [1.0, -1.0],
-            [1.0, -1.0],
-            [1.0, 4.0],
-        ]
-    )
+    expected = torch.tensor([
+        [0.0, -1.0],
+        [1.0, -1.0],
+        [1.0, -1.0],
+        [1.0, 4.0],
+    ])
 
     assert_close(actual, expected, equal_nan=True)
 
@@ -179,12 +167,10 @@ def test_last_value_defaults_to_nan_initial_state() -> None:
         context_values=context_values,
         context_mask=context_values.isfinite(),
     )
-    expected = torch.tensor(
-        [
-            [nan, nan],
-            [1.0, nan],
-        ]
-    )
+    expected = torch.tensor([
+        [nan, nan],
+        [1.0, nan],
+    ])
 
     assert_close(actual, expected, equal_nan=True)
 
@@ -194,14 +180,12 @@ def test_last_value_supports_trailing_nan_padding() -> None:
     model = LastValue()
     query_times = torch.tensor([-1.0, 1.0, 3.0, nan])
     context_times = torch.tensor([0.0, 2.0, nan, nan])
-    context_values = torch.tensor(
-        [
-            [1.0, nan],
-            [nan, 3.0],
-            [nan, nan],
-            [nan, nan],
-        ]
-    )
+    context_values = torch.tensor([
+        [1.0, nan],
+        [nan, 3.0],
+        [nan, nan],
+        [nan, nan],
+    ])
     initial_state = torch.tensor([0.0, -1.0])
 
     actual = model(
@@ -211,14 +195,12 @@ def test_last_value_supports_trailing_nan_padding() -> None:
         context_mask=context_values.isfinite(),
         initial_state=initial_state,
     )
-    expected = torch.tensor(
-        [
-            [0.0, -1.0],
-            [1.0, -1.0],
-            [1.0, 3.0],
-            [nan, nan],
-        ]
-    )
+    expected = torch.tensor([
+        [0.0, -1.0],
+        [1.0, -1.0],
+        [1.0, 3.0],
+        [nan, nan],
+    ])
 
     assert_close(actual, expected, equal_nan=True)
 
