@@ -10,7 +10,7 @@ OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 uv run pytest -o addopts= \
 ```
 
 Each measurement builds the action once and runs one or 1024 fixed-point steps
-of `state = rhs + action(state)`, starting at `rhs`. The update is
+of `state = action(state)`, starting at a random tensor. The update is
 compiled and the loop runs eagerly. The first call checks correctness and warms
 up `torch.compile` outside the timing.
 The benchmarks run on CUDA when available and on CPU otherwise. CUDA timings
@@ -48,8 +48,8 @@ class Residual(nn.Module):
         norm = torch.linalg.matrix_norm(matrix, ord=2)
         self.register_buffer("matrix", matrix / norm.clamp_min(1))
 
-    def forward(self, z: Tensor) -> Tensor:
-        return self.scale * (z + (z @ self.matrix).tanh())
+    def forward(self, x: Tensor) -> Tensor:
+        return self.scale * (x + (x @ self.matrix).tanh())
 
     def analytic_action(self, x: Tensor, *, reverse: bool) -> Operator:
         r"""Build a matrix-free Jacobian or transpose action at x."""
@@ -60,22 +60,27 @@ class Residual(nn.Module):
             return lambda u: scale * (u + matrix @ (factor * u))
         return lambda u: scale * (u + factor * (matrix.mT @ u))
 
-    @staticmethod
-    def fixed_point(step: Operator, initial: Tensor, *, num_steps: int) -> Tensor:
-        r"""Apply the update repeatedly, starting at the given initial state."""
-        state = initial
+    def fixed_point(
+        self,
+        x: Tensor,
+        u0: Tensor,
+        *,
+        make_action: Implementation,
+        num_steps: int,
+    ) -> Tensor:
+        r"""Build the action at x once and apply it to each successive state."""
+        action = make_action(self, x)
+        state = u0
         for _ in range(num_steps):
-            state = step(state)
+            state = action(state)
         return state
 
     def expected(
-        self, x: Tensor, rhs: Tensor, *, reverse: bool, num_steps: int
+        self, x: Tensor, u0: Tensor, *, reverse: bool, num_steps: int
     ) -> Tensor:
         r"""Run the fixed-point iteration eagerly with the analytic action."""
-        action = self.analytic_action(x, reverse=reverse)
-        return self.fixed_point(
-            lambda state: rhs + action(state), rhs, num_steps=num_steps
-        )
+        make_action = partial(type(self).analytic_action, reverse=reverse)
+        return self.fixed_point(x, u0, make_action=make_action, num_steps=num_steps)
 
 
 def linearize_vmap(op: Operator, x: Tensor) -> Operator:
@@ -142,24 +147,26 @@ def _benchmark(
 ) -> None:
     rng = torch.Generator(device=device).manual_seed(0)
     batch_size, n = 32, 512
-    x = torch.randn(batch_size, n, device=device, generator=rng)  # (batch, n)
     op = Residual(torch.randn(n, n, device=device, generator=rng))
 
-    rhs = torch.randn(batch_size, n, NUM_DIRECTIONS, device=device, generator=rng)
+    x = torch.randn(batch_size, n, device=device, generator=rng)  # (batch, n)
+    initial = torch.randn(batch_size, n, NUM_DIRECTIONS, device=device, generator=rng)
 
     def step(action: Operator, state: Tensor) -> Tensor:
-        return rhs + action(state)
+        return action(state)
 
     if compiled:
         torch.compiler.reset()
         step = torch.compile(step)
 
+    def make_action(op: Residual, x: Tensor, /) -> Operator:
+        return partial(step, impl(op, x))
+
     def run() -> Tensor:
-        action = impl(op, x)
-        return op.fixed_point(partial(step, action), rhs, num_steps=num_steps)
+        return op.fixed_point(x, initial, make_action=make_action, num_steps=num_steps)
 
     result = run()
-    expected = op.expected(x, rhs, reverse=reverse, num_steps=num_steps)
+    expected = op.expected(x, initial, reverse=reverse, num_steps=num_steps)
     torch.testing.assert_close(result, expected, atol=5e-5, rtol=1e-4)
 
     if device.type == "cuda":
