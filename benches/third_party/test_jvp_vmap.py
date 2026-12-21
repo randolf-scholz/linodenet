@@ -10,9 +10,9 @@ OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 uv run pytest -o addopts= \
 ```
 
 Each measurement builds the action once and runs one or 1024 fixed-point steps
-of `state = action(state)`, starting at a random tensor. The update is
-compiled and the loop runs eagerly. The first call checks correctness and warms
-up `torch.compile` outside the timing.
+of `state = action(state)`, starting at a random tensor. The compiled variant
+wraps the entire fixed-point solve in `torch.compile`. The first call checks
+correctness and warms up compilation outside the timing.
 The benchmarks run on CUDA when available and on CPU otherwise. CUDA timings
 include waiting for kernels to finish.
 
@@ -150,17 +150,10 @@ def _benchmark(
     x = torch.randn(batch_size, n, device=device, generator=rng)  # (batch, n)
     u0 = torch.randn(batch_size, n, NUM_DIRECTIONS, device=device, generator=rng)
 
-    def step(action: Operator, state: Tensor) -> Tensor:
-        return action(state)
-
-    def make_action(op: Residual, x: Tensor, /) -> Operator:
-        return partial(step, impl(op, x))
-
+    fn = partial(op.fixed_point, make_action=impl)
     if compiled:
         torch.compiler.reset()
-        fn = torch.compile(partial(op.fixed_point, make_action=make_action))
-    else:
-        fn = partial(op.fixed_point, make_action=make_action)
+        fn = torch.compile(fn)
 
     def run() -> Tensor:
         return fn(x, u0)
