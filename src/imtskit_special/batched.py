@@ -25,14 +25,13 @@ def _over_leading_axes[X: Tree, R: Tree](
     fn: Callable[[X], R],  # [*xs] -> [*ys]
     /,
     x: X,
-    y: R,
     *,
     randomness: Randomness,
 ) -> Callable[[X], R]:  # [*us, *xs] -> [*us, *ys]
     r"""Map `fn` over any number of leading direction axes.
 
-    The example input `x` and output `y` fix the structure and the trailing
-    shapes. Every tensor of an input must share the same leading shape `us`,
+    The example input `x` fixes the input structure and the trailing shapes.
+    Every tensor of an input must share the same leading shape `us`,
     which is flattened into a single `vmap` axis. Without leading axes, `fn` is
     called directly, so a single direction needs no `vmap` support. Under
     `torch.compile`, each number of leading axes compiles separately, while
@@ -42,7 +41,6 @@ def _over_leading_axes[X: Tree, R: Tree](
     if not x_leaves:
         raise ValueError("Expected at least one input tensor")
     in_shapes = [t.shape for t in x_leaves]
-    out_shapes = [t.shape for t in tree_flatten(y)[0]]
     batched = vmap(fn, randomness=randomness)
 
     def apply(u: X, /) -> R:
@@ -61,8 +59,7 @@ def _over_leading_axes[X: Tree, R: Tree](
         ]
         result, result_spec = tree_flatten(batched(tree_unflatten(flattened, spec)))
         return tree_unflatten(
-            [t.reshape((*head, *s)) for t, s in zip(result, out_shapes, strict=True)],
-            result_spec,
+            [t.reshape((*head, *t.shape[1:])) for t in result], result_spec
         )
 
     return apply
@@ -92,7 +89,7 @@ def batched_vjp[X: Tree, R: Tree](
             including `()`.
     """
     y, vjp_fn, *_ = vjp(op, x)
-    return y, _over_leading_axes(lambda v: vjp_fn(v)[0], y, x, randomness=randomness)
+    return y, _over_leading_axes(lambda v: vjp_fn(v)[0], y, randomness=randomness)
 
 
 def batched_jvp[X: Tree, R: Tree](
@@ -141,9 +138,7 @@ def batched_jvp[X: Tree, R: Tree](
     y, pullback, *_ = vjp(op, x)
     zeros = tree_map(torch.zeros_like, y)
     _, pushforward, *_ = vjp(lambda v: pullback(v)[0], zeros)
-    return y, _over_leading_axes(
-        lambda u: pushforward(u)[0], x, y, randomness=randomness
-    )
+    return y, _over_leading_axes(lambda u: pushforward(u)[0], x, randomness=randomness)
 
 
 def batched_jvp_safe[X: Tree, R: Tree](
@@ -177,7 +172,7 @@ def batched_jvp_safe[X: Tree, R: Tree](
     """
     y = op(x)
     return y, _over_leading_axes(
-        lambda u: jvp(op, (x,), (u,))[1], x, y, randomness=randomness
+        lambda u: jvp(op, (x,), (u,))[1], x, randomness=randomness
     )
 
 
