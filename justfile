@@ -128,6 +128,7 @@ bench *args:
     uv run --with 'pytest-benchmark[histogram]' pytest \
         -p benchmark \
         -o 'testpaths=benches' \
+        --benchmark-json=benches/benchmarks.local.json \
         --benchmark-only \
         --benchmark-autosave \
         --benchmark-sort=mean \
