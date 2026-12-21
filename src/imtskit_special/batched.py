@@ -230,6 +230,12 @@ def _trace_linearize[X: Tree, R: Tree](
     return linearization
 
 
+_LINEARIZE_TRACES: dict[
+    TraceKey,
+    tuple[Callable[[Any], Tree], Linearization[Any, Any]],
+] = {}
+
+
 @torch.compiler.assume_constant_result
 def _linearize_trace_key(
     op: Callable[[Any], Tree], /, *leaves: Tensor, is_tuple: bool

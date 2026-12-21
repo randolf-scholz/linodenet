@@ -5,7 +5,7 @@ from typing import Any
 
 import pytest
 import torch
-from torch import Tensor
+from torch import Tensor, nn
 from torch._dynamo.testing import CompileCounter
 
 from imtskit_special.batched import (
@@ -333,5 +333,59 @@ def test_dynamic_directions_compile_once(
     for shape in direction_shapes:
         directions = make_state(*shape)
         torch.testing.assert_close(compiled(directions), action(directions))
+
+    assert counter.frame_count == 1, f"Recompiled: {counter.frame_count=}"
+
+
+@pytest.mark.parametrize(
+    "factory",
+    [
+        pytest.param(batched_vjp, id="batched_vjp"),
+        pytest.param(batched_jvp, id="batched_jvp"),
+        pytest.param(
+            batched_jvp_safe,
+            id="batched_jvp_safe",
+            marks=pytest.mark.xfail(
+                reason=(
+                    "Under jvp and vmap, F.linear guards on the primal batch size,"
+                    " so each new batch size recompiles."
+                ),
+                strict=True,
+            ),
+        ),
+        pytest.param(
+            batched_linearize,
+            id="batched_linearize",
+            marks=pytest.mark.xfail(
+                reason=(
+                    "make_fx traces with concrete shapes and the trace cache keys on"
+                    " them, so each new batch size retraces and recompiles."
+                ),
+                strict=True,
+            ),
+        ),
+    ],
+)
+def test_new_primal_batch_compiles_once(
+    factory: Callable[..., tuple[Tensor, Callable[[Tensor], Tensor]]],
+) -> None:
+    r"""A fresh batch of primals, as in a residual flow, must not recompile.
+
+    Like `ResidualContraction`, the operator is a new closure on every call. Batch
+    sizes avoid one, which `torch.compile` always specializes.
+    """
+    layer = nn.Linear(4, 4)
+
+    def action(x: Tensor) -> Tensor:
+        _, apply = factory(lambda z: torch.tanh(layer(z)), x)
+        return apply(torch.ones(8, *x.shape))
+
+    torch.compiler.reset()
+    counter = CompileCounter()
+    compiled = torch.compile(action, backend=counter, fullgraph=True, dynamic=True)
+
+    for batch_size in (3, 5, 9):
+        x = torch.randn(batch_size, 4)
+        torch.testing.assert_close(compiled(x), action(x))
 
     assert counter.frame_count == 1, f"Recompiled: {counter.frame_count=}"
