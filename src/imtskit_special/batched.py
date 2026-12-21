@@ -111,7 +111,7 @@ class _SplitTrace(NamedTuple):
 
     @classmethod
     def from_graph(
-        cls, traced: GraphModule, /, *, num_state: int, num_primals: int
+        cls, traced: GraphModule, /, *, num_params: int, num_primals: int
     ) -> _SplitTrace:
         r"""Split a traced `(state, primals, directions) ↦ (y, action)` graph.
 
@@ -137,7 +137,7 @@ class _SplitTrace(NamedTuple):
         # The inputs are the state, the primals and the directions, in this
         # order. The output is the pair `(y, action)`, each a tree of nodes.
         inputs = [node for node in graph.nodes if node.op == "placeholder"]
-        directions = inputs[num_state + num_primals :]
+        directions = inputs[num_params + num_primals :]
         [output_node] = (node for node in graph.nodes if node.op == "output")
         [(y_nodes, action_nodes)] = output_node.args
         y_leaves, y_spec = tree_flatten(y_nodes)
@@ -148,7 +148,7 @@ class _SplitTrace(NamedTuple):
         # come in topological order, so one pass propagates both through every
         # input edge. The output node belongs to neither graph and is skipped.
         apply_nodes = set(directions)
-        sample_nodes = set(inputs[num_state : num_state + num_primals])
+        sample_nodes = set(inputs[num_params : num_params + num_primals])
         for node in graph.nodes:
             if node.op == "output":
                 continue
@@ -278,14 +278,14 @@ class _TracedLinearization:
 
     def forward(self, params: dict[str, Tensor], primal: Tree, /) -> Tree:
         r"""Evaluate the operator with the module state `params`."""
-        with _reparametrize_module(self.module, params):
+        with _reparametrize_module(self.module, params, tie_weights=True):
             return self.op(primal)
 
     def linearize(
         self, params: dict[str, Tensor], primal: Tree, u: Tree, /
     ) -> tuple[Tree, Tree]:
         r"""Evaluate the operator and its action on `u`, with the module state `params`."""
-        with _reparametrize_module(self.module, params):
+        with _reparametrize_module(self.module, params, tie_weights=True):
             if self.reverse:
                 y, vjp_fn, *_ = vjp(self.op, primal)
                 [action] = vjp_fn(u)
@@ -300,20 +300,21 @@ class _TracedLinearization:
         # runs on fake tensors of one strict mode with static shapes. The mode
         # rejects tensors that `op` captures from elsewhere.
         fake_mode = FakeTensorMode()  # pyright: ignore[reportCallIssue]
-        params: dict[str, Tensor] = {
+        state_dict: dict[str, Tensor] = {
             k: fake_mode.from_tensor(v) for k, v in self.state_dict().items()
         }
         with fake_mode:
-            x_examples = [
+            x: Tree = tuple(
                 torch.empty(leaf.event_shape, dtype=leaf.dtype, device=leaf.device)
                 for leaf in signature.leaves
-            ]
-        x = tuple(x_examples) if signature.is_tuple else x_examples[0]
+            )
+        if signature.is_tuple:
+            [x] = x
 
         try:
             # Check the plain forward pass, since AD can fail on captured
             # tensors less clearly.
-            _fake_trace(self.forward, params, x)
+            _fake_trace(self.forward, state_dict, x)
         except AssertionError as e:
             if "FakeTensor" not in str(e):
                 raise
@@ -323,14 +324,14 @@ class _TracedLinearization:
             ) from e
 
         with fake_mode:
-            y = self.forward(params, x)
+            y = self.forward(state_dict, x)
             u_example = tree_map(torch.empty_like, y if self.reverse else x)
 
-        traced = _fake_trace(self.linearize, params, x, u_example)
+        traced = _fake_trace(self.linearize, state_dict, x, u_example)
         return _SplitTrace.from_graph(
             traced,
-            num_state=len(params),
-            num_primals=len(x_examples),
+            num_params=len(state_dict),
+            num_primals=len(signature.leaves),
         )
 
     @torch.compiler.assume_constant_result
