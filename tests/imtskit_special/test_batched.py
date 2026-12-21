@@ -351,6 +351,25 @@ def test_factory_accepts_tied_weights(
     torch.testing.assert_close(apply(directions), expected(directions))
 
 
+@pytest.mark.parametrize(
+    ("make", "reference"),
+    [(make_jvp, batched_jvp_safe), (make_vjp, batched_vjp)],
+    ids=["make_jvp", "make_vjp"],
+)
+def test_factory_accepts_non_contiguous_inputs(
+    make: Callable[..., Callable[[Tensor], tuple[Tensor, Callable[..., Tensor]]]],
+    reference: Callable[..., tuple[Tensor, Callable[..., Tensor]]],
+) -> None:
+    r"""The trace records views for contiguous samples, so inputs must be copied."""
+    module = _Module(lambda z: z.flatten(-2).tanh().unflatten(-1, (3, 2)))
+    x, directions = torch.randn(4, 2, 3).mT, torch.randn(5, 4, 2, 3).mT
+
+    _, apply = make(module, event_ndim=2)(x)
+
+    _, expected = reference(module, x)
+    torch.testing.assert_close(apply(directions), expected(directions))
+
+
 @pytest.mark.parametrize("make", [make_jvp, make_vjp], ids=["make_jvp", "make_vjp"])
 def test_factory_rejects_plain_function(make: Callable[..., Any]) -> None:
     with pytest.raises(TypeError, match=r"nn\.Module"):
@@ -546,3 +565,18 @@ def test_factory_created_in_compiled_region_raises(make: Callable[..., Any]) -> 
 
     with pytest.raises(Exception, match="Create the factory outside"):
         compiled(torch.randn(3, 4))
+
+
+@pytest.mark.parametrize("make", [make_jvp, make_vjp], ids=["make_jvp", "make_vjp"])
+def test_factory_traces_tuple_in_compiled_region(make: Callable[..., Any]) -> None:
+    factory = make(_Module(_coupled))
+    x = (torch.randn(3, 4), torch.randn(3, 4))
+
+    def action(x: tuple[Tensor, Tensor]) -> Any:
+        _, apply = factory(x)
+        return apply(x)
+
+    torch.compiler.reset()
+    compiled = torch.compile(action, backend="eager", fullgraph=True)
+
+    torch.testing.assert_close(compiled(x), make(_Module(_coupled))(x)[1](x))

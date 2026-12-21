@@ -54,6 +54,7 @@ from torch.utils._pytree import (
     tree_flatten,
     tree_leaves,
     tree_map,
+    tree_structure,
     tree_unflatten,
 )
 
@@ -86,9 +87,14 @@ class _LeafSignature(NamedTuple):
 
 
 class _Signature(NamedTuple):
-    r"""What a trace fixes about the samples of the primal."""
+    r"""What a trace fixes about the samples of the primal.
 
-    is_tuple: bool
+    Attributes:
+        spec: The structure of the primal, a tensor or a tuple of tensors.
+        leaves: What the trace fixes about each tensor of a sample.
+    """
+
+    spec: TreeSpec
     leaves: tuple[_LeafSignature, ...]
 
 
@@ -263,6 +269,10 @@ class _TracedLinearization:
     parameters and buffers are graph inputs, read fresh on every call.
     """
 
+    # Both parts of the trace mapped over one batch axis, set by the first call.
+    prepare_batch: Callable[..., Any]
+    apply_batch: Callable[..., Any]
+
     def __init__(
         self,
         op: Callable[[Any], Any],
@@ -287,6 +297,7 @@ class _TracedLinearization:
         self.signature: _Signature | None = None
         self.split: _SplitTrace | None = None
 
+    @property
     def state_dict(self) -> dict[str, Tensor]:
         r"""The current parameters and buffers of the module, by name."""
         return dict(self.module.named_parameters()) | dict(self.module.named_buffers())
@@ -315,14 +326,15 @@ class _TracedLinearization:
         # explicitly, since PyTorch may change the default.
         with FakeTensorMode(allow_non_fake_inputs=False) as fake_mode:  # pyright: ignore[reportCallIssue]
             θ: dict[str, Tensor] = {
-                k: fake_mode.from_tensor(v) for k, v in self.state_dict().items()
+                k: fake_mode.from_tensor(v) for k, v in self.state_dict.items()
             }
-            x: Tree = tuple(
-                torch.empty(leaf.event_shape, dtype=leaf.dtype, device=leaf.device)
-                for leaf in signature.leaves
+            x: Tree = tree_unflatten(
+                [
+                    torch.empty(s.event_shape, dtype=s.dtype, device=s.device)
+                    for s in signature.leaves
+                ],
+                signature.spec,
             )
-            if not signature.is_tuple:
-                [x] = x
 
             try:
                 # Run the plain forward pass first, since AD can fail on captured
@@ -363,7 +375,7 @@ class _TracedLinearization:
                 "Create the factory outside `torch.compile`, for example in `__init__`."
             )
         signature = _Signature(
-            is_tuple=is_tuple,
+            spec=tree_structure(leaves if is_tuple else leaves[0]),
             leaves=tuple(
                 _LeafSignature(
                     event_shape=tuple(t.shape[t.ndim - self.event_ndim :]),
@@ -377,6 +389,20 @@ class _TracedLinearization:
             case None:
                 self.signature = signature
                 self.split = self.trace(signature)
+                # Values that depend only on the module state, like a weight matrix,
+                # are the same for every sample. Keep them unbatched, so the action
+                # applies them to all samples at once.
+                self.prepare_batch = vmap(
+                    self.split.prepare,
+                    in_dims=(None, 0),
+                    out_dims=(0, self.split.saved_dims),  # type: ignore
+                    randomness=self.randomness,
+                )
+                self.apply_batch = vmap(
+                    self.split.apply,
+                    in_dims=(self.split.saved_dims, 0),
+                    randomness=self.randomness,
+                )
             case _ if self.signature == signature:
                 pass
             case _:
@@ -398,40 +424,23 @@ class _TracedLinearization:
             "Expected one batch shape for all tensors"
         )
 
-        batch_shape = batch_shapes[0]
         self.ensure_traced(*leaves, is_tuple=isinstance(x, tuple))
 
-        assert self.split is not None
-        split = self.split
-        θ = self.state_dict()
+        batch_shape = batch_shapes[0]
         NUM = batch_shape.numel()
         NDIM = len(batch_shape)
 
         # Flatten the batch dimensions into one `vmap` axis. The trace has one
         # sample, so the per-sample slices must be contiguous like its examples.
-        # Values that depend only on the module state, like a weight matrix, are
-        # the same for every sample. Keep them unbatched, so the action applies
-        # them to all samples at once rather than sample by sample.
-        prepare = vmap(
-            split.prepare,
-            in_dims=(None, 0),
-            out_dims=(0, split.saved_dims),  # type: ignore
-            randomness=self.randomness,
-        )
         flat_x = tree_map(lambda t: t.reshape((NUM, *t.shape[NDIM:])).contiguous(), x)
-        flat_y, saved = prepare(θ, flat_x)
+        flat_y, saved = self.prepare_batch(self.state_dict, flat_x)
         y: Tree = tree_map(lambda t: t.reshape((*batch_shape, *t.shape[1:])), flat_y)
-        apply_batch = vmap(
-            split.apply,
-            in_dims=(split.saved_dims, 0),
-            randomness=self.randomness,
-        )
 
         def action(u: Tree, /) -> Tree:  # [*batch, *events] -> [*batch, *events]
             flat_u = tree_map(
                 lambda t: t.reshape((NUM, *t.shape[NDIM:])).contiguous(), u
             )
-            flat_du = apply_batch(saved, flat_u)
+            flat_du = self.apply_batch(saved, flat_u)
             return tree_map(lambda t: t.reshape((*batch_shape, *t.shape[1:])), flat_du)
 
         # Map over directions only. All of them share the saved values.
