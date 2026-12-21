@@ -219,7 +219,7 @@ format.rules.table-keys-order.enabled = false
 [tool.ruff]
 # XREF: https://docs.astral.sh/ruff/configuration/
 src = ["src/", "tests/", "pkg/"]
-exclude = ["third_party/", "experiments/"]
+exclude = ["third_party/", "experiments/", "pyproject.toml"]
 indent-width = 4
 line-length = 88
 target-version = "py315"
@@ -227,6 +227,7 @@ output-format = "concise"
 
 
 [tool.ruff.format]
+preview = true
 quote-style = "double"
 indent-style = "space"
 skip-magic-trailing-comma = false
