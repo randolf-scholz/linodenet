@@ -2,7 +2,7 @@ r"""Compare batched Jacobian actions at a fixed input.
 
 The operator is the square nonlinear residual `z + tanh(z @ A)`. The analytic
 baseline applies its Jacobian or transpose using matrix products and elementwise
-scaling. The correctness check uses a dense reference Jacobian outside timing.
+scaling. The correctness check uses the eager analytic action outside timing.
 
 ```sh
 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 uv run pytest -o addopts= \
@@ -49,16 +49,20 @@ class Residual(nn.Module):
     def forward(self, z: Tensor) -> Tensor:
         return z + (z @ self.matrix).tanh()
 
+    def analytic_action(self, x: Tensor, *, reverse: bool) -> Operator:
+        r"""Build a matrix-free Jacobian or transpose action at x."""
+        matrix = self.matrix
+        factor = (1 - (x @ matrix).tanh().square()).unsqueeze(-1)  # (batch, n, 1)
+        if reverse:
+            return lambda u: u + matrix @ (factor * u)
+        return lambda u: u + factor * (matrix.mT @ u)
+
     def expected(
         self, x: Tensor, directions: Sequence[Tensor], *, reverse: bool
     ) -> tuple[Tensor, ...]:
-        r"""Apply the dense Jacobian or its transpose to each direction batch."""
-        # J = I + diag(tanh'(x @ A)) Aᵀ, with shape (batch, n, n).
-        slope = 1 - (x @ self.matrix).tanh().square()
-        identity = torch.eye(x.shape[-1], dtype=x.dtype, device=x.device)
-        jacobian = identity + slope[..., None] * self.matrix.mT
-        reference = jacobian.mT if reverse else jacobian
-        return tuple(reference @ batch for batch in directions)
+        r"""Evaluate the analytic action eagerly for each direction batch."""
+        action = self.analytic_action(x, reverse=reverse)
+        return tuple(action(batch) for batch in directions)
 
 
 def linearize_vmap(op: Operator, x: Tensor) -> Operator:
@@ -114,25 +118,17 @@ def jvp_vjp_vmap(op: Operator, x: Tensor) -> Operator:
     return vmap(_jvp_vjp(op, x), -1, -1)
 
 
-def analytic_action(op: Residual, x: Tensor, *, reverse: bool) -> Operator:
-    matrix = op.matrix
-    factor = (1 - (x @ matrix).tanh().square()).unsqueeze(-1)  # (batch, n, 1)
-    if reverse:
-        return lambda u: u + matrix @ (factor * u)
-    return lambda u: u + factor * (matrix.mT @ u)
-
-
 FORWARD_IMPLEMENTATIONS: dict[str, Implementation] = {
     "double_vjp_vmap": double_vjp_vmap,
     "jvp_vmap": jvp_vmap,
     "vjp_vmap_vjp": vjp_vmap_vjp,
     "linearize_vmap": linearize_vmap,
-    "analytic": partial(analytic_action, reverse=False),
+    "analytic": partial(Residual.analytic_action, reverse=False),
 }
 REVERSE_IMPLEMENTATIONS: dict[str, Implementation] = {
     "vjp_vmap": vjp_vmap,
     "jvp_vjp_vmap": jvp_vjp_vmap,
-    "analytic": partial(analytic_action, reverse=True),
+    "analytic": partial(Residual.analytic_action, reverse=True),
 }
 
 
