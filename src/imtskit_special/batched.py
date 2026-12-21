@@ -401,15 +401,12 @@ class _TracedLinearization:
         )
 
         def action(u: Tree, /) -> Tree:  # [*batch, *events] -> [*batch, *events]
-            u_leaves: list[Tensor] = tree_leaves(u)
-            flat_u = [
+            flat_u: list[Tensor] = [
                 t.reshape((batch_numel, *t.shape[len(batch_shape) :])).contiguous()
-                for t in u_leaves
+                for t in tree_leaves(u)
             ]
-            return tree_map(
-                lambda t: t.reshape((*batch_shape, *t.shape[1:])),
-                apply_batch(*flat_u, *saved),
-            )
+            flat_du = apply_batch(*flat_u, *saved)
+            return tree_map(lambda t: t.reshape((*batch_shape, *t.shape[1:])), flat_du)
 
         # Map over directions only. All of them share the saved values.
         fn = _vectorize(action, y if self.reverse else x, randomness=self.randomness)
