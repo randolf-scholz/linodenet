@@ -22,10 +22,9 @@ callable inside `vmap`. `<op>_vmap` builds the callable first and maps its
 application. Since `jvp` returns tensors, `jvp_vmap` maps a wrapper that extracts
 the tangent. The double-VJP variants build a forward action by transposing the
 pullback. `vjp_vmap_vjp` batches the pullback before transposing it.
-`linearize` reimplements `torch.func.linearize` for a single tensor or tuple
-argument. It caches a split JVP trace, evaluates the output and the primal
-intermediates once per solve, and maps the tangent application over the
-direction axis.
+`make_jvp` uses a factory built once with the module. It traces a split JVP for
+one sample, evaluates the output and the primal intermediates once per solve,
+and maps the tangent application over the batch and direction axes.
 """
 
 from collections.abc import Callable
@@ -37,7 +36,7 @@ from pytest_benchmark.fixture import BenchmarkFixture
 from torch import Tensor, nn
 from torch.func import vmap
 
-from imtskit_special.batched import batched_linearize, make_batched_op
+from imtskit_special.batched import make_batched_op, make_jvp
 
 type Operator = Callable[[Tensor], Tensor]
 type Implementation = Callable[[Residual, Tensor], Operator]
@@ -57,6 +56,8 @@ class Residual(nn.Module):
         norm = torch.linalg.matrix_norm(matrix, ord=2)
         # Bound ‖J‖₂ by 1 + 1/512 to limit growth over 1024 float32 steps.
         self.register_buffer("matrix", matrix / (256 * norm).clamp_min(1))
+        # Built once, outside `torch.compile`; it traces on its first call.
+        self.jvp_factory = make_jvp(self)
 
     def forward(self, x: Tensor) -> Tensor:
         return x + self.scale * (x @ self.matrix).tanh()
@@ -99,8 +100,9 @@ def jvp_vmap(op: Operator, x: Tensor) -> Operator:
     return vmap(lambda direction: torch.func.jvp(op, (x,), (direction,))[1])
 
 
-def linearize_action(op: Operator, x: Tensor) -> Operator:
-    return batched_linearize(op, x)[1]
+def make_jvp_action(op: Residual, x: Tensor) -> Operator:
+    # The factory lives on the module, which acts on each row independently.
+    return op.jvp_factory(x)[1]
 
 
 def vjp_vmap_vjp(
@@ -217,8 +219,8 @@ def baseline_reverse(op: Operator, x: Tensor) -> Operator:
 @pytest.mark.parametrize(
     "compiled",
     [
-        pytest.param(False, id="eager"),
-        # pytest.param(True, id="compiled"),
+        # pytest.param(False, id="eager"),
+        pytest.param(True, id="compiled"),
     ],
 )
 @pytest.mark.parametrize(
@@ -235,7 +237,7 @@ class TestSuite:
         "jvp_vmap": jvp_vmap,
         "vjp_vmap_vjp": vjp_vmap_vjp,
         # "linearize_vmap": linearize_vmap,  # broken.
-        "prototype": linearize_action,
+        "make_jvp": make_jvp_action,
         "analytic": partial(Residual.analytic_action, reverse=False),
     }
     REVERSE_IMPLEMENTATIONS: dict[str, Implementation] = {

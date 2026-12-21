@@ -9,12 +9,12 @@ from torch import Tensor, nn
 from torch._dynamo.testing import CompileCounter
 
 from imtskit_special.batched import (
-    _LINEARIZE_TRACES,
     batched_jvp,
     batched_jvp_safe,
-    batched_linearize,
     batched_vjp,
     make_batched_op,
+    make_jvp,
+    make_vjp,
 )
 
 
@@ -64,7 +64,7 @@ def test_batched_jvp_accepts_scalar_direction() -> None:
 
 @pytest.mark.parametrize("dims", [(), (3,), (2, 3)])
 def test_batched_jvp_no_grad_semantics(dims: tuple[int, ...]) -> None:
-    def op(z: torch.Tensor) -> torch.Tensor:
+    def op(z: Tensor) -> Tensor:
         with torch.no_grad():
             return z.square().sum()
 
@@ -82,7 +82,7 @@ def test_batched_jvp_no_grad_semantics(dims: tuple[int, ...]) -> None:
 
 
 def test_single_direction_skips_vmap() -> None:
-    def op(z: torch.Tensor) -> torch.Tensor:
+    def op(z: Tensor) -> Tensor:
         return torch.rand_like(z) * z
 
     # The default randomness policy "error" rejects random operations under vmap.
@@ -109,7 +109,7 @@ def test_make_batched_op_rejects_invalid_mode() -> None:
 
 @pytest.mark.parametrize("dims", [(4,), (2, 2)])
 def test_make_batched_op_forwards_randomness(dims: tuple[int, ...]) -> None:
-    def op(z: torch.Tensor) -> torch.Tensor:
+    def op(z: Tensor) -> Tensor:
         return torch.rand_like(z) * z
 
     x = torch.ones(3)
@@ -118,6 +118,17 @@ def test_make_batched_op_forwards_randomness(dims: tuple[int, ...]) -> None:
     tangents = apply(torch.ones(*dims, 3)).reshape(4, 3)
 
     torch.testing.assert_close(tangents, tangents[:1].expand_as(tangents))
+
+
+class _Module(nn.Module):
+    r"""Wrap a function without state as a module, as the factories require."""
+
+    def __init__(self, fn: Callable[[Any], Any], /) -> None:
+        super().__init__()
+        self.fn = fn
+
+    def forward(self, x: Any, /) -> Any:
+        return self.fn(x)
 
 
 def _residual(z: Tensor) -> Tensor:
@@ -148,9 +159,10 @@ def _coupled_jacobian(
         (batched_vjp, True),
         (batched_jvp, False),
         (batched_jvp_safe, False),
-        (batched_linearize, False),
+        (lambda op, x: make_jvp(_Module(op))(x), False),
+        (lambda op, x: make_vjp(_Module(op))(x), True),
     ],
-    ids=["batched_vjp", "batched_jvp", "batched_jvp_safe", "batched_linearize"],
+    ids=["batched_vjp", "batched_jvp", "batched_jvp_safe", "make_jvp", "make_vjp"],
 )
 def test_tuple_state(
     factory: Callable[
@@ -225,44 +237,125 @@ def _constant(z: Tensor) -> Tensor:
 
 
 @pytest.mark.parametrize("dims", [(), (3,), (2, 3)])
+@pytest.mark.parametrize("batch", [(), (2,), (2, 3)])
 @pytest.mark.parametrize(
     "op",
     [_residual, _identity, _constant],
     ids=["residual", "identity", "constant"],
 )
-def test_batched_linearize_matches_jvp(
-    op: Callable[[Tensor], Tensor], dims: tuple[int, ...]
+@pytest.mark.parametrize(
+    ("make", "reference"),
+    [(make_jvp, batched_jvp_safe), (make_vjp, batched_vjp)],
+    ids=["make_jvp", "make_vjp"],
+)
+def test_factory_matches_reference(
+    make: Callable[..., Callable[[Tensor], tuple[Tensor, Callable[..., Tensor]]]],
+    reference: Callable[..., tuple[Tensor, Callable[..., Tensor]]],
+    op: Callable[[Tensor], Tensor],
+    batch: tuple[int, ...],
+    dims: tuple[int, ...],
 ) -> None:
-    x = torch.randn(2, 4)
-    directions = torch.randn(*dims, 2, 4)
+    x = torch.randn(*batch, 4)
+    directions = torch.randn(*dims, *batch, 4)
 
-    y, apply = batched_linearize(op, x)
-    expected_y, expected = batched_jvp_safe(op, x)
+    y, apply = make(_Module(op))(x)
+    expected_y, expected = reference(op, x)
 
     torch.testing.assert_close(y, expected_y)
     torch.testing.assert_close(apply(directions), expected(directions))
 
 
-def test_batched_linearize_reuses_trace() -> None:
-    def op(z: Tensor) -> Tensor:
-        return z * z.tanh()
+@pytest.mark.parametrize(
+    ("make", "reference"),
+    [(make_jvp, batched_jvp_safe), (make_vjp, batched_vjp)],
+    ids=["make_jvp", "make_vjp"],
+)
+def test_factory_reuses_trace_for_new_batches(
+    make: Callable[..., Any],
+    reference: Callable[..., tuple[Tensor, Callable[..., Tensor]]],
+) -> None:
+    module = nn.Sequential(nn.Linear(4, 4), nn.Tanh())
+    factory = make(module)
+    factory(torch.randn(2, 4))
+    traced = factory.apply
 
-    x, other = torch.randn(2, 4), torch.randn(2, 4)
-    directions = torch.randn(3, 2, 4)
+    # New batch shapes, including another number of batch dimensions.
+    for batch in ((5,), (2, 3), ()):
+        x, directions = torch.randn(*batch, 4), torch.randn(3, *batch, 4)
+        y, apply = factory(x)
+        expected_y, expected = reference(module, x)
+        torch.testing.assert_close(y, expected_y)
+        torch.testing.assert_close(apply(directions), expected(directions))
 
-    batched_linearize(op, x)
-    num_traces = len(_LINEARIZE_TRACES)
-    y, apply = batched_linearize(op, other)
-    expected_y, expected = batched_jvp_safe(op, other)
-
-    # A new point with the same metadata reuses the trace and only reruns preparation.
-    assert len(_LINEARIZE_TRACES) == num_traces
-    torch.testing.assert_close(y, expected_y)
-    torch.testing.assert_close(apply(directions), expected(directions))
+    assert factory.apply is traced
 
 
-def test_batched_linearize_rejects_wrong_structure() -> None:
-    _, apply = batched_linearize(_coupled, (torch.ones(4), torch.ones(4)))
+@pytest.mark.parametrize(
+    ("make", "reference"),
+    [(make_jvp, batched_jvp_safe), (make_vjp, batched_vjp)],
+    ids=["make_jvp", "make_vjp"],
+)
+def test_factory_tracks_parameters(
+    make: Callable[..., Callable[[Tensor], tuple[Tensor, Callable[..., Tensor]]]],
+    reference: Callable[..., tuple[Tensor, Callable[..., Tensor]]],
+) -> None:
+    layer = nn.Linear(4, 4)
+    module = nn.Sequential(layer, nn.Tanh())
+    factory = make(module)
+    x, directions = torch.randn(5, 4), torch.randn(3, 5, 4)
+    factory(x)
+
+    # In-place updates of the parameters are seen by the next linearization.
+    with torch.no_grad():
+        layer.weight.mul_(0.5)
+    _, apply = factory(x)
+    apply(directions).square().sum().backward()
+    grad = layer.weight.grad
+    assert grad is not None
+    module.zero_grad()
+    _, expected = reference(module, x)
+    expected(directions).square().sum().backward()
+
+    torch.testing.assert_close(grad, layer.weight.grad)
+
+
+@pytest.mark.parametrize("make", [make_jvp, make_vjp], ids=["make_jvp", "make_vjp"])
+def test_factory_accepts_bound_method(make: Callable[..., Any]) -> None:
+    layer = nn.Linear(4, 4)
+    x = torch.randn(5, 4)
+
+    y, _ = make(layer.forward)(x)
+
+    torch.testing.assert_close(y, layer(x))
+
+
+@pytest.mark.parametrize("make", [make_jvp, make_vjp], ids=["make_jvp", "make_vjp"])
+def test_factory_rejects_plain_function(make: Callable[..., Any]) -> None:
+    with pytest.raises(TypeError, match=r"nn\.Module"):
+        make(_residual)
+
+
+@pytest.mark.parametrize("make", [make_jvp, make_vjp], ids=["make_jvp", "make_vjp"])
+def test_factory_rejects_captured_tensor(make: Callable[..., Any]) -> None:
+    weight = torch.randn(4, 4)
+    factory = make(_Module(lambda z: z @ weight))
+
+    with pytest.raises(TypeError, match="neither parameters nor buffers"):
+        factory(torch.randn(5, 4))
+
+
+@pytest.mark.parametrize("make", [make_jvp, make_vjp], ids=["make_jvp", "make_vjp"])
+def test_factory_rejects_new_event_shape(make: Callable[..., Any]) -> None:
+    factory = make(_Module(_residual))
+    factory(torch.randn(5, 4))
+
+    with pytest.raises(ValueError, match="Only the leading batch sizes may change"):
+        factory(torch.randn(5, 3))
+
+
+@pytest.mark.parametrize("make", [make_jvp, make_vjp], ids=["make_jvp", "make_vjp"])
+def test_factory_rejects_wrong_structure(make: Callable[..., Any]) -> None:
+    _, apply = make(_Module(_coupled))((torch.ones(4), torch.ones(4)))
 
     wrong: Any = torch.ones(2, 4)
 
@@ -311,8 +404,8 @@ def test_make_batched_op_runtime_mode_types() -> None:
 )
 @pytest.mark.parametrize(
     "factory",
-    [batched_vjp, batched_jvp, batched_jvp_safe, batched_linearize],
-    ids=["batched_vjp", "batched_jvp", "batched_jvp_safe", "batched_linearize"],
+    [batched_vjp, batched_jvp, batched_jvp_safe],
+    ids=["batched_vjp", "batched_jvp", "batched_jvp_safe"],
 )
 def test_dynamic_directions_compile_once(
     factory: Callable[..., tuple[object, Callable[..., object]]],
@@ -353,17 +446,6 @@ def test_dynamic_directions_compile_once(
                 strict=True,
             ),
         ),
-        pytest.param(
-            batched_linearize,
-            id="batched_linearize",
-            marks=pytest.mark.xfail(
-                reason=(
-                    "make_fx traces with concrete shapes and the trace cache keys on"
-                    " them, so each new batch size retraces and recompiles."
-                ),
-                strict=True,
-            ),
-        ),
     ],
 )
 def test_new_primal_batch_compiles_once(
@@ -389,3 +471,56 @@ def test_new_primal_batch_compiles_once(
         torch.testing.assert_close(compiled(x), action(x))
 
     assert counter.frame_count == 1, f"Recompiled: {counter.frame_count=}"
+
+
+@pytest.mark.parametrize("loop", [False, True], ids=["plain", "while_loop"])
+@pytest.mark.parametrize("make", [make_jvp, make_vjp], ids=["make_jvp", "make_vjp"])
+def test_factory_new_primal_batch_compiles_once(
+    make: Callable[..., Callable[[Tensor], tuple[Tensor, Callable[..., Tensor]]]],
+    loop: bool,
+) -> None:
+    r"""A fresh batch of primals must not recompile, also inside `torch.while_loop`.
+
+    This mirrors the fixed-point solve of a residual flow, which iterates
+    $u ← g + J(x)ᵀu$ for each new batch. The factory is created once, outside the
+    compiled region. Batch sizes avoid one, which `torch.compile` always
+    specializes.
+    """
+    factory = make(nn.Sequential(nn.Linear(4, 4), nn.Tanh()))
+
+    def action(x: Tensor) -> Tensor:
+        _, apply = factory(x)
+        g = torch.ones_like(x)
+        if not loop:
+            return apply(g.expand(8, *x.shape))
+        _, u = torch.while_loop(
+            lambda i, _: i < 5,
+            lambda i, u: (i + 1, g + 0.5 * apply(u)),
+            (torch.tensor(0), g),
+        )
+        return u
+
+    torch.compiler.reset()
+    counter = CompileCounter()
+    compiled = torch.compile(action, backend=counter, fullgraph=True, dynamic=True)
+
+    for batch_size in (3, 5, 9):
+        x = torch.randn(batch_size, 4)
+        torch.testing.assert_close(compiled(x), action(x))
+
+    assert counter.frame_count == 1, f"Recompiled: {counter.frame_count=}"
+
+
+@pytest.mark.parametrize("make", [make_jvp, make_vjp], ids=["make_jvp", "make_vjp"])
+def test_factory_created_in_compiled_region_raises(make: Callable[..., Any]) -> None:
+    module = nn.Sequential(nn.Linear(4, 4), nn.Tanh())
+
+    def action(x: Tensor) -> Tensor:
+        _, apply = make(module)(x)
+        return apply(x)
+
+    torch.compiler.reset()
+    compiled = torch.compile(action, backend="eager", fullgraph=True)
+
+    with pytest.raises(Exception, match="Create the factory outside"):
+        compiled(torch.randn(3, 4))
