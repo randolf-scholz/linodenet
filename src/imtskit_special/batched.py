@@ -313,33 +313,30 @@ class _TracedLinearization:
         # runs on fake tensors of one strict mode with static shapes. The mode
         # rejects tensors that `op` captures from elsewhere; disallow them
         # explicitly, since PyTorch may change the default.
-        fake_mode = FakeTensorMode(allow_non_fake_inputs=False)  # pyright: ignore[reportCallIssue]
-        θ: dict[str, Tensor] = {
-            k: fake_mode.from_tensor(v) for k, v in self.state_dict().items()
-        }
-        with fake_mode:
+        with FakeTensorMode(allow_non_fake_inputs=False) as fake_mode:  # pyright: ignore[reportCallIssue]
+            θ: dict[str, Tensor] = {
+                k: fake_mode.from_tensor(v) for k, v in self.state_dict().items()
+            }
             x: Tree = tuple(
                 torch.empty(leaf.event_shape, dtype=leaf.dtype, device=leaf.device)
                 for leaf in signature.leaves
             )
-        if not signature.is_tuple:
-            [x] = x
+            if not signature.is_tuple:
+                [x] = x
 
-        try:
-            # Run the plain forward pass first, since AD can fail on captured
-            # tensors less clearly.
-            with fake_mode:
+            try:
+                # Run the plain forward pass first, since AD can fail on captured
+                # tensors less clearly.
                 y = self.forward(θ, x)
-        except AssertionError as e:
-            if "FakeTensor" not in str(e):
-                raise
-            raise TypeError(
-                "The operator captures tensors that are neither parameters nor"
-                " buffers of its module; register them on the module instead."
-            ) from e
-
-        with fake_mode:
-            u_example = tree_map(torch.empty_like, y if self.reverse else x)
+            except AssertionError as e:
+                if "FakeTensor" not in str(e):
+                    raise
+                raise TypeError(
+                    "The operator captures tensors that are neither parameters nor"
+                    " buffers of its module; register them on the module instead."
+                ) from e
+            else:
+                u_example = tree_map(torch.empty_like, y if self.reverse else x)
 
         traced = _fake_trace(self.linearize, θ, x, u_example)
         return _SplitTrace.from_graph(
