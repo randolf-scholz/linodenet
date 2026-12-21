@@ -47,7 +47,8 @@ Project conventions for automated agents contributing to `imtskit`.
 
 ## Typing
 
-- Type checking use `pyright` and `pyrefly`.
+- The default type checker is `pyrefly`; `ty` serves as a second opinion. When they disagree, `pyrefly` is the
+  reference.
 - Use builtin generics and PEP 604 unions (`list[int]`, `T | U`).
 - Use `T | None` wherever `None` is accepted; do not use `typing.Optional`.
 - Document what `None` means when its interpretation is not obvious.
@@ -70,7 +71,7 @@ Project conventions for automated agents contributing to `imtskit`.
 ## Running tests, formatting, and linting
 
 - use `uv run <tool>` for all project-local Python commands, including `python`, `pytest`, `ruff`, `pyrefly`, and
-  `pyright`.
+  `ty`.
 - Skip benchmark tests. Always run tests with a timeout like so:
   `timeout 30s uv run pytest <tests>`
 

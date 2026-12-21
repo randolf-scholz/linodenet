@@ -113,13 +113,15 @@ The main tools can also be run individually:
 
 | Tool    | Purpose                                   | Command                     |
 |---------|-------------------------------------------|-----------------------------|
-| Pyrefly | Reference type checker                    | `pyrefly check src/ tests/` |
+| Pyrefly | Default type checker                      | `pyrefly check src/ tests/` |
+| ty      | Second-opinion type checker               | `ty check src/ tests/`      |
 | Ruff    | Python linting and import checks          | `ruff check src/ tests/`    |
 | Ruff    | Python formatting                         | `ruff format src/ tests/`   |
 | Tach    | Module dependency and architecture checks | `tach check`                |
 
-Pyrefly is the reference for typing decisions. Pyright is also configured and
-runs through the hooks; it can be invoked with `uv run pyright`.
+Pyrefly is the default type checker and the reference for typing decisions.
+`ty` serves as a second opinion; when the two disagree, follow Pyrefly. Run both
+together with the rest of the linters via `just lint`.
 
 Ruff's rules and formatting settings are defined in `pyproject.toml`. To check
 formatting without changing files, run `uv run ruff format --check src/ tests/`.
