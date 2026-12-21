@@ -14,32 +14,22 @@ from imtskit_special.batched import (
 )
 
 
-@pytest.mark.parametrize(
-    ("dim", "shape"),
-    [(None, (2, 3, 5)), ((), (3, 2)), (5, (2, 3, 5)), ((2, 5), (2, 3, 2, 5))],
-)
-def test_batched_vjp_rejects_wrong_cotangent_shape(
-    dim: tuple[int, ...] | int | None, shape: tuple[int, ...]
-) -> None:
-    _, apply = batched_vjp(torch.square, torch.ones(2, 3), dim=dim)
+@pytest.mark.parametrize("shape", [(2, 3, 5), (3, 2), (3,)])
+def test_batched_vjp_rejects_wrong_cotangent_shape(shape: tuple[int, ...]) -> None:
+    _, apply = batched_vjp(torch.square, torch.ones(2, 3))
 
     with pytest.raises(AssertionError, match="Expected shape"):
         apply(torch.ones(shape))
 
 
-@pytest.mark.parametrize(
-    ("dim", "dims"),
-    [(None, ()), (None, (2, 3)), ((), ()), (3, (3,)), ((3,), (3,)), ((2, 3), (2, 3))],
-)
-def test_batched_vjp_preserves_cotangent_shape(
-    dim: tuple[int, ...] | int | None, dims: tuple[int, ...]
-) -> None:
+@pytest.mark.parametrize("dims", [(), (3,), (2, 3)])
+def test_batched_vjp_preserves_cotangent_shape(dims: tuple[int, ...]) -> None:
     matrix = torch.arange(6.0).reshape(2, 3)
     x = torch.tensor([2.0, 3.0])
     shape = torch.Size((*dims, 3))
     cotangents = torch.arange(shape.numel(), dtype=x.dtype).reshape(shape)
 
-    y, apply = make_batched_op(lambda z: z @ matrix, x, mode="reverse", dim=dim)
+    y, apply = make_batched_op(lambda z: z @ matrix, x, mode="reverse")
 
     torch.testing.assert_close(y, x @ matrix)
     torch.testing.assert_close(
@@ -47,20 +37,15 @@ def test_batched_vjp_preserves_cotangent_shape(
     )
 
 
-@pytest.mark.parametrize(
-    ("dim", "direction_shape"),
-    [(None, (2, 3, 5)), ((), (3, 2)), (5, (2, 3, 5)), ((2, 5), (2, 3, 2, 5))],
-)
+@pytest.mark.parametrize("direction_shape", [(2, 3, 5), (3, 2), (3,)])
 @pytest.mark.parametrize("safe", [False, True], ids=["double-vjp", "forward-ad"])
 def test_batched_jvp_rejects_wrong_direction_shape(
-    dim: tuple[int, ...] | int | None,
-    direction_shape: tuple[int, ...],
-    safe: bool,
+    direction_shape: tuple[int, ...], safe: bool
 ) -> None:
     factory = batched_jvp_safe if safe else batched_jvp
-    _, apply = factory(torch.square, torch.ones(2, 3), dim=dim)
+    _, apply = factory(torch.square, torch.ones(2, 3))
 
-    with pytest.raises(AssertionError, match="Expected"):
+    with pytest.raises(AssertionError, match="Expected shape"):
         apply(torch.ones(direction_shape))
 
 
@@ -73,13 +58,8 @@ def test_batched_jvp_accepts_scalar_direction() -> None:
     torch.testing.assert_close(apply(directions), 4 * directions)
 
 
-@pytest.mark.parametrize(
-    ("dim", "dims"),
-    [(None, ()), (None, (2, 3)), ((), ()), (3, (3,)), ((3,), (3,)), ((2, 3), (2, 3))],
-)
-def test_batched_jvp_no_grad_semantics(
-    dim: tuple[int, ...] | int | None, dims: tuple[int, ...]
-) -> None:
+@pytest.mark.parametrize("dims", [(), (3,), (2, 3)])
+def test_batched_jvp_no_grad_semantics(dims: tuple[int, ...]) -> None:
     def op(z: torch.Tensor) -> torch.Tensor:
         with torch.no_grad():
             return z.square().sum()
@@ -88,8 +68,8 @@ def test_batched_jvp_no_grad_semantics(
     shape = torch.Size((*dims, 2))
     directions = torch.arange(shape.numel(), dtype=x.dtype).reshape(shape)
 
-    y, apply_safe = batched_jvp_safe(op, x, dim=dim)
-    _, apply = batched_jvp(op, x, dim=dim)
+    y, apply_safe = batched_jvp_safe(op, x)
+    _, apply = batched_jvp(op, x)
     actual = apply_safe(directions)
 
     torch.testing.assert_close(y, torch.tensor(13.0))
@@ -97,27 +77,41 @@ def test_batched_jvp_no_grad_semantics(
     torch.testing.assert_close(apply(directions), torch.zeros_like(actual))
 
 
-@pytest.mark.parametrize("safe", [False, True])
-def test_make_batched_op_forwards_dim(safe: bool) -> None:
-    _, apply = make_batched_op(
-        torch.square, torch.ones(2), mode="forward", safe=safe, dim=3
-    )
+def test_single_direction_skips_vmap() -> None:
+    def op(z: torch.Tensor) -> torch.Tensor:
+        return torch.rand_like(z) * z
+
+    # The default randomness policy "error" rejects random operations under vmap.
+    _, apply = batched_jvp_safe(op, torch.ones(3))
+
+    assert apply(torch.ones(3)).shape == (3,)
+    with pytest.raises(RuntimeError, match="randomness"):
+        apply(torch.ones(2, 3))
+
+
+@pytest.mark.parametrize(
+    ("mode", "safe"), [("forward", True), ("forward", False), ("reverse", True)]
+)
+def test_make_batched_op_dispatches_mode(mode: str, safe: bool) -> None:
+    _, apply = make_batched_op(torch.square, torch.ones(2), mode=mode, safe=safe)
 
     torch.testing.assert_close(apply(torch.ones(3, 2)), torch.full((3, 2), 2.0))
-    with pytest.raises(AssertionError, match="Expected shape"):
-        apply(torch.ones(4, 2))
 
 
-@pytest.mark.parametrize("dim", [None, 4, (2, 2)])
-def test_make_batched_op_forwards_randomness(dim: tuple[int, ...] | int | None) -> None:
+def test_make_batched_op_rejects_invalid_mode() -> None:
+    with pytest.raises(ValueError, match="invalid mode"):
+        make_batched_op(torch.square, torch.ones(2), mode="sideways")
+
+
+@pytest.mark.parametrize("dims", [(4,), (2, 2)])
+def test_make_batched_op_forwards_randomness(dims: tuple[int, ...]) -> None:
     def op(z: torch.Tensor) -> torch.Tensor:
         return torch.rand_like(z) * z
 
     x = torch.ones(3)
-    _, apply = make_batched_op(op, x, mode="forward", dim=dim, randomness="same")
-    directions = torch.ones(2, 2, 3) if isinstance(dim, tuple) else torch.ones(4, 3)
+    _, apply = make_batched_op(op, x, mode="forward", randomness="same")
 
-    tangents = apply(directions).reshape(4, 3)
+    tangents = apply(torch.ones(*dims, 3)).reshape(4, 3)
 
     torch.testing.assert_close(tangents, tangents[:1].expand_as(tangents))
 
@@ -145,14 +139,14 @@ def test_make_batched_op_forwards_randomness(dim: tuple[int, ...] | int | None) 
     [batched_vjp, batched_jvp, batched_jvp_safe],
     ids=["batched_vjp", "batched_jvp", "batched_jvp_safe"],
 )
-def test_dynamic_dim_compiles_once(
+def test_dynamic_directions_compile_once(
     factory: Callable[..., tuple[torch.Tensor, Callable[[torch.Tensor], torch.Tensor]]],
     direction_shapes: list[tuple[int, ...]],
 ) -> None:
     x = torch.randn(2, 4)
 
     def action(directions: torch.Tensor) -> torch.Tensor:
-        _, apply = factory(lambda z: z + z.tanh(), x, dim=None)
+        _, apply = factory(lambda z: z + z.tanh(), x)
         return apply(directions)
 
     torch.compiler.reset()

@@ -269,10 +269,10 @@ class OrthSampler(nn.Module):
 
 
 def _make_column_batched_op(
-    op: Fn[[Tensor], Tensor], x: Tensor, /, *, mode: str, dim: int | None = None
+    op: Fn[[Tensor], Tensor], x: Tensor, /, *, mode: str
 ) -> tuple[Tensor, Fn[[Tensor], Tensor]]:
     r"""Adapt a leading-direction Jacobian action to probe matrices."""
-    y, apply = make_batched_op(op, x, mode=mode, dim=dim)
+    y, apply = make_batched_op(op, x, mode=mode)
 
     def apply_columns(probes: Tensor, /) -> Tensor:
         return apply(probes.movedim(-1, 0)).movedim(0, -1)
@@ -293,12 +293,12 @@ def _apply_batched_op(
         )
         y, g, *_ = batched_fn(probes)
         return y, g
-    y, apply = _make_column_batched_op(op, x, mode=mode, dim=probes.shape[-1])
+    y, apply = _make_column_batched_op(op, x, mode=mode)
     return y, apply(probes)
 
 
 def _make_reusable_batched_op(
-    op: Fn[[Tensor], Tensor], x: Tensor, /, *, mode: str, dim: int | None = None
+    op: Fn[[Tensor], Tensor], x: Tensor, /, *, mode: str
 ) -> Fn[[Tensor], Tensor]:
     r"""Construct an action for repeated batches against a fixed Jacobian.
 
@@ -310,7 +310,7 @@ def _make_reusable_batched_op(
         return vmap(jvp_fn, -1, -1)
     if mode == "forward":
         return vmap(lambda probe: jvp(op, (x,), (probe,))[1], -1, -1)
-    _, apply = _make_column_batched_op(op, x, mode=mode, dim=dim)
+    _, apply = _make_column_batched_op(op, x, mode=mode)
     return apply
 
 
@@ -490,8 +490,7 @@ def hutchpp_estimator(
     samples = sampler(x.shape, num_samples, device=x.device, dtype=x.dtype)
     residual_samples = sampler(x.shape, num_samples, device=x.device, dtype=x.dtype)
 
-    dim = samples.shape[-1] if samples.shape[-1] <= x.shape[-1] else None
-    batched_op = _make_reusable_batched_op(op, x, mode=mode, dim=dim)
+    batched_op = _make_reusable_batched_op(op, x, mode=mode)
     sketch = batched_op(samples)
     q, _ = qr(sketch, mode="reduced")  # (...dr)
 
@@ -577,7 +576,7 @@ def xtrace_estimator(
     num_samples = num_matvecs // 2
     k = min(N, num_samples)
 
-    batched_op = _make_reusable_batched_op(op, x, mode=mode, dim=k)
+    batched_op = _make_reusable_batched_op(op, x, mode=mode)
     samples = sampler(x.shape, k, device=x.device, dtype=x.dtype)
     Y = batched_op(samples)  # (...dk)
     Q, R = qr(Y, mode="reduced")  # (...dk), (...kk)
@@ -634,7 +633,7 @@ def xtrace_estimator_matlab(
 
     samples = sampler(x.shape, num_matvecs // 2, dtype=x.dtype, device=x.device)
     *_, d, m = samples.shape
-    batched_op = _make_reusable_batched_op(op, x, mode=mode, dim=m)
+    batched_op = _make_reusable_batched_op(op, x, mode=mode)
 
     # MATLAB: Om = sqrt(N) * cnormc(randn(N, m))
     # Here we reuse the provided probes as the m columns of Ω.
@@ -880,9 +879,7 @@ class HutchinsonEstimator(TraceEstimator):
                 estimates = vecdot(probes, actions, dim=-2)
 
             case "reverse":
-                _, apply = _make_column_batched_op(
-                    op, x, mode="reverse", dim=self.num_samples
-                )
+                _, apply = _make_column_batched_op(op, x, mode="reverse")
                 actions = apply(probes)
                 # vecdot conjugates its first argument.
                 estimates = vecdot(actions, probes, dim=-2)
@@ -922,9 +919,7 @@ class HutchinsonEstimator(TraceEstimator):
 
             case "reverse":
                 # use x ↦ Aᵀx only
-                _, batched_vjp_fn = _make_column_batched_op(
-                    op, x, mode="reverse", dim=left_samples.shape[-1]
-                )
+                _, batched_vjp_fn = _make_column_batched_op(op, x, mode="reverse")
 
                 for _ in range(max_power):
                     left_samples = batched_vjp_fn(left_samples)
@@ -934,9 +929,7 @@ class HutchinsonEstimator(TraceEstimator):
                 # alternate between Ax and Aᵀx, which is good for forward sensitivity.
                 # as it grows exponentially in the number of matvecs.
                 batched_jvp_fn = _make_reusable_batched_op(op, x, mode="forward")
-                _, batched_vjp_fn = _make_column_batched_op(
-                    op, x, mode="reverse", dim=self.num_samples
-                )
+                _, batched_vjp_fn = _make_column_batched_op(op, x, mode="reverse")
 
                 power = 0
                 while power < max_power:
@@ -1056,7 +1049,6 @@ class HutchPP_Estimator(TraceEstimator):
             device=x.device,
             dtype=x.dtype,
         )
-        dim = samples.shape[-1] if samples.shape[-1] <= x.shape[-1] else None
 
         match self.mode:
             case "forward":
@@ -1080,9 +1072,7 @@ class HutchPP_Estimator(TraceEstimator):
                     yield low_rank + residual
 
             case "reverse":
-                _, batched_vjp_fn = _make_column_batched_op(
-                    op, x, mode="reverse", dim=dim
-                )
+                _, batched_vjp_fn = _make_column_batched_op(op, x, mode="reverse")
                 sketch = batched_vjp_fn(samples)
                 Q, _ = qr(sketch, mode="reduced")  # (...dr)
 

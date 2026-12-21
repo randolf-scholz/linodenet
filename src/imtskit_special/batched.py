@@ -1,6 +1,6 @@
 r"""Operator batching utilities with leading direction axes."""
 
-__all__ = ["batched_vjp", "batched_jvp", "batched_jvp_safe"]
+__all__ = ["batched_vjp", "batched_jvp", "batched_jvp_safe", "make_batched_op"]
 
 
 from collections.abc import Callable
@@ -14,11 +14,39 @@ type Operator = Callable[[Tensor], Tensor]
 type Randomness = Literal["error", "same", "different"]
 
 
+def _over_leading_axes(
+    fn: Operator,  # [*in_shape] -> [*out_shape]
+    /,
+    in_shape: torch.Size,
+    out_shape: torch.Size,
+    *,
+    randomness: Randomness,
+) -> Operator:  # [*us, *in_shape] -> [*us, *out_shape]
+    r"""Map `fn` over any number of leading direction axes.
+
+    The leading axes are flattened into a single `vmap` axis. Without leading
+    axes, `fn` is called directly, so a single direction needs no `vmap`
+    support. Under `torch.compile`, each number of leading axes compiles
+    separately, while their sizes can stay dynamic.
+    """
+    batched = vmap(fn, randomness=randomness)
+
+    def apply(u: Tensor, /) -> Tensor:
+        split = u.ndim - len(in_shape)
+        assert u.shape[split:] == in_shape, f"Expected shape (..., *{tuple(in_shape)})"
+        if split == 0:
+            return fn(u)
+        head = u.shape[:split]
+        result = batched(u.reshape((head.numel(), *in_shape)))
+        return result.reshape((*head, *out_shape))
+
+    return apply
+
+
 def batched_vjp(
     op: Operator,  # [..., *xs] -> [..., *ys]
     x: Tensor,  # [..., *xs]
     /,
-    dim: tuple[int, ...] | int | None = None,  # *us
     *,
     randomness: Randomness = "error",
 ) -> tuple[Tensor, Operator]:  # [..., *ys], [*us, ..., *ys] -> [*us, ..., *xs]
@@ -27,64 +55,21 @@ def batched_vjp(
     Args:
         op: The operator to differentiate.
         x: The input to the operator.
-        dim: The leading cotangent shape. `None` infers it from each input.
-            An integer specifies one leading dimension, and `()` specifies
-            a single cotangent with shape `y.shape`.
         randomness: The `vmap` policy for PyTorch random operations in the
             batched pullback.
 
     Returns:
         y: The output of the operator.
-        fn: The VJP operator. It maps `(*direction_shape, *y.shape)` to
-            `(*direction_shape, *x.shape)`.
+        fn: The VJP operator. It maps `(*us, *y.shape)` to `(*us, *x.shape)`
+            for any leading direction shape `us`, including `()`.
     """
     y, vjp_fn, *_ = vjp(op, x)
-
-    def pullback(u: Tensor, /) -> Tensor:
-        return vjp_fn(u)[0]
-
-    match dim:
-        case None:
-            batched = vmap(pullback, randomness=randomness)
-
-            def dynamic(u: Tensor, /) -> Tensor:
-                split = u.ndim - y.ndim
-                assert u.shape[split:] == y.shape, "Expected shape (..., *ys)"
-                original_shape = u.shape[:split]
-                flattened = u.reshape((original_shape.numel(), *y.shape))
-                result = batched(flattened)
-                return result.reshape((*original_shape, *x.shape))
-
-            return y, dynamic
-
-        case []:
-
-            def specialized_0(u: Tensor, /) -> Tensor:
-                assert u.shape == y.shape, "Expected shape (*y.shape,)"
-                return pullback(u)
-
-            return y, specialized_0
-
-        case [d] | int(d):
-            batched = vmap(pullback, randomness=randomness)
-
-            def specialized_1(u: Tensor, /) -> Tensor:
-                assert u.shape == (d, *y.shape), "Expected shape (d, *ys)"
-                return batched(u)
-
-            return y, specialized_1
-
-        case _:
-            batched = vmap(pullback, randomness=randomness)
-            dims = torch.Size(dim)
-            size = dims.numel()
-
-            def specialized_n(u: Tensor, /) -> Tensor:
-                assert u.shape == (*dims, *y.shape), "Expected shape (*us, *ys)"
-                result = batched(u.reshape((size, *y.shape)))
-                return result.reshape((*dims, *x.shape))
-
-            return y, specialized_n
+    return y, _over_leading_axes(
+        lambda v: vjp_fn(v)[0],
+        in_shape=y.shape,
+        out_shape=x.shape,
+        randomness=randomness,
+    )
 
 
 def batched_jvp(
@@ -92,7 +77,6 @@ def batched_jvp(
     x: Tensor,  # [..., *xs]
     /,
     *,
-    dim: tuple[int, ...] | int | None = None,  # *us
     randomness: Randomness = "error",
 ) -> tuple[Tensor, Operator]:  # [..., *ys], [*us, ..., *xs] -> [*us, ..., *ys]
     r"""Construct a reusable batched JVP operator $Uₖ ↦ J(x)Uₖ$.
@@ -100,16 +84,13 @@ def batched_jvp(
     Args:
         op: The operator to differentiate.
         x: The input to the operator.
-        dim: The leading direction shape. `None` infers it from each input.
-            An integer specifies one leading dimension, and `()` specifies
-            a single direction with shape `x.shape`.
         randomness: The `vmap` policy for PyTorch random operations in the
             batched derivative calculation.
 
     Returns:
         y: The output of the operator.
-        fn: The JVP operator. It maps `(*direction_shape, *x.shape)` to
-            `(*direction_shape, *y.shape)`.
+        fn: The JVP operator. It maps `(*us, *x.shape)` to `(*us, *y.shape)`
+            for any leading direction shape `us`, including `()`.
 
     Notes:
         This function differentiates the reverse-mode pullback with respect to
@@ -128,72 +109,17 @@ def batched_jvp(
 
     $$ \vjp(P, 0)(u) = (𝐃P(0))ᵀu = (Jᵀ)ᵀu = Ju $$
 
-    For multiple directions, flatten the leading direction axes into one
-    batch axis. Writing the directions as columns for the derivation, the
-    batched pullback $P_{\mathrm{batch}}(V) = JᵀV$ acts independently on
-    each column. Its adjoint applies $J$ to each column of $U$, since the
-    Frobenius inner product sums the columnwise inner products:
-
-    $$ ⟨JᵀV，U⟩_F = ∑ₖ ⟨Jᵀvₖ，uₖ⟩ = ⟨V，JU⟩_F $$
-
-    Thus `vmap` can batch the pullback before the second VJP when the
-    direction shape is known, or batch the resulting pushforward when the
-    shape is inferred at application time.
+    For multiple directions, the leading direction axes are flattened into
+    one batch axis and `vmap` maps this pushforward over it.
     """
     y, pullback, *_ = vjp(op, x)
-
-    def backward(v: Tensor, /) -> Tensor:  # [..., *ys] -> [..., *xs]
-        return pullback(v)[0]
-
-    match dim:
-        case None:
-            _, pushforward, *_ = vjp(backward, torch.zeros_like(y))
-            apply = vmap(lambda u: pushforward(u)[0], randomness=randomness)
-
-            def dynamic(u: Tensor, /) -> Tensor:
-                split = u.ndim - x.ndim
-                assert u.shape[split:] == x.shape, "Expected shape (..., *xs)"
-                original_shape = u.shape[:split]
-                flattened = u.reshape((original_shape.numel(), *x.shape))
-                result = apply(flattened)
-                return result.reshape((*original_shape, *y.shape))
-
-            return y, dynamic
-
-        case []:
-            _, pushforward, *_ = vjp(backward, torch.zeros_like(y))
-
-            # [..., *xs] ->  [..., *ys]
-            def specialized_0(u: Tensor, /) -> Tensor:
-                assert u.shape == x.shape, "Expected shape (*x.shape,)"
-                return pushforward(u)[0]
-
-            return y, specialized_0
-
-        case [d] | int(d):
-            batched_backward = vmap(backward, randomness=randomness)
-            _, pushforward, *_ = vjp(batched_backward, y.new_zeros((d, *y.shape)))
-
-            def specialized_1(u: Tensor, /) -> Tensor:
-                assert u.shape == (d, *x.shape), "Expected shape (d, *xs)"
-                return pushforward(u)[0]
-
-            return y, specialized_1
-
-        case _:
-            batched_backward = vmap(backward, randomness=randomness)
-            dims = torch.Size(dim)
-            size = dims.numel()
-
-            _, pushforward, *_ = vjp(batched_backward, y.new_zeros((size, *y.shape)))
-
-            def specialized_n(u: Tensor, /) -> Tensor:
-                assert u.shape == (*dims, *x.shape), "Expected shape (*us, *xs)"
-                flattened = u.reshape((size, *x.shape))
-                result = pushforward(flattened)[0]
-                return result.reshape((*dims, *y.shape))
-
-            return y, specialized_n
+    _, pushforward, *_ = vjp(lambda v: pullback(v)[0], torch.zeros_like(y))
+    return y, _over_leading_axes(
+        lambda u: pushforward(u)[0],
+        in_shape=x.shape,
+        out_shape=y.shape,
+        randomness=randomness,
+    )
 
 
 def batched_jvp_safe(
@@ -201,7 +127,6 @@ def batched_jvp_safe(
     x: Tensor,  # [..., *xs]
     /,
     *,
-    dim: tuple[int, ...] | int | None = None,  # *us
     randomness: Randomness = "error",
 ) -> tuple[Tensor, Operator]:  # [..., *ys], [*us, ..., *xs] -> [*us, ..., *ys]
     r"""Construct a reusable batched JVP operator $Uₖ ↦ J(x)Uₖ$.
@@ -210,16 +135,13 @@ def batched_jvp_safe(
         op: The operator to differentiate. It must support `jvp` and, for
             batched directions, `vmap`.
         x: The input to the operator.
-        dim: The leading direction shape. `None` infers it from each input.
-            An integer specifies one leading dimension, and `()` specifies
-            a single direction with shape `x.shape`.
         randomness: The `vmap` policy for PyTorch random operations during
             batched JVP evaluation.
 
     Returns:
         y: The output of the operator at `x`.
-        fn: The JVP operator. It maps `(*direction_shape, *x.shape)` to
-            `(*direction_shape, *y.shape)`.
+        fn: The JVP operator. It maps `(*us, *x.shape)` to `(*us, *y.shape)`
+            for any leading direction shape `us`, including `()`.
 
     Notes:
         This function preserves forward-mode semantics through
@@ -227,52 +149,12 @@ def batched_jvp_safe(
         at `x` on each call.
     """
     y = op(x)
-
-    def pushforward(u: Tensor, /) -> Tensor:
-        return jvp(op, (x,), (u,))[1]
-
-    match dim:
-        case None:
-            batched = vmap(pushforward, randomness=randomness)
-
-            def dynamic(u: Tensor, /) -> Tensor:
-                split = u.ndim - x.ndim
-                assert u.shape[split:] == x.shape, "Expected shape (..., *xs)"
-                original_shape = u.shape[:split]
-                flattened = u.reshape((original_shape.numel(), *x.shape))
-                result = batched(flattened)
-                return result.reshape((*original_shape, *result.shape[1:]))
-
-            return y, dynamic
-
-        case []:
-            # [..., *xs] ->  [..., *ys]
-            def specialized_0(u: Tensor, /) -> Tensor:
-                assert u.shape == x.shape, "Expected shape (*x.shape,)"
-                return pushforward(u)
-
-            return y, specialized_0
-
-        case [d] | int(d):
-            batched = vmap(pushforward, randomness=randomness)
-
-            def specialized_1(u: Tensor, /) -> Tensor:
-                assert u.shape == (d, *x.shape), "Expected shape (d, *xs)"
-                return batched(u)
-
-            return y, specialized_1
-
-        case _:
-            batched = vmap(pushforward, randomness=randomness)
-            dims = torch.Size(dim)
-            size = dims.numel()
-
-            def specialized_n(u: Tensor, /) -> Tensor:
-                assert u.shape == (*dims, *x.shape), "Expected shape (*us, *xs)"
-                result = batched(u.reshape((size, *x.shape)))
-                return result.reshape((*dims, *result.shape[1:]))
-
-            return y, specialized_n
+    return y, _over_leading_axes(
+        lambda u: jvp(op, (x,), (u,))[1],
+        in_shape=x.shape,
+        out_shape=y.shape,
+        randomness=randomness,
+    )
 
 
 def make_batched_op(
@@ -282,17 +164,30 @@ def make_batched_op(
     *,
     mode: str,
     safe: bool = True,
-    dim: tuple[int, ...] | int | None = None,  # *us
     randomness: Randomness = "error",
 ) -> tuple[Tensor, Operator]:
+    r"""Construct a batched Jacobian action with leading direction axes.
+
+    Args:
+        op: The operator to differentiate.
+        x: The input to the operator.
+        mode: `"forward"` for $U ↦ J(x)U$ or `"reverse"` for $U ↦ J(x)ᵀU$.
+        safe: In forward mode, whether to use `batched_jvp_safe` instead of
+            the double-VJP `batched_jvp`.
+        randomness: The `vmap` policy for PyTorch random operations.
+
+    Returns:
+        y: The output of the operator.
+        fn: The Jacobian action over any leading direction shape.
+    """
     match mode:
         case "forward":
             return (
-                batched_jvp_safe(op, x, dim=dim, randomness=randomness)
+                batched_jvp_safe(op, x, randomness=randomness)
                 if safe
-                else batched_jvp(op, x, dim=dim, randomness=randomness)
+                else batched_jvp(op, x, randomness=randomness)
             )
         case "reverse":
-            return batched_vjp(op, x, dim=dim, randomness=randomness)
+            return batched_vjp(op, x, randomness=randomness)
         case _:
             raise ValueError(f"invalid mode {mode!r}")
