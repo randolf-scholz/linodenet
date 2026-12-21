@@ -32,8 +32,11 @@ from pytest_benchmark.fixture import BenchmarkFixture
 from torch import Tensor, nn
 from torch.func import jvp, linearize, vjp, vmap
 
+from imtskit_special.batched import make_batched_op
+
 type Operator = Callable[[Tensor], Tensor]
 type Implementation = Callable[[Residual, Tensor], Operator]
+
 
 NUM_DIRECTIONS = 8
 NUM_STEPS = 1024
@@ -171,10 +174,18 @@ def _benchmark(
     benchmark(run)
 
 
+def baseline_forward(op: Operator, x: Tensor) -> Operator:
+    return make_batched_op(op, x, dim=NUM_DIRECTIONS, mode="forward")[1]
+
+
+def baseline_reverse(op: Operator, x: Tensor) -> Operator:
+    return make_batched_op(op, x, dim=NUM_DIRECTIONS, mode="reverse")[1]
+
+
 @pytest.mark.parametrize(
     "compiled",
     [
-        # pytest.param(False, id="eager"),
+        pytest.param(False, id="eager"),
         pytest.param(True, id="compiled"),
     ],
 )
@@ -186,6 +197,7 @@ def _benchmark(
 )
 class TestSuite:
     FORWARD_IMPLEMENTATIONS: dict[str, Implementation] = {
+        "baseline": baseline_forward,
         "double_vjp_vmap": double_vjp_vmap,
         "jvp_vmap": jvp_vmap,
         "vjp_vmap_vjp": vjp_vmap_vjp,
@@ -193,6 +205,7 @@ class TestSuite:
         "analytic": partial(Residual.analytic_action, reverse=False),
     }
     REVERSE_IMPLEMENTATIONS: dict[str, Implementation] = {
+        "baseline": baseline_reverse,
         "vjp_vmap": vjp_vmap,
         "jvp_vjp_vmap": jvp_vjp_vmap,
         "analytic": partial(Residual.analytic_action, reverse=True),
