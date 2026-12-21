@@ -21,6 +21,8 @@ callable inside `vmap`. `<op>_vmap` builds the callable first and maps its
 application. Since `jvp` returns tensors, `jvp_vmap` maps a wrapper that extracts
 the tangent. The double-VJP variants build a forward action by transposing the
 pullback. `vjp_vmap_vjp` batches the pullback before transposing it.
+`prototype` caches a split batched JVP trace and saves the primal intermediates
+once per solve.
 """
 
 from collections.abc import Callable
@@ -31,15 +33,21 @@ import torch
 from pytest_benchmark.fixture import BenchmarkFixture
 from torch import Tensor, nn
 from torch.func import jvp, linearize, vjp, vmap
+from torch.fx import Graph, GraphModule
+from torch.fx.experimental.proxy_tensor import make_fx
 
 from imtskit_special.batched import make_batched_op
 
 type Operator = Callable[[Tensor], Tensor]
 type Implementation = Callable[[Residual, Tensor], Operator]
+type TraceKey = tuple[
+    int, tuple[int, ...], tuple[int, ...], torch.dtype, torch.device, bool, int
+]
 
 
 NUM_DIRECTIONS = 8
 NUM_STEPS = 1024
+_PROTOTYPE_TRACES: dict[TraceKey, tuple[Operator, Callable[[Tensor], Operator]]] = {}
 
 
 class Residual(nn.Module):
@@ -92,6 +100,85 @@ def linearize_vmap(op: Operator, x: Tensor) -> Operator:
 def jvp_vmap(op: Operator, x: Tensor) -> Operator:
     # yields batched u -> J(x)u
     return vmap(lambda direction: jvp(op, (x,), (direction,))[1], -1, -1)
+
+
+def _trace_prototype(
+    op: Operator, example_x: Tensor, *, dim: int
+) -> Callable[[Tensor], Operator]:
+    r"""Split a batched JVP into primal preparation and tangent application."""
+
+    def batched_jvp(x: Tensor, directions: Tensor) -> Tensor:
+        return vmap(lambda u: jvp(op, (x,), (u,))[1])(directions)
+
+    traced = make_fx(batched_jvp)(
+        example_x, example_x.new_zeros((dim, *example_x.shape))
+    )
+    traced.graph.eliminate_dead_code()
+    _, tangent = [node for node in traced.graph.nodes if node.op == "placeholder"]
+    apply_nodes = {tangent}
+    for node in traced.graph.nodes:
+        if node.op == "output" or apply_nodes.intersection(node.all_input_nodes):
+            apply_nodes.add(node)
+
+    # Save only values that are computed by preparation and consumed by application.
+    saved = [
+        node
+        for node in traced.graph.nodes
+        if node not in apply_nodes
+        and node.op != "get_attr"
+        and apply_nodes.intersection(node.users)
+    ]
+    prepare_graph, apply_graph = Graph(), Graph()
+    prepare_values = {}
+    apply_values = {tangent: apply_graph.placeholder("directions")}
+    apply_values.update({node: apply_graph.placeholder(node.name) for node in saved})
+    for node in traced.graph.nodes:
+        if node.op == "get_attr":
+            prepare_values[node] = prepare_graph.node_copy(node)
+            apply_values[node] = apply_graph.node_copy(node)
+        elif node not in apply_nodes:
+            prepare_values[node] = prepare_graph.node_copy(
+                node, prepare_values.__getitem__
+            )
+        elif node is not tangent:
+            apply_values[node] = apply_graph.node_copy(node, apply_values.__getitem__)
+
+    prepare_graph.output(tuple(prepare_values[node] for node in saved))
+    prepare_graph.eliminate_dead_code()
+    apply_graph.eliminate_dead_code()
+    prepare = GraphModule(traced, prepare_graph)
+    apply = GraphModule(traced, apply_graph)
+
+    def make_action(x: Tensor) -> Operator:
+        intermediates = prepare(x)
+
+        def action(u: Tensor) -> Tensor:
+            directions = u.movedim(-1, 0).contiguous()
+            return apply(directions, *intermediates).movedim(0, -1)
+
+        return action
+
+    return make_action
+
+
+@torch.compiler.assume_constant_result
+def _prototype_trace_key(op: Operator, x: Tensor, dim: int, /) -> TraceKey:
+    # Dynamo runs the FX trace during capture and uses only its cache key as a constant.
+    key = (id(op), tuple(x.shape), x.stride(), x.dtype, x.device, x.requires_grad, dim)
+    if key not in _PROTOTYPE_TRACES:
+        # Retain the operator so its identity cannot be reused for a different callable.
+        _PROTOTYPE_TRACES[key] = (op, _trace_prototype(op, x, dim=dim))
+    return key
+
+
+def prototype(op: Operator, x: Tensor, /, *, dim: int) -> Operator:
+    r"""Build the batched JVP at x for a pure operator with fixed captured state."""
+    _, prepare_action = _PROTOTYPE_TRACES[_prototype_trace_key(op, x, dim)]
+    return prepare_action(x)
+
+
+def prototype_forward(op: Operator, x: Tensor, /) -> Operator:
+    return prototype(op, x, dim=NUM_DIRECTIONS)
 
 
 def vjp_vmap_vjp(
@@ -157,7 +244,7 @@ def _benchmark(
 
     if compiled:
         torch.compiler.reset()
-        fn = torch.compile(fn)
+        fn = torch.compile(fn, fullgraph=True)
 
     # warmup
     result = fn(x, u0)
@@ -189,8 +276,8 @@ def baseline_reverse(op: Operator, x: Tensor) -> Operator:
 @pytest.mark.parametrize(
     "compiled",
     [
-        pytest.param(False, id="eager"),
-        # pytest.param(True, id="compiled"),
+        # pytest.param(False, id="eager"),
+        pytest.param(True, id="compiled"),
     ],
 )
 @pytest.mark.parametrize(
@@ -207,6 +294,7 @@ class TestSuite:
         "jvp_vmap": jvp_vmap,
         "vjp_vmap_vjp": vjp_vmap_vjp,
         "linearize_vmap": linearize_vmap,
+        "prototype": prototype_forward,
         "analytic": partial(Residual.analytic_action, reverse=False),
     }
     REVERSE_IMPLEMENTATIONS: dict[str, Implementation] = {
