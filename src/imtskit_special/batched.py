@@ -298,8 +298,9 @@ class _TracedLinearization:
         r"""Trace the split action for one sample that matches `signature`."""
         # Tracing reads only the shapes, dtypes and devices of its inputs, so it
         # runs on fake tensors of one strict mode with static shapes. The mode
-        # rejects tensors that `op` captures from elsewhere.
-        fake_mode = FakeTensorMode()  # pyright: ignore[reportCallIssue]
+        # rejects tensors that `op` captures from elsewhere; disallow them
+        # explicitly, since PyTorch may change the default.
+        fake_mode = FakeTensorMode(allow_non_fake_inputs=False)  # pyright: ignore[reportCallIssue]
         state_dict: dict[str, Tensor] = {
             k: fake_mode.from_tensor(v) for k, v in self.state_dict().items()
         }
@@ -308,7 +309,7 @@ class _TracedLinearization:
                 torch.empty(leaf.event_shape, dtype=leaf.dtype, device=leaf.device)
                 for leaf in signature.leaves
             )
-        if signature.is_tuple:
+        if not signature.is_tuple:
             [x] = x
 
         try:
@@ -496,8 +497,9 @@ def make_jvp[X: Tree, R: Tree](
         region is supported. The module's parameters and buffers are inputs of
         the trace, read anew on every call, so in-place updates are seen and
         gradients reach them.
-        Mutation, randomness, and Python control flow driven by tensor values
-        are outside the supported scope.
+        Mutation, randomness, Python control flow driven by tensor values, and
+        operations whose output shape depends on tensor values, like
+        `torch.nonzero` or boolean masking, are outside the supported scope.
     """
     return _TracedLinearization(
         op,
@@ -558,8 +560,9 @@ def make_vjp[X: Tree, R: Tree](
         region is supported. The module's parameters and buffers are inputs of
         the trace, read anew on every call, so in-place updates are seen and
         gradients reach them.
-        Mutation, randomness, and Python control flow driven by tensor values
-        are outside the supported scope.
+        Mutation, randomness, Python control flow driven by tensor values, and
+        operations whose output shape depends on tensor values, like
+        `torch.nonzero` or boolean masking, are outside the supported scope.
     """
     return _TracedLinearization(
         op,
