@@ -117,6 +117,27 @@ def batched_jvp(
         follows reverse-mode semantics. For example, operations inside
         `torch.no_grad()` in `op` can contribute zero here while
         `torch.func.jvp` still propagates tangents through them.
+
+    ### Derivation
+
+    Fix $x$ and write $J = J(x)$ for the Jacobian represented by the
+    reverse-mode derivative of `op`. For real tensors, the first VJP gives
+    the pullback $P(v) = Jᵀv$. As a function of the cotangent $v$, $P$ is
+    linear, so its derivative is $𝐃P(v) = Jᵀ$ at every $v$. The VJP of $P$
+    at zero therefore gives the desired pushforward:
+
+    $$ \vjp(P, 0)(u) = (𝐃P(0))ᵀu = (Jᵀ)ᵀu = Ju $$
+
+    For multiple directions, flatten the trailing direction axes into columns.
+    The batched pullback $P_{\mathrm{batch}}(V) = JᵀV$ acts independently on
+    each column. Its adjoint applies $J$ to each column of $U$, since the
+    Frobenius inner product sums the columnwise inner products:
+
+    $$ ⟨JᵀV，U⟩_F = ∑ₖ ⟨Jᵀvₖ，uₖ⟩ = ⟨V，JU⟩_F $$
+
+    Thus `vmap` can batch the pullback before the second VJP when the
+    direction shape is known, or batch the resulting pushforward when the
+    shape is inferred at application time.
     """
     y, pullback, *_ = vjp(op, x)
 
