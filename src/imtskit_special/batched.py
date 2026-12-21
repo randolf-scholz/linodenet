@@ -6,19 +6,43 @@ corresponding argument or output, and every tensor in a direction carries the
 same leading direction shape `us`.
 """
 
-__all__ = ["batched_vjp", "batched_jvp", "batched_jvp_safe", "make_batched_op"]
+__all__ = [
+    "batched_vjp",
+    "batched_jvp",
+    "batched_jvp_safe",
+    "batched_linearize",
+    "make_batched_op",
+]
 
 
 from collections.abc import Callable
-from typing import Any, Literal, overload
+from typing import Any, Literal, NamedTuple, overload
 
 import torch
 from torch import Tensor
 from torch.func import jvp, vjp, vmap
-from torch.utils._pytree import tree_flatten, tree_map, tree_unflatten
+from torch.fx import Graph, GraphModule
+from torch.fx.experimental.proxy_tensor import make_fx
+from torch.utils._pytree import tree_flatten, tree_leaves, tree_map, tree_unflatten
 
 type Tree = Tensor | tuple[Tensor, ...]
 type Randomness = Literal["error", "same", "different"]
+type Linearization[X: Tree, R: Tree] = Callable[[X], tuple[R, Callable[[X], R]]]
+type TraceKey = tuple[int, bool, tuple[PrimalMetadata, ...]]
+
+
+class PrimalMetadata(NamedTuple):
+    shape: tuple[int, ...]
+    stride: tuple[int, ...]
+    dtype: torch.dtype
+    device: torch.device
+    requires_grad: bool
+
+
+_LINEARIZE_TRACES: dict[
+    TraceKey,
+    tuple[Callable[[Any], Tree], Linearization[Any, Any]],
+] = {}
 
 
 def _over_leading_axes[X: Tree, R: Tree](
@@ -63,6 +87,170 @@ def _over_leading_axes[X: Tree, R: Tree](
         )
 
     return apply
+
+
+def _trace_linearize[X: Tree, R: Tree](
+    op: Callable[[X], R], x: X, /
+) -> Linearization[X, R]:
+    r"""Split a JVP into primal preparation and tangent application.
+
+    The trace has separate inputs for the primal $x$ and the direction $U$.
+    For fixed $x$, split the computation at the values $S(x)$ that are independent
+    of $U$ but needed to compute the JVP. The output $f(x)$ is also independent of
+    $U$, so preparation computes it as well:
+
+    $$ J(x)U = \op{apply}(U, S(x)), \qquad (f(x), S(x)) = \op{prepare}(x) $$
+
+    The returned factory runs `prepare` once for each new linearization point.
+    Every application of the resulting callable reuses those same intermediates.
+    FX tracing and graph construction happen when this helper is called, so
+    the factory and its action can run through `torch.compile`.
+
+    Args:
+        op: A pure, deterministic operator with fixed captured state, taking a
+            tensor or a tuple of tensors and returning a tensor or a tuple of
+            tensors.
+        x: Example primal whose structure and tensor metadata specialize the
+            trace. The factory takes the actual primal at runtime.
+
+    Returns:
+        A factory taking a primal structured like `x` and returning the output
+        of `op` together with its JVP action. The action takes directions
+        structured like `x`, whose tensors share a leading direction shape that
+        may be empty, and returns tangents structured like the output of `op`
+        with that leading shape prepended.
+
+    Notes:
+        The split uses tensor data dependencies. It assumes that operations
+        can be moved across the split without changing their meaning.
+        Mutation, randomness, and Python control flow driven by tensor values
+        are outside the supported scope.
+    """
+    x_leaves, x_spec = tree_flatten(x)
+    num_leaves = len(x_leaves)
+    if not num_leaves:
+        raise ValueError("Expected at least one primal tensor")
+
+    def flat_jvp(*leaves: Tensor) -> tuple[R, R]:
+        primal = tree_unflatten(list(leaves[:num_leaves]), x_spec)
+        tangent = tree_unflatten(list(leaves[num_leaves:]), x_spec)
+        y, t, *_ = jvp(op, (primal,), (tangent,))
+        return y, t
+
+    examples = [torch.zeros_like(t) for t in x_leaves]
+    traced = make_fx(flat_jvp)(*x_leaves, *examples)
+
+    traced.graph.eliminate_dead_code()
+    inputs = [node for node in traced.graph.nodes if node.op == "placeholder"]
+    tangents = inputs[num_leaves:]
+    (output_node,) = (node for node in traced.graph.nodes if node.op == "output")
+    ((y_nodes, t_nodes),) = output_node.args
+    y_leaves, y_spec = tree_flatten(y_nodes)
+    t_leaves, t_spec = tree_flatten(t_nodes)
+    apply_nodes = set(tangents)
+    # In topological order, propagate dependence on directions through every input
+    # edge. The output node is split into its primal and tangent parts below.
+    for node in traced.graph.nodes:
+        if node.op != "output" and apply_nodes.intersection(node.all_input_nodes):
+            apply_nodes.add(node)
+
+    # These are the values crossing the split. Their order defines both the
+    # preparation outputs and the corresponding application inputs. A constant
+    # JVP returns a value that does not depend on the directions, so it crosses too.
+    saved = [
+        node
+        for node in traced.graph.nodes
+        if node not in apply_nodes
+        and node.op not in {"get_attr", "output"}
+        and (apply_nodes.intersection(node.users) or node in t_leaves)
+    ]
+    prepare_graph, apply_graph = Graph(), Graph()
+    prepare_values = {}
+    apply_values = {
+        node: apply_graph.placeholder(node.name) for node in (*tangents, *saved)
+    }
+    for node in traced.graph.nodes:
+        if node.op == "get_attr":
+            # Captured attributes can be read directly by either graph.
+            prepare_values[node] = prepare_graph.node_copy(node)
+            apply_values[node] = apply_graph.node_copy(node)
+        elif node.op == "output":
+            continue
+        elif node not in apply_nodes:
+            prepare_values[node] = prepare_graph.node_copy(
+                node, prepare_values.__getitem__
+            )
+        elif node not in tangents:
+            apply_values[node] = apply_graph.node_copy(node, apply_values.__getitem__)
+
+    prepare_graph.output(tuple(prepare_values[node] for node in (*saved, *y_leaves)))
+    apply_graph.output(
+        tree_unflatten([apply_values[node] for node in t_leaves], t_spec)
+    )
+    # Drop unused attribute reads after copying them into both graphs.
+    prepare_graph.eliminate_dead_code()
+    apply_graph.eliminate_dead_code()
+    prepare = GraphModule(traced, prepare_graph)
+    apply = GraphModule(traced, apply_graph)
+
+    def linearization(point: X, /) -> tuple[R, Callable[[X], R]]:
+        leaves, spec = tree_flatten(point)
+        assert spec == x_spec, f"Expected structure {x_spec}"
+        values = prepare(*leaves)
+        intermediates = values[: len(saved)]
+        y = tree_unflatten(list(values[len(saved) :]), y_spec)
+        # Map over directions only. All of them share the primal intermediates.
+        # Match the contiguous layout used to trace the directions.
+        return y, _over_leading_axes(
+            lambda u: apply(*(t.contiguous() for t in tree_leaves(u)), *intermediates),
+            point,
+            randomness="error",
+        )
+
+    return linearization
+
+
+@torch.compiler.assume_constant_result
+def _linearize_trace_key(
+    op: Callable[[Any], Tree], /, *leaves: Tensor, is_tuple: bool
+) -> TraceKey:
+    # Dynamo runs the FX trace during capture and uses only its cache key as a constant.
+    # It cannot pass a tuple of tensors as a constant, so the primal arrives as its
+    # tensors plus a flag that tells whether they form a tuple.
+    metadata = tuple(
+        PrimalMetadata(
+            shape=tuple(t.shape),
+            stride=t.stride(),
+            dtype=t.dtype,
+            device=t.device,
+            requires_grad=t.requires_grad,
+        )
+        for t in leaves
+    )
+    key = (id(op), is_tuple, metadata)
+    if key not in _LINEARIZE_TRACES:
+        # Retain the operator so its identity cannot be reused for a different callable.
+        x = leaves if is_tuple else leaves[0]
+        _LINEARIZE_TRACES[key] = (op, _trace_linearize(op, x))
+    return key
+
+
+def batched_linearize[X: Tree, R: Tree](
+    op: Callable[[X], R], x: X, /
+) -> tuple[R, Callable[[X], R]]:
+    r"""Return `op(x)` and the batched JVP at `x`, like `torch.func.linearize`.
+
+    Unlike `torch.func.linearize`, `op` takes a single tensor or tuple of tensors,
+    and the JVP action accepts any leading direction shape. `op` must be pure
+    and deterministic, with fixed captured state.
+    """
+    if isinstance(x, tuple):
+        key = _linearize_trace_key(op, *x, is_tuple=True)
+    else:
+        key = _linearize_trace_key(op, x, is_tuple=False)
+
+    _, linearization = _LINEARIZE_TRACES[key]
+    return linearization(x)
 
 
 def batched_vjp[X: Tree, R: Tree](
