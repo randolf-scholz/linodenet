@@ -36,14 +36,15 @@ from pytest_benchmark.fixture import BenchmarkFixture
 from torch import Tensor, nn
 from torch.func import vmap
 
-from imtskit_special.batched import make_batched_op, make_jvp
+from imtskit_special.batched import make_batched_op, make_jvp, make_vjp
 
 type Operator = Callable[[Tensor], Tensor]
 type Implementation = Callable[[Residual, Tensor], Operator]
 
-
+BATCH_SIZE = 32
+NUM_DIM = 256
 NUM_DIRECTIONS = 8
-NUM_STEPS = 1024
+NUM_STEPS = 128
 
 
 class Residual(nn.Module):
@@ -58,6 +59,7 @@ class Residual(nn.Module):
         self.register_buffer("matrix", matrix / (256 * norm).clamp_min(1))
         # Built once, outside `torch.compile`; it traces on its first call.
         self.jvp_factory = make_jvp(self)
+        self.vjp_factory = make_vjp(self)
 
     def forward(self, x: Tensor) -> Tensor:
         return x + self.scale * (x @ self.matrix).tanh()
@@ -90,62 +92,28 @@ class Residual(nn.Module):
         return self.fixed_point(x, u0, make_action=make_action)
 
 
-def linearize_vmap(op: Operator, x: Tensor) -> Operator:
-    _, jvp_fn = torch.func.linearize(op, x)
-    return vmap(jvp_fn)
-
-
-def jvp_vmap(op: Operator, x: Tensor) -> Operator:
-    # yields batched u -> J(x)u
-    return vmap(lambda direction: torch.func.jvp(op, (x,), (direction,))[1])
-
-
 def make_jvp_action(op: Residual, x: Tensor) -> Operator:
     # The factory lives on the module, which acts on each row independently.
     return op.jvp_factory(x)[1]
 
 
-def vjp_vmap_vjp(
-    op: Operator, x: Tensor, *, num_directions: int = NUM_DIRECTIONS
-) -> Operator:
-    # yields batched u -> J(x)u
-    y, pullback, *_ = torch.func.vjp(op, x)
-    batched_pullback = vmap(lambda v: pullback(v)[0])
-    zeros = y.new_zeros((num_directions, *y.shape))
-    _, pushforward, *_ = torch.func.vjp(batched_pullback, zeros)
-    return lambda directions: pushforward(directions)[0]
+def make_vjp_action(op: Residual, x: Tensor) -> Operator:
+    # The factory lives on the module, which acts on each row independently.
+    return op.vjp_factory(x)[1]
 
 
-def _double_vjp(op: Operator, x: Tensor) -> Operator:
-    # yields unbatched u -> J(x)u
-    y, pullback, *_ = torch.func.vjp(op, x)
-    _, pushforward, *_ = torch.func.vjp(lambda v: pullback(v)[0], torch.zeros_like(y))
-    return lambda direction: pushforward(direction)[0]
-
-
-def double_vjp_vmap(op: Operator, x: Tensor) -> Operator:
-    # yields batched u -> J(x)u
-    return vmap(_double_vjp(op, x))
-
-
-def vjp_vmap(op: Operator, x: Tensor) -> Operator:
-    # yield batched u -> J(x)ᵀu
-    _, vjp_fn, *_ = torch.func.vjp(op, x)
-    return vmap(lambda direction: vjp_fn(direction)[0])
-
-
-def _jvp_vjp(op: Operator, x: Tensor) -> Operator:
+def jvp_vjp_vmap(op: Operator, x: Tensor) -> Operator:
     # yields u -> J(x)ᵀu
     def pushforward(direction: Tensor) -> Tensor:
         return torch.func.jvp(op, (x,), (direction,))[1]
 
     _, pullback, *_ = torch.func.vjp(pushforward, torch.zeros_like(x))
-    return lambda direction: pullback(direction)[0]
+    return vmap(lambda direction: pullback(direction)[0])
 
 
-def jvp_vjp_vmap(op: Operator, x: Tensor) -> Operator:
-    # yields U -> J(x)ᵀU
-    return vmap(_jvp_vjp(op, x))
+def linearize_vmap(op: Operator, x: Tensor) -> Operator:
+    _, jvp_fn = torch.func.linearize(op, x)
+    return vmap(jvp_fn)
 
 
 def _benchmark(
@@ -158,9 +126,9 @@ def _benchmark(
     num_steps: int,
 ) -> None:
     rng = torch.Generator(device=device).manual_seed(0)
-    batch_size, n = 32, 512
-    x = torch.randn(batch_size, n, device=device, generator=rng)  # (batch, n)
-    u0 = torch.randn(NUM_DIRECTIONS, batch_size, n, device=device, generator=rng)
+    n = NUM_DIM
+    x = torch.randn(BATCH_SIZE, n, device=device, generator=rng)  # (batch, n)
+    u0 = torch.randn(NUM_DIRECTIONS, BATCH_SIZE, n, device=device, generator=rng)
     mat = torch.randn(n, n, device=device, generator=rng)
 
     op = Residual(mat, num_steps=num_steps)
@@ -231,20 +199,18 @@ def baseline_reverse(op: Operator, x: Tensor) -> Operator:
 )
 class TestSuite:
     FORWARD_IMPLEMENTATIONS: dict[str, Implementation] = {
-        "baseline": baseline_forward,
-        "baseline_unsafe": baseline_unsafe,
-        "double_vjp_vmap": double_vjp_vmap,
-        "jvp_vmap": jvp_vmap,
-        "vjp_vmap_vjp": vjp_vmap_vjp,
-        # "linearize_vmap": linearize_vmap,  # broken.
-        "make_jvp": make_jvp_action,
         "analytic": partial(Residual.analytic_action, reverse=False),
+        "make_jvp": make_jvp_action,
+        "baseline": baseline_forward,  # jvp + vmap
+        "baseline_unsafe": baseline_unsafe,  # double vjp
+        # "jvp_vmap": jvp_vmap,
+        # "linearize_vmap": linearize_vmap,  # broken.
     }
     REVERSE_IMPLEMENTATIONS: dict[str, Implementation] = {
-        "baseline": baseline_reverse,
-        "vjp_vmap": vjp_vmap,
-        "jvp_vjp_vmap": jvp_vjp_vmap,
         "analytic": partial(Residual.analytic_action, reverse=True),
+        "make_vjp": make_vjp_action,
+        "baseline": baseline_reverse,
+        "jvp_vjp_vmap": jvp_vjp_vmap,
     }
 
     @pytest.mark.parametrize("method", FORWARD_IMPLEMENTATIONS)
