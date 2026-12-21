@@ -256,29 +256,31 @@ class _TracedLinearization:
     def trace(self, signature: _Signature, /) -> _SplitTrace:
         r"""Trace the split action for one sample that matches `signature`."""
         state = self.state()
-        examples = [
+        x_examples = [
             torch.ones(leaf.event_shape, dtype=leaf.dtype, device=leaf.device)
             for leaf in signature.leaves
         ]
-        x = tuple(examples) if signature.is_tuple else examples[0]
-        x_spec = tree_flatten(x)[1]
+        x = tuple(x_examples) if signature.is_tuple else x_examples[0]
+        [_, x_spec] = tree_flatten(x)
         names = list(state)
-        num_state, num_primals = len(names), len(examples)
+        num_state = len(names)
+        num_primals = len(x_examples)
 
         def flat(*args: Tensor) -> Tree | tuple[Tree, Tree]:
             params = dict(zip(names, args[:num_state], strict=True))
             primal = tree_unflatten(args[num_state : num_state + num_primals], x_spec)
-            directions = args[num_state + num_primals :]
+            u_leaves = args[num_state + num_primals :]
+
             with _reparametrize_module(self.module, params):
-                if not directions:
+                if not u_leaves:
                     return self.op(primal)
 
                 if self.reverse:
-                    u = tree_unflatten(directions, y_spec)
+                    u = tree_unflatten(u_leaves, y_spec)
                     y, vjp_fn, *_ = vjp(self.op, primal)
                     [action] = vjp_fn(u)
                 else:
-                    u = tree_unflatten(directions, x_spec)
+                    u = tree_unflatten(u_leaves, x_spec)
                     y, action, *_ = jvp(self.op, (primal,), (u,))
 
                 return y, action
@@ -286,7 +288,7 @@ class _TracedLinearization:
         try:
             # Fake tensors reject tensors that `op` captures from elsewhere. Check
             # the plain forward pass, since AD can fail on them less clearly.
-            make_fx(flat, tracing_mode="fake")(*state.values(), *examples)
+            make_fx(flat, tracing_mode="fake")(*state.values(), *x_examples)
         except AssertionError as e:
             if "FakeTensor" not in str(e):
                 raise
@@ -294,14 +296,16 @@ class _TracedLinearization:
                 "The operator captures tensors that are neither parameters nor"
                 " buffers of its module; register them on the module instead."
             ) from e
+
         with torch.no_grad():
             y = self.op(x)
-        y_spec = tree_flatten(y)[1]
-        directions: list[Tensor] = tree_leaves(
+
+        [_, y_spec] = tree_flatten(y)
+        u_examples: list[Tensor] = tree_leaves(
             tree_map(torch.zeros_like, y if self.reverse else x)
         )
         traced = make_fx(flat, tracing_mode="fake")(
-            *state.values(), *examples, *directions
+            *state.values(), *x_examples, *u_examples
         )
         return _SplitTrace.from_graph(
             traced,
