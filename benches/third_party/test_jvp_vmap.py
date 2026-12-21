@@ -10,9 +10,10 @@ OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 uv run pytest -o addopts= \
 ```
 
 Each measurement builds the action once and runs one or 1024 fixed-point steps
-of `state = action(state)`, starting at a random tensor. The compiled variant
-wraps the entire fixed-point solve in `torch.compile`. The first call checks
-correctness and warms up compilation outside the timing.
+of `state = action(state)`, starting at a random tensor with a leading direction
+axis. The compiled variant wraps the entire fixed-point solve in
+`torch.compile`. The first call checks correctness and warms up compilation
+outside the timing.
 The benchmarks run on CUDA when available and on CPU otherwise. CUDA timings
 include waiting for kernels to finish.
 
@@ -74,10 +75,10 @@ class Residual(nn.Module):
     def analytic_action(self, x: Tensor, *, reverse: bool) -> Operator:
         r"""Build a matrix-free Jacobian or transpose action at x."""
         matrix = self.matrix
-        factor = self.scale * (1 - (x @ matrix).tanh().square()).unsqueeze(-1)
+        factor = self.scale * (1 - (x @ matrix).tanh().square())
         if reverse:
-            return lambda u: u + matrix @ (factor * u)
-        return lambda u: u + factor * (matrix.mT @ u)
+            return lambda u: u + (factor * u) @ matrix.mT
+        return lambda u: u + factor * (u @ matrix)
 
     def fixed_point(
         self,
@@ -101,12 +102,12 @@ class Residual(nn.Module):
 
 def linearize_vmap(op: Operator, x: Tensor) -> Operator:
     _, jvp_fn = linearize(op, x)
-    return vmap(jvp_fn, -1, -1)
+    return vmap(jvp_fn)
 
 
 def jvp_vmap(op: Operator, x: Tensor) -> Operator:
     # yields batched u -> J(x)u
-    return vmap(lambda direction: jvp(op, (x,), (direction,))[1], -1, -1)
+    return vmap(lambda direction: jvp(op, (x,), (direction,))[1])
 
 
 def _trace_prototype(
@@ -129,13 +130,13 @@ def _trace_prototype(
         op: A pure, deterministic tensor operator with fixed captured state.
         example_x: Example primal whose tensor metadata specializes the trace.
             The factory takes the actual linearization point as a runtime input.
-        dim: The trailing direction shape. An integer specifies one direction
+        dim: The leading direction shape. An integer specifies one direction
             axis, a tuple specifies multiple axes, and `()` specifies a single
-            direction. `None` infers the trailing shape from each input.
+            direction. `None` infers the leading shape from each input.
 
     Returns:
-        A factory taking x and returning an action that replaces the leading
-        `x.shape` with `op(x).shape` and preserves the trailing direction shape.
+        A factory taking x and returning an action that replaces the trailing
+        `x.shape` with `op(x).shape` and preserves the leading direction shape.
 
     Notes:
         The split uses tensor data dependencies. It assumes that operations
@@ -212,20 +213,19 @@ def _trace_prototype(
         )
 
         def packed(u: Tensor, /) -> Tensor:
-            # Restore the trace's layout at entry and the trailing axis at exit.
-            directions = u.movedim(-1, 0).contiguous()
-            return apply_batch(directions, *intermediates).movedim(0, -1)
+            # Match the contiguous layout used to trace the packed directions.
+            return apply_batch(u.contiguous(), *intermediates)
 
         match dim:
             case None:
 
                 def dynamic(u: Tensor, /) -> Tensor:
-                    head = u.shape[: x.ndim]
-                    assert head == x.shape, "Expected shape (*x.shape, ...)"
-                    tail = u.shape[x.ndim :]
-                    flattened = u.reshape((*x.shape, tail.numel()))
+                    split = u.ndim - x.ndim
+                    assert u.shape[split:] == x.shape, "Expected shape (..., *xs)"
+                    head = u.shape[:split]
+                    flattened = u.reshape((head.numel(), *x.shape))
                     y = packed(flattened)
-                    return y.reshape((*y.shape[:-1], *tail))
+                    return y.reshape((*head, *y.shape[1:]))
 
                 return dynamic
 
@@ -240,22 +240,20 @@ def _trace_prototype(
             case [d] | int(d):
 
                 def specialized_1(u: Tensor, /) -> Tensor:
-                    assert u.shape == (*x.shape, d), "Expected shape (*x.shape, d)"
+                    assert u.shape == (d, *x.shape), "Expected shape (d, *xs)"
                     return packed(u)
 
                 return specialized_1
 
             case _:
-                tail = torch.Size(dim)
-                size = tail.numel()
+                head = torch.Size(dim)
+                size = head.numel()
 
                 def specialized_n(u: Tensor, /) -> Tensor:
-                    assert u.shape == (*x.shape, *tail), (
-                        "Expected shape (*x.shape, *us)"
-                    )
-                    flattened = u.reshape((*x.shape, size))
+                    assert u.shape == (*head, *x.shape), "Expected shape (*us, *xs)"
+                    flattened = u.reshape((size, *x.shape))
                     y = packed(flattened)
-                    return y.reshape((*y.shape[:-1], *tail))
+                    return y.reshape((*head, *y.shape[1:]))
 
                 return specialized_n
 
@@ -287,8 +285,8 @@ def vjp_vmap_vjp(
 ) -> Operator:
     # yields batched u -> J(x)u
     y, pullback, *_ = vjp(op, x)
-    batched_pullback = vmap(lambda v: pullback(v)[0], -1, -1)
-    zeros = y.new_zeros((*y.shape, num_directions))  # (batch, n, num_directions)
+    batched_pullback = vmap(lambda v: pullback(v)[0])
+    zeros = y.new_zeros((num_directions, *y.shape))
     _, pushforward, *_ = vjp(batched_pullback, zeros)
     return lambda directions: pushforward(directions)[0]
 
@@ -302,13 +300,13 @@ def _double_vjp(op: Operator, x: Tensor) -> Operator:
 
 def double_vjp_vmap(op: Operator, x: Tensor) -> Operator:
     # yields batched u -> J(x)u
-    return vmap(_double_vjp(op, x), -1, -1)
+    return vmap(_double_vjp(op, x))
 
 
 def vjp_vmap(op: Operator, x: Tensor) -> Operator:
     # yield batched u -> J(x)ᵀu
     _, vjp_fn, *_ = vjp(op, x)
-    return vmap(lambda direction: vjp_fn(direction)[0], -1, -1)
+    return vmap(lambda direction: vjp_fn(direction)[0])
 
 
 def _jvp_vjp(op: Operator, x: Tensor) -> Operator:
@@ -322,7 +320,7 @@ def _jvp_vjp(op: Operator, x: Tensor) -> Operator:
 
 def jvp_vjp_vmap(op: Operator, x: Tensor) -> Operator:
     # yields U -> J(x)ᵀU
-    return vmap(_jvp_vjp(op, x), -1, -1)
+    return vmap(_jvp_vjp(op, x))
 
 
 def _benchmark(
@@ -337,7 +335,7 @@ def _benchmark(
     rng = torch.Generator(device=device).manual_seed(0)
     batch_size, n = 32, 512
     x = torch.randn(batch_size, n, device=device, generator=rng)  # (batch, n)
-    u0 = torch.randn(batch_size, n, NUM_DIRECTIONS, device=device, generator=rng)
+    u0 = torch.randn(NUM_DIRECTIONS, batch_size, n, device=device, generator=rng)
     mat = torch.randn(n, n, device=device, generator=rng)
 
     op = Residual(mat, num_steps=num_steps)

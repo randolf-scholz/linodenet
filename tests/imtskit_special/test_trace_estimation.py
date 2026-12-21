@@ -19,6 +19,7 @@ from imtskit_special.trace_estimation import (
     LogAbsDetEstimators as L,
     LogabsdetSeriesEstimator,
     TraceEstimators,
+    exact_logabsdet,
 )
 from tests.testing import (
     DEVICES,
@@ -53,6 +54,33 @@ def test_hutchinson_forward_matches_complex_trace(mode: str) -> None:
     estimate = estimator(lambda z: diagonal * z, x)
 
     torch.testing.assert_close(estimate, diagonal.sum().expand(x.shape[:-1]))
+
+
+def test_exact_logabsdet_forward_shares_primal_randomness() -> None:
+    def op(z: Tensor) -> Tensor:
+        return torch.rand_like(z) * z
+
+    y, logabsdet = exact_logabsdet(op, torch.ones(3), mode="forward")
+
+    torch.testing.assert_close(logabsdet, y.log1p().sum())
+
+
+def test_hutchinson_logabsdet_series_compiles_fullgraph() -> None:
+    estimator = L.new(
+        "hutchinson", num_matvecs=2, num_terms=3, sampler="sign", mode="forward"
+    )
+    compiled = torch.compile(estimator, backend="eager", fullgraph=True)
+    x = torch.ones(3)
+
+    def op(z: Tensor) -> Tensor:
+        return 0.25 * z.square()
+
+    y, logabsdet = compiled(op, x)
+
+    torch.testing.assert_close(y, op(x))
+    torch.testing.assert_close(
+        logabsdet, x.new_tensor(3 * (0.5 - 0.5**2 / 2 + 0.5**3 / 3))
+    )
 
 
 def test_logabsdet_estimator_accepts_hutchinson_alias() -> None:

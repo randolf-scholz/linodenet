@@ -268,6 +268,18 @@ class OrthSampler(nn.Module):
         return math.sqrt(n) * q
 
 
+def _make_column_batched_op(
+    op: Fn[[Tensor], Tensor], x: Tensor, /, *, mode: str, dim: int | None = None
+) -> tuple[Tensor, Fn[[Tensor], Tensor]]:
+    r"""Adapt a leading-direction Jacobian action to probe matrices."""
+    y, apply = make_batched_op(op, x, mode=mode, dim=dim)
+
+    def apply_columns(probes: Tensor, /) -> Tensor:
+        return apply(probes.movedim(-1, 0)).movedim(0, -1)
+
+    return y, apply_columns
+
+
 def _apply_batched_op(
     op: Fn[[Tensor], Tensor], x: Tensor, probes: Tensor, /, *, mode: str
 ) -> tuple[Tensor, Tensor]:
@@ -281,7 +293,7 @@ def _apply_batched_op(
         )
         y, g, *_ = batched_fn(probes)
         return y, g
-    y, apply = make_batched_op(op, x, mode=mode, dim=probes.shape[-1])
+    y, apply = _make_column_batched_op(op, x, mode=mode, dim=probes.shape[-1])
     return y, apply(probes)
 
 
@@ -298,7 +310,7 @@ def _make_reusable_batched_op(
         return vmap(jvp_fn, -1, -1)
     if mode == "forward":
         return vmap(lambda probe: jvp(op, (x,), (probe,))[1], -1, -1)
-    _, apply = make_batched_op(op, x, mode=mode, dim=dim)
+    _, apply = _make_column_batched_op(op, x, mode=mode, dim=dim)
     return apply
 
 
@@ -868,7 +880,9 @@ class HutchinsonEstimator(TraceEstimator):
                 estimates = vecdot(probes, actions, dim=-2)
 
             case "reverse":
-                _, apply = make_batched_op(op, x, mode="reverse", dim=self.num_samples)
+                _, apply = _make_column_batched_op(
+                    op, x, mode="reverse", dim=self.num_samples
+                )
                 actions = apply(probes)
                 # vecdot conjugates its first argument.
                 estimates = vecdot(actions, probes, dim=-2)
@@ -908,7 +922,7 @@ class HutchinsonEstimator(TraceEstimator):
 
             case "reverse":
                 # use x ↦ Aᵀx only
-                _, batched_vjp_fn = make_batched_op(
+                _, batched_vjp_fn = _make_column_batched_op(
                     op, x, mode="reverse", dim=left_samples.shape[-1]
                 )
 
@@ -920,7 +934,7 @@ class HutchinsonEstimator(TraceEstimator):
                 # alternate between Ax and Aᵀx, which is good for forward sensitivity.
                 # as it grows exponentially in the number of matvecs.
                 batched_jvp_fn = _make_reusable_batched_op(op, x, mode="forward")
-                _, batched_vjp_fn = make_batched_op(
+                _, batched_vjp_fn = _make_column_batched_op(
                     op, x, mode="reverse", dim=self.num_samples
                 )
 
@@ -1066,7 +1080,9 @@ class HutchPP_Estimator(TraceEstimator):
                     yield low_rank + residual
 
             case "reverse":
-                _, batched_vjp_fn = make_batched_op(op, x, mode="reverse", dim=dim)
+                _, batched_vjp_fn = _make_column_batched_op(
+                    op, x, mode="reverse", dim=dim
+                )
                 sketch = batched_vjp_fn(samples)
                 Q, _ = qr(sketch, mode="reduced")  # (...dr)
 
@@ -1087,7 +1103,7 @@ class HutchPP_Estimator(TraceEstimator):
 
             case "symmetric":
                 batched_jvp_fn = _make_reusable_batched_op(op, x, mode="forward")
-                _, batched_vjp_fn = make_batched_op(op, x, mode="reverse")
+                _, batched_vjp_fn = _make_column_batched_op(op, x, mode="reverse")
 
                 # Hutch++ uses a fixed projector P = QQᵀ and the exact split
                 #   tr(Aᵏ) = tr(Qᵀ Aᵏ Q) + tr((I-P) Aᵏ (I-P)).
