@@ -1,6 +1,6 @@
 r"""Compare batched Jacobian actions at a fixed input.
 
-The operator is the square nonlinear residual `z + tanh(z @ A)`. The analytic
+The operator is the square nonlinear residual `0.5 * (z + tanh(z @ A))`. The analytic
 baseline applies its Jacobian or transpose using matrix products and elementwise
 scaling. The correctness check uses the eager analytic action outside timing.
 
@@ -9,10 +9,10 @@ OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 uv run pytest -o addopts= \
     benches/third_party/test_jvp_vmap.py --benchmark-only --benchmark-group-by=func
 ```
 
-Each measurement processes one or 1024 batches of directions. The single-batch
-function constructs and applies the action, and iteration over batches runs
-eagerly. The first call checks correctness and warms up `torch.compile` outside
-the timing.
+Each measurement builds the action once and runs one or 1024 fixed-point steps
+of `state = rhs + action(state)`, starting at `rhs`. The update is
+compiled and the loop runs eagerly. The first call checks correctness and warms
+up `torch.compile` outside the timing.
 The benchmarks run on CUDA when available and on CPU otherwise. CUDA timings
 include waiting for kernels to finish.
 
@@ -23,7 +23,7 @@ the tangent. The double-VJP variants build a forward action by transposing the
 pullback. `vjp_vmap_vjp` batches the pullback before transposing it.
 """
 
-from collections.abc import Callable, Sequence
+from collections.abc import Callable
 from functools import partial
 
 import pytest
@@ -36,7 +36,7 @@ type Operator = Callable[[Tensor], Tensor]
 type Implementation = Callable[[Residual, Tensor], Operator]
 
 NUM_DIRECTIONS = 8
-NUM_BATCHES = 1024
+NUM_STEPS = 1024
 
 
 class Residual(nn.Module):
@@ -44,25 +44,38 @@ class Residual(nn.Module):
 
     def __init__(self, matrix: Tensor) -> None:
         super().__init__()
-        self.register_buffer("matrix", matrix)
+        self.scale = 0.5  # With ‖A‖₂ ≤ 1, the scaled Jacobian has norm at most 1.
+        norm = torch.linalg.matrix_norm(matrix, ord=2)
+        self.register_buffer("matrix", matrix / norm.clamp_min(1))
 
     def forward(self, z: Tensor) -> Tensor:
-        return z + (z @ self.matrix).tanh()
+        return self.scale * (z + (z @ self.matrix).tanh())
 
     def analytic_action(self, x: Tensor, *, reverse: bool) -> Operator:
         r"""Build a matrix-free Jacobian or transpose action at x."""
         matrix = self.matrix
+        scale = self.scale
         factor = (1 - (x @ matrix).tanh().square()).unsqueeze(-1)  # (batch, n, 1)
         if reverse:
-            return lambda u: u + matrix @ (factor * u)
-        return lambda u: u + factor * (matrix.mT @ u)
+            return lambda u: scale * (u + matrix @ (factor * u))
+        return lambda u: scale * (u + factor * (matrix.mT @ u))
+
+    @staticmethod
+    def fixed_point(step: Operator, initial: Tensor, *, num_steps: int) -> Tensor:
+        r"""Apply the update repeatedly, starting at the given initial state."""
+        state = initial
+        for _ in range(num_steps):
+            state = step(state)
+        return state
 
     def expected(
-        self, x: Tensor, directions: Sequence[Tensor], *, reverse: bool
-    ) -> tuple[Tensor, ...]:
-        r"""Evaluate the analytic action eagerly for each direction batch."""
+        self, x: Tensor, rhs: Tensor, *, reverse: bool, num_steps: int
+    ) -> Tensor:
+        r"""Run the fixed-point iteration eagerly with the analytic action."""
         action = self.analytic_action(x, reverse=reverse)
-        return tuple(action(batch) for batch in directions)
+        return self.fixed_point(
+            lambda state: rhs + action(state), rhs, num_steps=num_steps
+        )
 
 
 def linearize_vmap(op: Operator, x: Tensor) -> Operator:
@@ -120,43 +133,38 @@ def jvp_vjp_vmap(op: Operator, x: Tensor) -> Operator:
 
 def _benchmark(
     benchmark: BenchmarkFixture,
-    impl: Callable,
+    impl: Implementation,
     *,
     device: torch.device,
     compiled: bool,
     reverse: bool,
-    num_batches: int,
+    num_steps: int,
 ) -> None:
     rng = torch.Generator(device=device).manual_seed(0)
     batch_size, n = 32, 512
     x = torch.randn(batch_size, n, device=device, generator=rng)  # (batch, n)
     op = Residual(torch.randn(n, n, device=device, generator=rng))
 
-    # Each batch contains num_directions columns of length n for each input.
-    direction_shape = (batch_size, n, NUM_DIRECTIONS)
-    directions = tuple(
-        torch.randn(direction_shape, device=device, generator=rng)
-        for _ in range(num_batches)
-    )
+    rhs = torch.randn(batch_size, n, NUM_DIRECTIONS, device=device, generator=rng)
 
-    def forward(batch: Tensor) -> Tensor:
-        action = impl(op, x)
-        return action(batch)
+    def step(action: Operator, state: Tensor) -> Tensor:
+        return rhs + action(state)
 
     if compiled:
         torch.compiler.reset()
-        forward = torch.compile(forward)
+        step = torch.compile(step)
 
-    def run() -> tuple[Tensor, ...]:
-        return tuple(forward(batch) for batch in directions)
+    def run() -> Tensor:
+        action = impl(op, x)
+        return op.fixed_point(partial(step, action), rhs, num_steps=num_steps)
 
     result = run()
-    expected = op.expected(x, directions, reverse=reverse)
+    expected = op.expected(x, rhs, reverse=reverse, num_steps=num_steps)
     torch.testing.assert_close(result, expected, atol=5e-5, rtol=1e-4)
 
     if device.type == "cuda":
 
-        def run_cuda() -> tuple[Tensor, ...]:
+        def run_cuda() -> Tensor:
             r = run()
             torch.cuda.synchronize(device)
             return r
@@ -208,7 +216,7 @@ class TestSuite:
             device=device,
             compiled=compiled,
             reverse=False,
-            num_batches=1,
+            num_steps=1,
         )
 
     @pytest.mark.parametrize("method", FORWARD_IMPLEMENTATIONS)
@@ -225,7 +233,7 @@ class TestSuite:
             device=device,
             compiled=compiled,
             reverse=False,
-            num_batches=NUM_BATCHES,
+            num_steps=NUM_STEPS,
         )
 
     @pytest.mark.parametrize("method", REVERSE_IMPLEMENTATIONS)
@@ -242,7 +250,7 @@ class TestSuite:
             device=device,
             compiled=compiled,
             reverse=True,
-            num_batches=1,
+            num_steps=1,
         )
 
     @pytest.mark.parametrize("method", REVERSE_IMPLEMENTATIONS)
@@ -259,5 +267,5 @@ class TestSuite:
             device=device,
             compiled=compiled,
             reverse=True,
-            num_batches=NUM_BATCHES,
+            num_steps=NUM_STEPS,
         )
