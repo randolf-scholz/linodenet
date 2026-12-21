@@ -20,7 +20,7 @@ per-sample operators, whose samples along the batch dimensions do not interact.
   stack of directions. The action carries the same leading shape.
 - **sample**: One element of the primal along its batch dimensions. Its
   trailing `event_ndim` dimensions form the event shape.
-- **state**: The parameters and buffers of the module that defines the operator.
+- **state** `θ`: The parameters and buffers of the module that defines the operator.
 """
 
 __all__ = [
@@ -314,7 +314,7 @@ class _TracedLinearization:
         # rejects tensors that `op` captures from elsewhere; disallow them
         # explicitly, since PyTorch may change the default.
         fake_mode = FakeTensorMode(allow_non_fake_inputs=False)  # pyright: ignore[reportCallIssue]
-        state_dict: dict[str, Tensor] = {
+        θ: dict[str, Tensor] = {
             k: fake_mode.from_tensor(v) for k, v in self.state_dict().items()
         }
         with fake_mode:
@@ -326,9 +326,10 @@ class _TracedLinearization:
             [x] = x
 
         try:
-            # Check the plain forward pass, since AD can fail on captured
+            # Run the plain forward pass first, since AD can fail on captured
             # tensors less clearly.
-            _fake_trace(self.forward, state_dict, x)
+            with fake_mode:
+                y = self.forward(θ, x)
         except AssertionError as e:
             if "FakeTensor" not in str(e):
                 raise
@@ -338,13 +339,12 @@ class _TracedLinearization:
             ) from e
 
         with fake_mode:
-            y = self.forward(state_dict, x)
             u_example = tree_map(torch.empty_like, y if self.reverse else x)
 
-        traced = _fake_trace(self.linearize, state_dict, x, u_example)
+        traced = _fake_trace(self.linearize, θ, x, u_example)
         return _SplitTrace.from_graph(
             traced,
-            num_params=len(state_dict),
+            num_params=len(θ),
             num_primals=len(signature.leaves),
         )
 
@@ -406,7 +406,7 @@ class _TracedLinearization:
 
         assert self.split is not None
         split = self.split
-        state = self.state_dict()
+        θ = self.state_dict()
         NUM = batch_shape.numel()
         NDIM = len(batch_shape)
 
@@ -422,7 +422,7 @@ class _TracedLinearization:
             randomness=self.randomness,
         )
         flat_x = tree_map(lambda t: t.reshape((NUM, *t.shape[NDIM:])).contiguous(), x)
-        flat_y, saved = prepare(state, flat_x)
+        flat_y, saved = prepare(θ, flat_x)
         y: Tree = tree_map(lambda t: t.reshape((*batch_shape, *t.shape[1:])), flat_y)
         apply_batch = vmap(
             split.apply,
