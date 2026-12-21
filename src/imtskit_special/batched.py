@@ -28,15 +28,35 @@ from torch.utils._pytree import tree_flatten, tree_leaves, tree_map, tree_unflat
 type Tree = Tensor | tuple[Tensor, ...]
 type Randomness = Literal["error", "same", "different"]
 type Linearization[X: Tree, R: Tree] = Callable[[X], tuple[R, Callable[[X], R]]]
-type TraceKey = tuple[int, bool, tuple[PrimalMetadata, ...]]
 
 
 class PrimalMetadata(NamedTuple):
+    r"""Tensor metadata that specializes a traced linearization.
+
+    Two primal tensors with equal metadata can share one trace, since
+    `make_fx` bakes their shapes, strides, dtypes, and devices into the graph.
+    """
+
     shape: tuple[int, ...]
     stride: tuple[int, ...]
     dtype: torch.dtype
     device: torch.device
     requires_grad: bool
+
+
+class TraceKey(NamedTuple):
+    r"""Cache key of a traced linearization in `_LINEARIZE_TRACES`.
+
+    The operator is identified by `id`, so the cache also retains the operator
+    itself, which keeps the identity from being reused by a different callable.
+    """
+
+    op_id: int
+    r"""The `id` of the traced operator."""
+    is_tuple: bool
+    r"""Whether the primal is a tuple of tensors rather than a single tensor."""
+    primals: tuple[PrimalMetadata, ...]
+    r"""The metadata of each primal tensor, in order."""
 
 
 _LINEARIZE_TRACES: dict[
@@ -227,7 +247,7 @@ def _linearize_trace_key(
         )
         for t in leaves
     )
-    key = (id(op), is_tuple, metadata)
+    key = TraceKey(op_id=id(op), is_tuple=is_tuple, primals=metadata)
     if key not in _LINEARIZE_TRACES:
         # Retain the operator so its identity cannot be reused for a different callable.
         x = leaves if is_tuple else leaves[0]
@@ -236,13 +256,39 @@ def _linearize_trace_key(
 
 
 def batched_linearize[X: Tree, R: Tree](
-    op: Callable[[X], R], x: X, /
-) -> tuple[R, Callable[[X], R]]:
-    r"""Return `op(x)` and the batched JVP at `x`, like `torch.func.linearize`.
+    op: Callable[[X], R],  # [*xs] -> [*ys]
+    x: X,  # [*xs]
+    /,
+) -> tuple[R, Callable[[X], R]]:  # [*ys], [*us, *xs] -> [*us, *ys]
+    r"""Construct a reusable batched JVP operator $Uₖ ↦ J(x)Uₖ$ from a traced split.
 
-    Unlike `torch.func.linearize`, `op` takes a single tensor or tuple of tensors,
-    and the JVP action accepts any leading direction shape. `op` must be pure
-    and deterministic, with fixed captured state.
+    Args:
+        op: The operator to differentiate. It takes a tensor or a tuple of
+            tensors and returns a tensor or a tuple of tensors. It must be pure
+            and deterministic, with fixed captured state, and support `jvp`,
+            `make_fx` and, for batched directions, `vmap`.
+        x: The input to the operator.
+
+    Returns:
+        y: The output of the operator at `x`.
+        fn: The JVP operator. It maps directions structured like `x`, with
+            shapes `(*us, *x.shape)`, to tangents structured like `y`, with
+            shapes `(*us, *y.shape)`, for any leading direction shape `us`,
+            including `()`.
+
+    Notes:
+        Like `torch.func.linearize`, this traces the JVP of `op` once and reuses
+        the trace. The trace is split into a preparation part, which computes
+        `y` and every intermediate that does not depend on the direction, and
+        an application part, which `fn` evaluates on each call. Unlike
+        `torch.func.linearize`, `op` takes a single argument and `fn` accepts
+        any leading direction shape.
+
+        Traces are cached per operator identity and primal metadata, so a new
+        linearization point with the same metadata only reruns the preparation.
+        Under `torch.compile`, tracing happens during capture. Mutation,
+        randomness, and Python control flow driven by tensor values are outside
+        the supported scope.
     """
     if isinstance(x, tuple):
         key = _linearize_trace_key(op, *x, is_tuple=True)
