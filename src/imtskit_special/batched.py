@@ -216,6 +216,21 @@ class _SplitTrace(NamedTuple):
         )
 
 
+def _fake_trace(fn: Callable[..., Any], /, *args: Any) -> GraphModule:
+    r"""Trace `fn` on fake tensors, with one graph input per tensor of `args`.
+
+    `make_fx` can flatten structured arguments itself, but then it also flattens
+    the output into a private spec that it omits under `torch.compile`. Passing
+    the leaves instead keeps the structure of the output in the graph.
+    """
+    leaves, spec = tree_flatten(args)
+    tracer = make_fx(
+        lambda *nodes: fn(*tree_unflatten(nodes, spec)),
+        tracing_mode="fake",
+    )
+    return tracer(*leaves)
+
+
 class _TracedLinearization:
     r"""Shared implementation of `make_jvp` and `make_vjp`.
 
@@ -253,6 +268,25 @@ class _TracedLinearization:
         r"""The current parameters and buffers of the module, by name."""
         return dict(self.module.named_parameters()) | dict(self.module.named_buffers())
 
+    def linearize(
+        self, params: dict[str, Tensor], primal: Tree, u: Tree | None, /
+    ) -> Tree | tuple[Tree, Tree]:
+        r"""Evaluate the operator and its action on `u`, with the module state `params`.
+
+        Returns the output `y` alone if `u` is `None`, and `(y, action)` otherwise.
+        """
+        with _reparametrize_module(self.module, params):
+            if u is None:
+                return self.op(primal)
+
+            if self.reverse:
+                y, vjp_fn, *_ = vjp(self.op, primal)
+                [action] = vjp_fn(u)
+            else:
+                y, action, *_ = jvp(self.op, (primal,), (u,))
+
+            return y, action
+
     def trace(self, signature: _Signature, /) -> _SplitTrace:
         r"""Trace the split action for one sample that matches `signature`."""
         state_dict = self.state_dict()
@@ -261,34 +295,11 @@ class _TracedLinearization:
             for leaf in signature.leaves
         ]
         x = tuple(x_examples) if signature.is_tuple else x_examples[0]
-        [_, x_spec] = tree_flatten(x)
-        num_params = len(state_dict)
-        num_primals = len(x_examples)
-
-        def flat(*args: Tensor) -> Tree | tuple[Tree, Tree]:
-            params = dict(zip(state_dict, args[:num_params], strict=True))
-            primal = tree_unflatten(args[num_params : num_params + num_primals], x_spec)
-            u_leaves = args[num_params + num_primals :]
-
-            with _reparametrize_module(self.module, params):
-                if not u_leaves:
-                    return self.op(primal)
-
-                if self.reverse:
-                    u = tree_unflatten(u_leaves, y_spec)
-                    y, vjp_fn, *_ = vjp(self.op, primal)
-                    [action] = vjp_fn(u)
-                else:
-                    u = tree_unflatten(u_leaves, x_spec)
-                    y, action, *_ = jvp(self.op, (primal,), (u,))
-
-                return y, action
 
         try:
             # Fake tensors reject tensors that `op` captures from elsewhere. Check
             # the plain forward pass, since AD can fail on them less clearly.
-            fake_trace = make_fx(flat, tracing_mode="fake")
-            fake_trace(*state_dict.values(), *x_examples)
+            _fake_trace(self.linearize, state_dict, x, None)
         except AssertionError as e:
             if "FakeTensor" not in str(e):
                 raise
@@ -300,13 +311,12 @@ class _TracedLinearization:
         with torch.no_grad():
             y = self.op(x)
 
-        [_, y_spec] = tree_flatten(y)
-        u_examples = tree_leaves(tree_map(torch.zeros_like, y if self.reverse else x))
-        traced = fake_trace(*state_dict.values(), *x_examples, *u_examples)
+        u_example = tree_map(torch.zeros_like, y if self.reverse else x)
+        traced = _fake_trace(self.linearize, state_dict, x, u_example)
         return _SplitTrace.from_graph(
             traced,
-            num_state=num_params,
-            num_primals=num_primals,
+            num_state=len(state_dict),
+            num_primals=len(x_examples),
         )
 
     @torch.compiler.assume_constant_result
