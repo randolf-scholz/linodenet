@@ -148,23 +148,25 @@ def _benchmark(
     op = Residual(torch.randn(n, n, device=device, generator=rng), num_steps=num_steps)
 
     x = torch.randn(batch_size, n, device=device, generator=rng)  # (batch, n)
-    initial = torch.randn(batch_size, n, NUM_DIRECTIONS, device=device, generator=rng)
+    u0 = torch.randn(batch_size, n, NUM_DIRECTIONS, device=device, generator=rng)
 
     def step(action: Operator, state: Tensor) -> Tensor:
         return action(state)
 
-    if compiled:
-        torch.compiler.reset()
-        step = torch.compile(step)
-
     def make_action(op: Residual, x: Tensor, /) -> Operator:
         return partial(step, impl(op, x))
 
+    if compiled:
+        torch.compiler.reset()
+        fn = torch.compile(partial(op.fixed_point, make_action=make_action))
+    else:
+        fn = partial(op.fixed_point, make_action=make_action)
+
     def run() -> Tensor:
-        return op.fixed_point(x, initial, make_action=make_action)
+        return fn(x, u0)
 
     result = run()
-    expected = op.expected(x, initial, reverse=reverse)
+    expected = op.expected(x, u0, reverse=reverse)
     torch.testing.assert_close(result, expected, atol=5e-5, rtol=1e-4)
 
     if device.type == "cuda":
