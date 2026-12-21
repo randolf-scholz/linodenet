@@ -155,8 +155,10 @@ hooks = [
         description = "Avoid multi-line assert statements.",
         language = "pygrep",
         entry = '''(?x)
+            # Exempt lines carrying an explicit `# ignore: multiline-assert` pragma.
+            ^ (?! [^\n]* \#\x20* ignore:\x20* multiline-assert\b )
             # Exempt direct all/any calls, including negated forms.
-            ^ \x20* assert \x20+ (?! (not\x20+)?(all|any)\( )
+            \x20* assert \x20+ (?! (not\x20+)?(all|any)\( )
             # Match a line ending with an opening delimiter and an optional comment.
             [^\n\#]* [\(\[\{]\x20* (\#.*)? $
         ''',
