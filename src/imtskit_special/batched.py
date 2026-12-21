@@ -288,7 +288,8 @@ class _TracedLinearization:
         try:
             # Fake tensors reject tensors that `op` captures from elsewhere. Check
             # the plain forward pass, since AD can fail on them less clearly.
-            make_fx(flat, tracing_mode="fake")(*state.values(), *x_examples)
+            fake_trace = make_fx(flat, tracing_mode="fake")
+            fake_trace(*state.values(), *x_examples)
         except AssertionError as e:
             if "FakeTensor" not in str(e):
                 raise
@@ -301,12 +302,8 @@ class _TracedLinearization:
             y = self.op(x)
 
         [_, y_spec] = tree_flatten(y)
-        u_examples: list[Tensor] = tree_leaves(
-            tree_map(torch.zeros_like, y if self.reverse else x)
-        )
-        traced = make_fx(flat, tracing_mode="fake")(
-            *state.values(), *x_examples, *u_examples
-        )
+        u_examples = tree_leaves(tree_map(torch.zeros_like, y if self.reverse else x))
+        traced = fake_trace(*state.values(), *x_examples, *u_examples)
         return _SplitTrace.from_graph(
             traced,
             num_state=num_state,
