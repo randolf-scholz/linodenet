@@ -6,7 +6,7 @@ scaling. The correctness check uses the eager analytic action outside timing.
 
 ```sh
 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 uv run pytest -o addopts= \
-    benches/third_party/test_jvp_vmap.py --benchmark-only --benchmark-group-by=func
+    benches/third_party/test_vmapped_jvp.py --benchmark-only --benchmark-group-by=func
 ```
 
 Each measurement builds the action once and runs one or 1024 fixed-point steps
