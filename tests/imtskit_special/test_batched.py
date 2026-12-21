@@ -9,8 +9,10 @@ from torch import Tensor
 from torch._dynamo.testing import CompileCounter
 
 from imtskit_special.batched import (
+    _LINEARIZE_TRACES,
     batched_jvp,
     batched_jvp_safe,
+    batched_linearize,
     batched_vjp,
     make_batched_op,
 )
@@ -142,8 +144,13 @@ def _coupled_jacobian(
 @pytest.mark.parametrize("dims", [(), (3,), (2, 3)])
 @pytest.mark.parametrize(
     ("factory", "reverse"),
-    [(batched_vjp, True), (batched_jvp, False), (batched_jvp_safe, False)],
-    ids=["batched_vjp", "batched_jvp", "batched_jvp_safe"],
+    [
+        (batched_vjp, True),
+        (batched_jvp, False),
+        (batched_jvp_safe, False),
+        (batched_linearize, False),
+    ],
+    ids=["batched_vjp", "batched_jvp", "batched_jvp_safe", "batched_linearize"],
 )
 def test_tuple_state(
     factory: Callable[
@@ -208,6 +215,61 @@ def test_tuple_state_rejects_wrong_structure() -> None:
         apply(wrong)
 
 
+def _identity(z: Tensor) -> Tensor:
+    return z
+
+
+def _constant(z: Tensor) -> Tensor:
+    # The output does not depend on z, so the JVP is zero for every direction.
+    return torch.ones_like(z) + 0 * z.detach()
+
+
+@pytest.mark.parametrize("dims", [(), (3,), (2, 3)])
+@pytest.mark.parametrize(
+    "op",
+    [_residual, _identity, _constant],
+    ids=["residual", "identity", "constant"],
+)
+def test_batched_linearize_matches_jvp(
+    op: Callable[[Tensor], Tensor], dims: tuple[int, ...]
+) -> None:
+    x = torch.randn(2, 4)
+    directions = torch.randn(*dims, 2, 4)
+
+    y, apply = batched_linearize(op, x)
+    expected_y, expected = batched_jvp_safe(op, x)
+
+    torch.testing.assert_close(y, expected_y)
+    torch.testing.assert_close(apply(directions), expected(directions))
+
+
+def test_batched_linearize_reuses_trace() -> None:
+    def op(z: Tensor) -> Tensor:
+        return z * z.tanh()
+
+    x, other = torch.randn(2, 4), torch.randn(2, 4)
+    directions = torch.randn(3, 2, 4)
+
+    batched_linearize(op, x)
+    num_traces = len(_LINEARIZE_TRACES)
+    y, apply = batched_linearize(op, other)
+    expected_y, expected = batched_jvp_safe(op, other)
+
+    # A new point with the same metadata reuses the trace and only reruns preparation.
+    assert len(_LINEARIZE_TRACES) == num_traces
+    torch.testing.assert_close(y, expected_y)
+    torch.testing.assert_close(apply(directions), expected(directions))
+
+
+def test_batched_linearize_rejects_wrong_structure() -> None:
+    _, apply = batched_linearize(_coupled, (torch.ones(4), torch.ones(4)))
+
+    wrong: Any = torch.ones(2, 4)
+
+    with pytest.raises(AssertionError, match="Expected structure"):
+        apply(wrong)
+
+
 def test_make_batched_op_runtime_mode_types() -> None:
     mode: str = "reverse"
     _, apply = make_batched_op(_coupled, (torch.ones(4), torch.ones(4)), mode=mode)
@@ -249,8 +311,8 @@ def test_make_batched_op_runtime_mode_types() -> None:
 )
 @pytest.mark.parametrize(
     "factory",
-    [batched_vjp, batched_jvp, batched_jvp_safe],
-    ids=["batched_vjp", "batched_jvp", "batched_jvp_safe"],
+    [batched_vjp, batched_jvp, batched_jvp_safe, batched_linearize],
+    ids=["batched_vjp", "batched_jvp", "batched_jvp_safe", "batched_linearize"],
 )
 def test_dynamic_directions_compile_once(
     factory: Callable[..., tuple[object, Callable[..., object]]],
