@@ -96,18 +96,33 @@ class _SplitTrace(NamedTuple):
     r"""A traced action split into a preparation and an application part.
 
     Attributes:
-        prepare: Maps the state and primal inputs to the saved values followed
-            by the tensors of `y`.
-        apply: Maps the directions followed by the saved values to the action.
+        prepare_graph: Maps the tensors of the state followed by those of the
+            primal to the tensors of `y` followed by the saved values.
+        apply_graph: Maps the saved values followed by the tensors of the
+            direction to the action.
         saved_dims: For each saved value, `0` if it depends on the sample and
             `None` if it depends only on the state, so all samples share it.
         y_spec: The structure of `y`.
     """
 
-    prepare: GraphModule
-    apply: GraphModule
+    prepare_graph: GraphModule
+    apply_graph: GraphModule
     saved_dims: tuple[int | None, ...]
     y_spec: TreeSpec
+
+    def prepare(
+        self, θ: dict[str, Tensor], x: Tree, /
+    ) -> tuple[Tree, tuple[Tensor, ...]]:
+        r"""Compute the output `y` and the saved values for one sample."""
+        values = self.prepare_graph(*θ.values(), *tree_leaves(x))
+        num_y = self.y_spec.num_leaves
+        y = tree_unflatten(values[:num_y], self.y_spec)
+        saved = values[num_y:]
+        return y, saved
+
+    def apply(self, saved: tuple[Tensor, ...], u: Tree, /) -> Tree:
+        r"""Compute the action on the direction `u` for one sample."""
+        return self.apply_graph(*saved, *tree_leaves(u))
 
     @classmethod
     def from_graph(
@@ -119,7 +134,7 @@ class _SplitTrace(NamedTuple):
         independent of the directions $U$ but needed for the action. The output $y$
         is also independent of $U$, so preparation computes it as well:
 
-        $$ \op{action}(U) = \op{apply}(U, S(x)), \qquad (S(x), y) = \op{prepare}(x) $$
+        $$ (y, S(x)) = \op{prepare}(θ, x), \qquad \op{action}(U) = \op{apply}(S(x), U) $$
         """
         graph = traced.graph
 
@@ -159,7 +174,7 @@ class _SplitTrace(NamedTuple):
 
         # The saved values cross the split: `prepare` computes them and `apply`
         # uses them. Their order defines both the trailing outputs of `prepare`
-        # and the trailing inputs of `apply`. An action that does not depend on
+        # and the leading inputs of `apply`. An action that does not depend on
         # the directions, like the derivative of a constant, is saved as well.
         saved = [
             node
@@ -171,12 +186,12 @@ class _SplitTrace(NamedTuple):
 
         # Copy every node into the graph that computes it. The maps translate
         # nodes of the trace into nodes of the new graphs. In `apply`, the
-        # directions and the saved values become placeholders.
+        # saved values and the directions become placeholders.
         prepare_graph = Graph()
         prepare_values = {}
         apply_graph = Graph()
         apply_values = {
-            node: apply_graph.placeholder(node.name) for node in (*directions, *saved)
+            node: apply_graph.placeholder(node.name) for node in (*saved, *directions)
         }
         for node in graph.nodes:
             if node.op == "output":
@@ -194,10 +209,10 @@ class _SplitTrace(NamedTuple):
                     node, apply_values.__getitem__
                 )
 
-        # `prepare` returns the saved values followed by the tensors of `y`, and
+        # `prepare` returns the tensors of `y` followed by the saved values, and
         # `apply` returns the action with its original structure.
         prepare_graph.output(
-            tuple(prepare_values[node] for node in (*saved, *y_leaves))
+            tuple(prepare_values[node] for node in (*y_leaves, *saved))
         )
         apply_graph.output(
             tree_unflatten([apply_values[node] for node in action_leaves], action_spec)
@@ -211,8 +226,8 @@ class _SplitTrace(NamedTuple):
         # Saved values that do not depend on the primal are the same for every
         # sample, so `vmap` must not map over them.
         return _SplitTrace(
-            prepare=GraphModule(traced, prepare_graph),
-            apply=GraphModule(traced, apply_graph),
+            prepare_graph=GraphModule(traced, prepare_graph),
+            apply_graph=GraphModule(traced, apply_graph),
             saved_dims=tuple(0 if node in sample_nodes else None for node in saved),
             y_spec=y_spec,
         )
@@ -276,21 +291,19 @@ class _TracedLinearization:
         r"""The current parameters and buffers of the module, by name."""
         return dict(self.module.named_parameters()) | dict(self.module.named_buffers())
 
-    def forward(self, params: dict[str, Tensor], primal: Tree, /) -> Tree:
-        r"""Evaluate the operator with the module state `params`."""
-        with _reparametrize_module(self.module, params, tie_weights=True):
-            return self.op(primal)
+    def forward(self, θ: dict[str, Tensor], x: Tree, /) -> Tree:
+        r"""Evaluate the operator with the module state `θ`."""
+        with _reparametrize_module(self.module, θ, tie_weights=True):
+            return self.op(x)
 
-    def linearize(
-        self, params: dict[str, Tensor], primal: Tree, u: Tree, /
-    ) -> tuple[Tree, Tree]:
-        r"""Evaluate the operator and its action on `u`, with the module state `params`."""
-        with _reparametrize_module(self.module, params, tie_weights=True):
+    def linearize(self, θ: dict[str, Tensor], x: Tree, u: Tree, /) -> tuple[Tree, Tree]:
+        r"""Evaluate the operator and its action on `u`, with the module state `θ`."""
+        with _reparametrize_module(self.module, θ, tie_weights=True):
             if self.reverse:
-                y, vjp_fn, *_ = vjp(self.op, primal)
+                y, vjp_fn, *_ = vjp(self.op, x)
                 [action] = vjp_fn(u)
             else:
-                y, action, *_ = jvp(self.op, (primal,), (u,))
+                y, action, *_ = jvp(self.op, (x,), (u,))
 
             return y, action
 
@@ -378,7 +391,6 @@ class _TracedLinearization:
     def __call__(self, x: Tree, /) -> tuple[Any, Callable[[Any], Any]]:
         # Split every tensor into its batch shape and its event shape.
         leaves: list[Tensor] = tree_leaves(x)
-        events = [t.shape[t.ndim - self.event_ndim :] for t in leaves]
         batch_shapes = [t.shape[: t.ndim - self.event_ndim] for t in leaves]
 
         assert len(leaves) > 0, "Expected at least one input tensor"
@@ -395,45 +407,34 @@ class _TracedLinearization:
         assert self.split is not None
         split = self.split
         state = self.state_dict()
-        num_saved = len(split.saved_dims)
-        batch_numel = batch_shape.numel()
+        NUM = batch_shape.numel()
+        NDIM = len(batch_shape)
 
         # Flatten the batch dimensions into one `vmap` axis. The trace has one
         # sample, so the per-sample slices must be contiguous like its examples.
-        prepare = vmap(
-            split.prepare,
-            in_dims=(*(None,) * len(state), *(0,) * len(leaves)),
-            randomness=self.randomness,
-        )
-        flat_x = [
-            t.reshape((batch_numel, *e)).contiguous()
-            for t, e in zip(leaves, events, strict=True)
-        ]
-        values: tuple[Tensor, ...] = prepare(*state.values(), *flat_x)
-        y: Tree = tree_unflatten(
-            [t.reshape((*batch_shape, *t.shape[1:])) for t in values[num_saved:]],
-            split.y_spec,
-        )
         # Values that depend only on the module state, like a weight matrix, are
         # the same for every sample. Keep them unbatched, so the action applies
         # them to all samples at once rather than sample by sample.
-        saved = [
-            t if d == 0 else t[0]
-            for t, d in zip(values[:num_saved], split.saved_dims, strict=True)
-        ]
-        num_directions = len(tree_leaves(y if self.reverse else x))
+        prepare = vmap(
+            split.prepare,
+            in_dims=(None, 0),
+            out_dims=(0, split.saved_dims),  # type: ignore
+            randomness=self.randomness,
+        )
+        flat_x = tree_map(lambda t: t.reshape((NUM, *t.shape[NDIM:])).contiguous(), x)
+        flat_y, saved = prepare(state, flat_x)
+        y: Tree = tree_map(lambda t: t.reshape((*batch_shape, *t.shape[1:])), flat_y)
         apply_batch = vmap(
             split.apply,
-            in_dims=(*(0,) * num_directions, *split.saved_dims),
+            in_dims=(split.saved_dims, 0),
             randomness=self.randomness,
         )
 
         def action(u: Tree, /) -> Tree:  # [*batch, *events] -> [*batch, *events]
-            flat_u: list[Tensor] = [
-                t.reshape((batch_numel, *t.shape[len(batch_shape) :])).contiguous()
-                for t in tree_leaves(u)
-            ]
-            flat_du = apply_batch(*flat_u, *saved)
+            flat_u = tree_map(
+                lambda t: t.reshape((NUM, *t.shape[NDIM:])).contiguous(), u
+            )
+            flat_du = apply_batch(saved, flat_u)
             return tree_map(lambda t: t.reshape((*batch_shape, *t.shape[1:])), flat_du)
 
         # Map over directions only. All of them share the saved values.

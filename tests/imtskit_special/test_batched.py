@@ -329,6 +329,28 @@ def test_factory_accepts_bound_method(make: Callable[..., Any]) -> None:
     torch.testing.assert_close(y, layer(x))
 
 
+@pytest.mark.parametrize(
+    ("make", "reference"),
+    [(make_jvp, batched_jvp_safe), (make_vjp, batched_vjp)],
+    ids=["make_jvp", "make_vjp"],
+)
+def test_factory_accepts_tied_weights(
+    make: Callable[..., Callable[[Tensor], tuple[Tensor, Callable[..., Tensor]]]],
+    reference: Callable[..., tuple[Tensor, Callable[..., Tensor]]],
+) -> None:
+    r"""A parameter shared by two layers is listed once, but used by both."""
+    first, second = nn.Linear(4, 4), nn.Linear(4, 4)
+    second.weight = first.weight
+    module = nn.Sequential(first, nn.Tanh(), second)
+    x, directions = torch.randn(5, 4), torch.randn(3, 5, 4)
+
+    y, apply = make(module)(x)
+
+    expected_y, expected = reference(module, x)
+    torch.testing.assert_close(y, expected_y)
+    torch.testing.assert_close(apply(directions), expected(directions))
+
+
 @pytest.mark.parametrize("make", [make_jvp, make_vjp], ids=["make_jvp", "make_vjp"])
 def test_factory_rejects_plain_function(make: Callable[..., Any]) -> None:
     with pytest.raises(TypeError, match=r"nn\.Module"):
