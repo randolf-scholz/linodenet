@@ -105,22 +105,54 @@ def jvp_vmap(op: Operator, x: Tensor) -> Operator:
 def _trace_prototype(
     op: Operator, example_x: Tensor, *, dim: int
 ) -> Callable[[Tensor], Operator]:
-    r"""Split a batched JVP into primal preparation and tangent application."""
+    r"""Split a batched JVP into primal preparation and tangent application.
+
+    The trace has separate inputs for the primal x and the direction batch U.
+    For fixed x, split the computation at the values S(x) that are independent
+    of U but needed to compute the JVP:
+
+    $$ J(x)U = \operatorname{apply}(U, S(x)), \qquad S(x) = \operatorname{prepare}(x) $$
+
+    The returned factory runs `prepare` once for each new linearization point.
+    Every application of the resulting callable reuses those same intermediates.
+    FX tracing and graph construction happen when this helper is called, so
+    the factory and its action can run through `torch.compile`.
+
+    Args:
+        op: A pure, deterministic tensor operator with fixed captured state.
+        example_x: Example primal whose tensor metadata specializes the trace.
+            The factory takes the actual linearization point as a runtime input.
+        dim: Number of directions along the trailing axis of the public action.
+
+    Returns:
+        A factory taking x and returning an action from `(*x.shape, dim)` to
+        `(*op(x).shape, dim)`.
+
+    Notes:
+        The split uses tensor data dependencies. It assumes that operations
+        can be moved across the split without changing their meaning.
+        Mutation, randomness, and Python control flow driven by tensor values
+        are outside the prototype's supported scope.
+    """
 
     def batched_jvp(x: Tensor, directions: Tensor) -> Tensor:
         return vmap(lambda u: jvp(op, (x,), (u,))[1])(directions)
 
+    # Trace with a contiguous leading direction axis, the layout used internally.
     traced = make_fx(batched_jvp)(
         example_x, example_x.new_zeros((dim, *example_x.shape))
     )
     traced.graph.eliminate_dead_code()
     _, tangent = [node for node in traced.graph.nodes if node.op == "placeholder"]
     apply_nodes = {tangent}
+    # In topological order, propagate dependence on directions through every input
+    # edge. The return belongs to application even for a constant JVP.
     for node in traced.graph.nodes:
         if node.op == "output" or apply_nodes.intersection(node.all_input_nodes):
             apply_nodes.add(node)
 
-    # Save only values that are computed by preparation and consumed by application.
+    # These are the values crossing the split. Their order defines both the
+    # preparation outputs and the corresponding application inputs.
     saved = [
         node
         for node in traced.graph.nodes
@@ -134,6 +166,7 @@ def _trace_prototype(
     apply_values.update({node: apply_graph.placeholder(node.name) for node in saved})
     for node in traced.graph.nodes:
         if node.op == "get_attr":
+            # Captured attributes can be read directly by either graph.
             prepare_values[node] = prepare_graph.node_copy(node)
             apply_values[node] = apply_graph.node_copy(node)
         elif node not in apply_nodes:
@@ -144,6 +177,7 @@ def _trace_prototype(
             apply_values[node] = apply_graph.node_copy(node, apply_values.__getitem__)
 
     prepare_graph.output(tuple(prepare_values[node] for node in saved))
+    # Drop unused attribute reads after copying them into both graphs.
     prepare_graph.eliminate_dead_code()
     apply_graph.eliminate_dead_code()
     prepare = GraphModule(traced, prepare_graph)
@@ -153,6 +187,7 @@ def _trace_prototype(
         intermediates = prepare(x)
 
         def action(u: Tensor) -> Tensor:
+            # Restore the trace's layout at entry and the trailing axis at exit.
             directions = u.movedim(-1, 0).contiguous()
             return apply(directions, *intermediates).movedim(0, -1)
 
@@ -250,6 +285,25 @@ def _benchmark(
     result = fn(x, u0)
     expected = op.expected(x, u0, reverse=reverse)
     torch.testing.assert_close(result, expected, atol=5e-5, rtol=1e-4)
+
+    del result, expected
+
+    if device.type == "cuda":
+        torch.cuda.synchronize(device)
+        before = torch.cuda.memory_allocated(device)
+        torch.cuda.reset_peak_memory_stats(device)
+
+        fn(x, u0)
+        torch.cuda.synchronize(device)
+
+        peak = torch.cuda.max_memory_allocated(device)
+        reserved = torch.cuda.max_memory_reserved(device)
+        bytes_per_mib = 1024**2
+        benchmark.extra_info.update(
+            GPU_ALLOC=peak // bytes_per_mib,
+            GPU_MEM=(peak - before) // bytes_per_mib,
+            GPU_RESERVED=reserved // bytes_per_mib,
+        )
 
     def run() -> None:
         if device.type == "cuda":
