@@ -249,27 +249,26 @@ class _TracedLinearization:
         self.signature: _Signature | None = None
         self.split: _SplitTrace | None = None
 
-    def state(self) -> dict[str, Tensor]:
+    def state_dict(self) -> dict[str, Tensor]:
         r"""The current parameters and buffers of the module, by name."""
         return dict(self.module.named_parameters()) | dict(self.module.named_buffers())
 
     def trace(self, signature: _Signature, /) -> _SplitTrace:
         r"""Trace the split action for one sample that matches `signature`."""
-        state = self.state()
+        state_dict = self.state_dict()
         x_examples = [
             torch.ones(leaf.event_shape, dtype=leaf.dtype, device=leaf.device)
             for leaf in signature.leaves
         ]
         x = tuple(x_examples) if signature.is_tuple else x_examples[0]
         [_, x_spec] = tree_flatten(x)
-        names = list(state)
-        num_state = len(names)
+        num_params = len(state_dict)
         num_primals = len(x_examples)
 
         def flat(*args: Tensor) -> Tree | tuple[Tree, Tree]:
-            params = dict(zip(names, args[:num_state], strict=True))
-            primal = tree_unflatten(args[num_state : num_state + num_primals], x_spec)
-            u_leaves = args[num_state + num_primals :]
+            params = dict(zip(state_dict, args[:num_params], strict=True))
+            primal = tree_unflatten(args[num_params : num_params + num_primals], x_spec)
+            u_leaves = args[num_params + num_primals :]
 
             with _reparametrize_module(self.module, params):
                 if not u_leaves:
@@ -289,7 +288,7 @@ class _TracedLinearization:
             # Fake tensors reject tensors that `op` captures from elsewhere. Check
             # the plain forward pass, since AD can fail on them less clearly.
             fake_trace = make_fx(flat, tracing_mode="fake")
-            fake_trace(*state.values(), *x_examples)
+            fake_trace(*state_dict.values(), *x_examples)
         except AssertionError as e:
             if "FakeTensor" not in str(e):
                 raise
@@ -303,10 +302,10 @@ class _TracedLinearization:
 
         [_, y_spec] = tree_flatten(y)
         u_examples = tree_leaves(tree_map(torch.zeros_like, y if self.reverse else x))
-        traced = fake_trace(*state.values(), *x_examples, *u_examples)
+        traced = fake_trace(*state_dict.values(), *x_examples, *u_examples)
         return _SplitTrace.from_graph(
             traced,
-            num_state=num_state,
+            num_state=num_params,
             num_primals=num_primals,
         )
 
@@ -369,7 +368,7 @@ class _TracedLinearization:
 
         assert self.split is not None
         split = self.split
-        state = self.state()
+        state = self.state_dict()
         num_saved = len(split.saved_dims)
         batch_numel = batch_shape.numel()
 
