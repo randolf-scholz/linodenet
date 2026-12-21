@@ -28,6 +28,7 @@ once per solve.
 
 from collections.abc import Callable
 from functools import partial
+from typing import NamedTuple, cast
 
 import pytest
 import torch
@@ -41,21 +42,29 @@ from imtskit_special.batched import make_batched_op
 
 type Operator = Callable[[Tensor], Tensor]
 type Implementation = Callable[[Residual, Tensor], Operator]
-type DirectionShape = int | tuple[int, ...] | None
-type TraceKey = tuple[
-    int,
-    tuple[int, ...],
-    tuple[int, ...],
-    torch.dtype,
-    torch.device,
-    bool,
-    DirectionShape,
-]
+
+type Shape = tuple[int, ...] | int | None
+type TensorResult = Tensor | tuple[Tensor, ...]
+type PrototypeAction[R] = Callable[[tuple[Tensor, ...]], R]
+type PrototypeFactory[R] = Callable[[tuple[Tensor, ...]], PrototypeAction[R]]
+
+
+class PrimalMetadata(NamedTuple):
+    shape: tuple[int, ...]
+    stride: tuple[int, ...]
+    dtype: torch.dtype
+    device: torch.device
+    requires_grad: bool
+
+
+type TraceKey = tuple[int, tuple[PrimalMetadata, ...], Shape]
 
 
 NUM_DIRECTIONS = 8
 NUM_STEPS = 1024
-_PROTOTYPE_TRACES: dict[TraceKey, tuple[Operator, Callable[[Tensor], Operator]]] = {}
+_PROTOTYPE_TRACES: dict[
+    TraceKey, tuple[Callable[..., TensorResult], PrototypeFactory[TensorResult]]
+] = {}
 
 
 class Residual(nn.Module):
@@ -110,9 +119,9 @@ def jvp_vmap(op: Operator, x: Tensor) -> Operator:
     return vmap(lambda direction: jvp(op, (x,), (direction,))[1])
 
 
-def _trace_prototype(
-    op: Operator, example_x: Tensor, *, dim: DirectionShape = None
-) -> Callable[[Tensor], Operator]:
+def _trace_prototype[**P, R: TensorResult](
+    op: Callable[P, R], *primals: Tensor, dim: Shape = None
+) -> PrototypeFactory[R]:
     r"""Split a batched JVP into primal preparation and tangent application.
 
     The trace has separate inputs for the primal x and the direction batch U.
@@ -127,16 +136,20 @@ def _trace_prototype(
     the factory and its action can run through `torch.compile`.
 
     Args:
-        op: A pure, deterministic tensor operator with fixed captured state.
-        example_x: Example primal whose tensor metadata specializes the trace.
-            The factory takes the actual linearization point as a runtime input.
+        op: A pure, deterministic operator with fixed captured state, taking
+            positional tensors and returning a tensor or a flat tuple of tensors.
+        primals: Example primals whose tensor metadata specializes the trace.
+            The factory takes the actual primals as a runtime tuple.
         dim: The leading direction shape. An integer specifies one direction
             axis, a tuple specifies multiple axes, and `()` specifies a single
             direction. `None` infers the leading shape from each input.
 
     Returns:
-        A factory taking x and returning an action that replaces the trailing
-        `x.shape` with `op(x).shape` and preserves the leading direction shape.
+        A factory taking a tuple of primals and returning an action taking a
+        tuple of tangents. All tangents share a leading direction shape and
+        each has the trailing shape of its corresponding primal. The result
+        preserves the output structure of `op` and prepends the direction shape
+        to each output tensor.
 
     Notes:
         The split uses tensor data dependencies. It assumes that operations
@@ -144,29 +157,35 @@ def _trace_prototype(
         Mutation, randomness, and Python control flow driven by tensor values
         are outside the prototype's supported scope.
     """
+    num_primals = len(primals)
+    if not num_primals:
+        raise ValueError("Expected at least one primal")
 
-    def single_jvp(x: Tensor, direction: Tensor) -> Tensor:
-        return jvp(op, (x,), (direction,))[1]
+    def single_jvp(*args: Tensor) -> R:
+        return jvp(op, args[:num_primals], args[num_primals:])[1]
 
     match dim:
         case None | []:
             # A single-direction trace also supports batching later with a variable size.
-            trace_fn = single_jvp
-            direction_shape = example_x.shape
+            head = ()
         case [d] | int(d):
-            trace_fn = vmap(single_jvp, in_dims=(None, 0))
-            direction_shape = (d, *example_x.shape)
+            head = (d,)
         case _:
             # Collapse fixed direction axes into the trace's contiguous leading axis.
-            trace_fn = vmap(single_jvp, in_dims=(None, 0))
-            direction_shape = (torch.Size(dim).numel(), *example_x.shape)
+            head = (torch.Size(dim).numel(),)
 
-    ZERO = example_x.new_zeros(direction_shape)
-    traced = make_fx(trace_fn)(example_x, ZERO)
+    trace_fn = (
+        vmap(single_jvp, (None,) * num_primals + (0,) * num_primals)
+        if head
+        else single_jvp
+    )
+    examples = tuple(x.new_zeros((*head, *x.shape)) for x in primals)
+    traced = make_fx(trace_fn)(*primals, *examples)
 
     traced.graph.eliminate_dead_code()
-    _, tangent = [node for node in traced.graph.nodes if node.op == "placeholder"]
-    apply_nodes = {tangent}
+    inputs = [node for node in traced.graph.nodes if node.op == "placeholder"]
+    tangents = inputs[num_primals:]
+    apply_nodes = set(tangents)
     # In topological order, propagate dependence on directions through every input
     # edge. The return belongs to application even for a constant JVP.
     for node in traced.graph.nodes:
@@ -184,8 +203,9 @@ def _trace_prototype(
     ]
     prepare_graph, apply_graph = Graph(), Graph()
     prepare_values = {}
-    apply_values = {tangent: apply_graph.placeholder("directions")}
-    apply_values.update({node: apply_graph.placeholder(node.name) for node in saved})
+    apply_values = {
+        node: apply_graph.placeholder(node.name) for node in (*tangents, *saved)
+    }
     for node in traced.graph.nodes:
         if node.op == "get_attr":
             # Captured attributes can be read directly by either graph.
@@ -195,7 +215,7 @@ def _trace_prototype(
             prepare_values[node] = prepare_graph.node_copy(
                 node, prepare_values.__getitem__
             )
-        elif node is not tangent:
+        elif node not in tangents:
             apply_values[node] = apply_graph.node_copy(node, apply_values.__getitem__)
 
     prepare_graph.output(tuple(prepare_values[node] for node in saved))
@@ -205,55 +225,81 @@ def _trace_prototype(
     prepare = GraphModule(traced, prepare_graph)
     apply = GraphModule(traced, apply_graph)
 
-    def make_action(x: Tensor, /) -> Operator:
-        intermediates = prepare(x)
+    def make_action(points: tuple[Tensor, ...], /) -> PrototypeAction[R]:
+        intermediates = prepare(*points)
+        input_shapes = tuple(x.shape for x in points)
         # Map over directions only. All of them share the primal intermediates.
         apply_batch = (
-            vmap(apply, (0, *(None for _ in intermediates))) if dim is None else apply
+            vmap(apply, (0,) * num_primals + (None,) * len(intermediates))
+            if dim is None
+            else apply
         )
 
-        def packed(u: Tensor, /) -> Tensor:
+        def packed(directions: tuple[Tensor, ...], /) -> R:
             # Match the contiguous layout used to trace the packed directions.
-            return apply_batch(u.contiguous(), *intermediates)
+            return apply_batch(*(u.contiguous() for u in directions), *intermediates)
+
+        def restore_shape(y: R, head: torch.Size, /) -> R:
+            if isinstance(y, Tensor):
+                return cast("R", y.reshape((*head, *y.shape[1:])))
+            return cast("R", tuple(t.reshape((*head, *t.shape[1:])) for t in y))
 
         match dim:
             case None:
 
-                def dynamic(u: Tensor, /) -> Tensor:
-                    split = u.ndim - x.ndim
-                    assert u.shape[split:] == x.shape, "Expected shape (..., *xs)"
-                    head = u.shape[:split]
-                    flattened = u.reshape((head.numel(), *x.shape))
-                    y = packed(flattened)
-                    return y.reshape((*head, *y.shape[1:]))
+                def dynamic(directions: tuple[Tensor, ...], /) -> R:
+                    assert len(directions) == num_primals, (
+                        "Expected one tangent per primal"
+                    )
+                    first = directions[0]
+                    head = first.shape[: first.ndim - len(input_shapes[0])]
+                    assert tuple(u.shape for u in directions) == tuple(
+                        (*head, *shape) for shape in input_shapes
+                    ), "Expected tangents with a shared leading direction shape"
+                    size = head.numel()
+                    flattened = tuple(
+                        u.reshape((size, *shape))
+                        for u, shape in zip(directions, input_shapes, strict=True)
+                    )
+                    return restore_shape(packed(flattened), head)
 
                 return dynamic
 
             case []:
 
-                def specialized_0(u: Tensor, /) -> Tensor:
-                    assert u.shape == x.shape, "Expected shape (*x.shape,)"
-                    return apply(u.contiguous(), *intermediates)
+                def specialized_0(directions: tuple[Tensor, ...], /) -> R:
+                    assert tuple(u.shape for u in directions) == input_shapes, (
+                        "Expected primal shapes"
+                    )
+                    return packed(directions)
 
                 return specialized_0
 
             case [d] | int(d):
+                expected_shapes = tuple((d, *shape) for shape in input_shapes)
 
-                def specialized_1(u: Tensor, /) -> Tensor:
-                    assert u.shape == (d, *x.shape), "Expected shape (d, *xs)"
-                    return packed(u)
+                def specialized_1(directions: tuple[Tensor, ...], /) -> R:
+                    assert tuple(u.shape for u in directions) == expected_shapes, (
+                        "Expected shape (d, *xs)"
+                    )
+                    return packed(directions)
 
                 return specialized_1
 
             case _:
                 head = torch.Size(dim)
                 size = head.numel()
+                expected_shapes = tuple((*head, *shape) for shape in input_shapes)
 
-                def specialized_n(u: Tensor, /) -> Tensor:
-                    assert u.shape == (*head, *x.shape), "Expected shape (*us, *xs)"
-                    flattened = u.reshape((size, *x.shape))
-                    y = packed(flattened)
-                    return y.reshape((*head, *y.shape[1:]))
+                def specialized_n(directions: tuple[Tensor, ...], /) -> R:
+                    assert tuple(u.shape for u in directions) == expected_shapes, (
+                        "Expected shape (*us, *xs)"
+                    )
+                    flattened = tuple(
+                        u.reshape((size, *shape))
+                        for u, shape in zip(directions, input_shapes, strict=True)
+                    )
+                    return restore_shape(packed(flattened), head)
 
                 return specialized_n
 
@@ -261,19 +307,32 @@ def _trace_prototype(
 
 
 @torch.compiler.assume_constant_result
-def _prototype_trace_key(op: Operator, x: Tensor, dim: DirectionShape, /) -> TraceKey:
+def _prototype_trace_key[**P, R: TensorResult](
+    op: Callable[P, R], *primals: Tensor, dim: Shape
+) -> TraceKey:
     # Dynamo runs the FX trace during capture and uses only its cache key as a constant.
-    key = (id(op), tuple(x.shape), x.stride(), x.dtype, x.device, x.requires_grad, dim)
+    metadata = tuple(
+        PrimalMetadata(
+            shape=tuple(x.shape),
+            stride=x.stride(),
+            dtype=x.dtype,
+            device=x.device,
+            requires_grad=x.requires_grad,
+        )
+        for x in primals
+    )
+    key = (id(op), metadata, dim)
     if key not in _PROTOTYPE_TRACES:
         # Retain the operator so its identity cannot be reused for a different callable.
-        _PROTOTYPE_TRACES[key] = (op, _trace_prototype(op, x, dim=dim))
+        _PROTOTYPE_TRACES[key] = (op, _trace_prototype(op, *primals, dim=dim))
     return key
 
 
-def prototype(op: Operator, x: Tensor, /, *, dim: DirectionShape = None) -> Operator:
+def prototype(op: Operator, x: Tensor, /, *, dim: Shape = None) -> Operator:
     r"""Build the batched JVP at x for a pure operator with fixed captured state."""
-    _, prepare_action = _PROTOTYPE_TRACES[_prototype_trace_key(op, x, dim)]
-    return prepare_action(x)
+    _, prepare_action = _PROTOTYPE_TRACES[_prototype_trace_key(op, x, dim=dim)]
+    apply = cast("PrototypeFactory[Tensor]", prepare_action)((x,))
+    return lambda u: apply((u,))
 
 
 def prototype_forward(op: Operator, x: Tensor, /) -> Operator:
