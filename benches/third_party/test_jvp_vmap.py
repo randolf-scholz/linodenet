@@ -11,7 +11,8 @@ OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 uv run pytest -o addopts= \
 
 Each measurement includes constructing the action and applying it to one or
 1024 batches of directions. The first call checks correctness and warms up
-`torch.compile(fullgraph=True)` outside the timing.
+`torch.compile` outside the timing. Only applying the action to one batch is
+compiled. Action construction and iteration over batches run eagerly.
 The benchmarks run on CUDA when available and on CPU otherwise. CUDA timings
 include waiting for kernels to finish.
 
@@ -32,7 +33,7 @@ from torch import Tensor, nn
 from torch.func import jvp, linearize, vjp, vmap
 
 type Operator = Callable[[Tensor], Tensor]
-type Implementation = Callable[[Operator, Tensor], Operator]
+type Implementation = Callable[[Residual, Tensor], Operator]
 
 NUM_DIRECTIONS = 8
 NUM_BATCHES = 1024
@@ -122,20 +123,16 @@ def analytic_action(op: Residual, x: Tensor, *, reverse: bool) -> Operator:
 
 
 FORWARD_IMPLEMENTATIONS: dict[str, Implementation] = {
-    implementation.__name__: implementation
-    for implementation in (
-        double_vjp_vmap,
-        jvp_vmap,
-        vjp_vmap_vjp,
-        linearize_vmap,
-    )
+    "double_vjp_vmap": double_vjp_vmap,
+    "jvp_vmap": jvp_vmap,
+    "vjp_vmap_vjp": vjp_vmap_vjp,
+    "linearize_vmap": linearize_vmap,
+    "analytic": partial(analytic_action, reverse=False),
 }
 REVERSE_IMPLEMENTATIONS: dict[str, Implementation] = {
-    implementation.__name__: implementation
-    for implementation in (
-        vjp_vmap,
-        jvp_vjp_vmap,
-    )
+    "vjp_vmap": vjp_vmap,
+    "jvp_vjp_vmap": jvp_vjp_vmap,
+    "analytic": partial(analytic_action, reverse=True),
 }
 
 
@@ -154,13 +151,19 @@ def compiled(request: pytest.FixtureRequest) -> bool:
     return request.param
 
 
+def _apply_batch(action: Operator, directions: Tensor) -> Tensor:
+    return action(directions)
+
+
 def _apply_batches(
     make_action: Callable[[Tensor], Operator],
     x: Tensor,
     direction_batches: tuple[Tensor, ...],
+    *,
+    apply_batch: Callable[[Operator, Tensor], Tensor],
 ) -> tuple[Tensor, ...]:
     action = make_action(x)
-    return tuple(action(d) for d in direction_batches)
+    return tuple(apply_batch(action, directions) for directions in direction_batches)
 
 
 def _benchmark(
@@ -184,19 +187,16 @@ def _benchmark(
         for _ in range(num_batches)
     )
 
-    if implementation == "analytic":
-        make_action = partial(analytic_action, op, reverse=reverse)
-    else:
-        methods = REVERSE_IMPLEMENTATIONS if reverse else FORWARD_IMPLEMENTATIONS
-        make_action = partial(methods[implementation], op)
+    methods = REVERSE_IMPLEMENTATIONS if reverse else FORWARD_IMPLEMENTATIONS
+    make_action = partial(methods[implementation], op)
 
-    run = partial(_apply_batches, make_action)
-
+    apply_batch = _apply_batch
     if compiled:
-        # All variants share the same workload function and Dynamo's recompile limit.
+        # All variants share the same single-batch function and Dynamo's recompile limit.
         torch.compiler.reset()
-        run = torch.compile(run)
+        apply_batch = torch.compile(apply_batch)
 
+    run = partial(_apply_batches, make_action, apply_batch=apply_batch)
     result = run(x, directions)
     expected = op.expected(x, directions, reverse=reverse)
     torch.testing.assert_close(result, expected, atol=5e-5, rtol=1e-4)
@@ -204,9 +204,9 @@ def _benchmark(
     if device.type == "cuda":
 
         def run_cuda() -> tuple[Tensor, ...]:
-            result = run(x, directions)
+            r = run(x, directions)
             torch.cuda.synchronize(device)
-            return result
+            return r
 
         torch.cuda.synchronize(device)
         benchmark(run_cuda)
@@ -214,7 +214,7 @@ def _benchmark(
         benchmark(run, x, directions)
 
 
-@pytest.mark.parametrize("implementation", [*FORWARD_IMPLEMENTATIONS, "analytic"])
+@pytest.mark.parametrize("implementation", FORWARD_IMPLEMENTATIONS)
 def test_forward_single(
     benchmark: BenchmarkFixture,
     device: torch.device,
@@ -231,7 +231,7 @@ def test_forward_single(
     )
 
 
-@pytest.mark.parametrize("implementation", [*FORWARD_IMPLEMENTATIONS, "analytic"])
+@pytest.mark.parametrize("implementation", FORWARD_IMPLEMENTATIONS)
 def test_forward_many(
     benchmark: BenchmarkFixture,
     device: torch.device,
@@ -248,7 +248,7 @@ def test_forward_many(
     )
 
 
-@pytest.mark.parametrize("implementation", [*REVERSE_IMPLEMENTATIONS, "analytic"])
+@pytest.mark.parametrize("implementation", REVERSE_IMPLEMENTATIONS)
 def test_reverse_single(
     benchmark: BenchmarkFixture,
     device: torch.device,
@@ -265,7 +265,7 @@ def test_reverse_single(
     )
 
 
-@pytest.mark.parametrize("implementation", [*REVERSE_IMPLEMENTATIONS, "analytic"])
+@pytest.mark.parametrize("implementation", REVERSE_IMPLEMENTATIONS)
 def test_reverse_many(
     benchmark: BenchmarkFixture,
     device: torch.device,
