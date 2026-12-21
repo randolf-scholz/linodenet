@@ -145,34 +145,30 @@ def _benchmark(
 ) -> None:
     rng = torch.Generator(device=device).manual_seed(0)
     batch_size, n = 32, 512
-    op = Residual(torch.randn(n, n, device=device, generator=rng), num_steps=num_steps)
-
     x = torch.randn(batch_size, n, device=device, generator=rng)  # (batch, n)
     u0 = torch.randn(batch_size, n, NUM_DIRECTIONS, device=device, generator=rng)
+    mat = torch.randn(n, n, device=device, generator=rng)
 
+    op = Residual(mat, num_steps=num_steps)
     fn = partial(op.fixed_point, make_action=impl)
+
     if compiled:
         torch.compiler.reset()
         fn = torch.compile(fn)
 
-    def run() -> Tensor:
-        return fn(x, u0)
-
-    result = run()
+    # warmup
+    result = fn(x, u0)
     expected = op.expected(x, u0, reverse=reverse)
     torch.testing.assert_close(result, expected, atol=5e-5, rtol=1e-4)
 
-    if device.type == "cuda":
-
-        def run_cuda() -> Tensor:
-            r = run()
+    def run() -> None:
+        if device.type == "cuda":
             torch.cuda.synchronize(device)
-            return r
+        fn(x, u0)
+        if device.type == "cuda":
+            torch.cuda.synchronize(device)
 
-        torch.cuda.synchronize(device)
-        benchmark(run_cuda)
-    else:
-        benchmark(run)
+    benchmark(run)
 
 
 @pytest.mark.parametrize(
