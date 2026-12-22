@@ -62,20 +62,6 @@ hooks = [
 
 
 [[repos]]
-repo = "local"
-hooks = [
-    {
-        id = "tach",
-        name = "tach",
-        description = "Check that the pyproject.toml and setup.cfg versions match.",
-        entry = "tach check",
-        pass_filenames = false,
-        language = "system",
-    },
-]
-
-
-[[repos]]
 repo = "https://github.com/randolf-scholz/assorted-hooks.git"
 rev = "v0.9.1"
 hooks = [
@@ -108,28 +94,47 @@ hooks = [
         ],
     },
     { id = "check-clean-interface", files = "/src/" },
-]
-
-
-[[repos]]
-repo = "local"
-
-hooks = [
     {
-        id = "just-lsp",
-        name = "just-lsp",
-        entry = "just-lsp analyze",
-        language = "python",
-        additional_dependencies = ["just-lsp"],
-        types = ["just"],
-        pass_filenames = false,
+        id = "pyright-concise",
+        groups = ["unused"],
+        stages = ["manual"],
     }
 ]
 
 
 [[repos]]
+repo = "https://github.com/igorshubovych/markdownlint-cli"
+rev = "v0.50.1"
+hooks = [
+    {
+        id = "markdownlint",
+        args = ["--disable", "MD013", "MD033", "MD010", "--"],
+    },
+]
+
+
+[[repos]]
+repo = "https://github.com/koalaman/shellcheck-precommit"
+rev = "v0.12.0"
+hooks = [
+    {
+        id = "shellcheck",
+        args = ["-x", "--shell=bash", "--color=always", "--format=gcc", "--"],
+    },
+]
+
+
+[[repos]]
 repo = "local"
 hooks = [
+    {
+        id = "tach",
+        name = "tach",
+        description = "Check that the pyproject.toml and setup.cfg versions match.",
+        entry = "tach check",
+        pass_filenames = false,
+        language = "system",
+    },
     {
         id = "unknown-inline-pragma",
         name = "unknown-inline-pragma",
@@ -164,46 +169,15 @@ hooks = [
         ''',
         types = ["python"],
     },
-]
-
-
-[[repos]]
-repo = "https://github.com/igorshubovych/markdownlint-cli"
-rev = "v0.50.1"
-hooks = [
     {
-        id = "markdownlint",
-        args = ["--disable", "MD013", "MD033", "MD010", "--"],
+        id = "just-lsp",
+        name = "just-lsp",
+        entry = "just-lsp analyze",
+        language = "python",
+        additional_dependencies = ["just-lsp"],
+        types = ["just"],
+        pass_filenames = false,
     },
-]
-
-
-[[repos]]
-repo = "https://github.com/koalaman/shellcheck-precommit"
-rev = "v0.12.0"
-hooks = [
-    {
-        id = "shellcheck",
-        args = ["-x", "--shell=bash", "--color=always", "--format=gcc", "--"],
-    },
-]
-
-
-[[repos]]
-repo = "https://github.com/randolf-scholz/assorted-hooks.git"
-rev = "v0.9.1"
-hooks = [
-    {
-        id = "pyright-concise",
-        groups = ["unused"],
-        stages = ["manual"],
-    }
-]
-
-
-[[repos]]
-repo = "local"
-hooks = [
     {
         id = "pyrefly",
         name = "pyrefly",
