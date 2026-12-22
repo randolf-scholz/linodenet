@@ -6,9 +6,10 @@ set positional-arguments
 
 mod docs
 
-export TOX_PARALLEL := env("TOX_PARALLEL", "auto")
-export TOX_CPUS_PER_WORKER := env("TOX_CPUS_PER_WORKER", "2")
-export PROJECT_ROOT := canonicalize(justfile_directory())
+PROJECT_DIR := canonicalize(justfile_directory())
+SOURCE_DIR := "src"
+TESTS_DIR := "tests"
+BUILD_DIR := "build"
 
 ty := "uvx ty@1.5.0"
 ruff := "uvx ruff@0.17.8"
@@ -20,6 +21,9 @@ mypy := "uvx mypy@2.5.0"
 pyclean := "uvx pyclean"
 tuna := "uvx tuna"
 
+export TOX_PARALLEL := env("TOX_PARALLEL", "auto")
+export TOX_CPUS_PER_WORKER := env("TOX_CPUS_PER_WORKER", "2")
+
 [doc('List available commands.')]
 help:
     @just --justfile {{ justfile() }} --list --list-submodules --unsorted
@@ -27,8 +31,9 @@ help:
 [private]
 [script]
 assert-in-project $project:
-    cd -P -- "$PROJECT_ROOT/$project"
-    [[ "$PWD" == "$PROJECT_ROOT" || "$PWD" == "$PROJECT_ROOT/"* ]] || {
+    project_root={{ quote(PROJECT_DIR) }}
+    cd -P -- "$project_root/$project"
+    [[ "$PWD" == "$project_root" || "$PWD" == "$project_root/"* ]] || {
         echo "Outside project root: $PWD" >&2
         exit 1
     }
@@ -67,7 +72,7 @@ lock *args:
     # Discover the selected project through a symlink outside the workspace.
     set -v
     project_dir=$(pwd -P)
-    lock_dir=$(mktemp -d -- "/tmp/${PROJECT_ROOT##*/}.lock.XXXXXX")
+    lock_dir=$(mktemp -d -- {{ quote("/tmp/" + file_name(PROJECT_DIR) + ".lock.XXXXXX") }})
     lock_project="$lock_dir/${project_dir##*/}"
     ln -s -- "$project_dir" "$lock_project"
     uv lock --project "$lock_project" "$@"
@@ -141,8 +146,11 @@ bench *args:
 [group("test")]
 profile-imports:
     uv run python -X importtime -c 'import numpy, torch, torchode; import imtskit' \
-        2> tests/import_time.log
-    {{ tuna }} tests/import_time.log
+        2> {{ quote(TESTS_DIR / "import_time.log") }}
+    {{ tuna }} {{ quote(TESTS_DIR / "import_time.log") }}
+
+# Pytest splits testpaths into arguments and expands each as a glob.
+coverage_testpaths := replace_regex(quote(SOURCE_DIR) + " " + quote(TESTS_DIR), '[*?\[]', '[$0]')
 
 [doc("Run a project's tests and doctests with branch coverage and write .reports/coverage/index.html.")]
 [group("test")]
@@ -151,11 +159,11 @@ coverage *args:
     COVERAGE_FILE=.reports/coverage/.coverage \
         uv run --with 'pytest-cov' pytest \
         -p pytest_cov \
-        -o 'testpaths=src tests' \
+        -o {{ quote("testpaths=" + coverage_testpaths) }} \
         --doctest-modules \
-        --ignore="tests/experiments" \
+        --ignore={{ quote(TESTS_DIR / "experiments") }} \
         --cov-branch \
-        --cov="src" \
+        --cov={{ quote(SOURCE_DIR) }} \
         --cov-report="term-missing" \
         --cov-report="html:.reports/coverage" \
         "$@"
@@ -185,7 +193,8 @@ clean_exclusions := "-path './third_party' -prune -o -name '.venv' -prune -o"
 [doc("Remove generated artifacts and caches.")]
 [group("build")]
 clean:
-    find . -maxdepth 1 -type d -name 'build' -exec rm -rf -- {} +  # scikit-build-core
+    find . -maxdepth 1 -type d -name {{ quote(replace_regex(BUILD_DIR, '[*?\[\\]', '\$0')) }} \
+        -exec rm -rf -- {} +  # scikit-build-core
     find . -maxdepth 1 -type d -name 'dist' -exec rm -rf -- {} +  # uv build
     find . {{ clean_exclusions }} -type d -name '__pycache__' -prune -exec rm -rf -- {} +
     find . {{ clean_exclusions }} -type d -name '.tox' -prune -exec rm -rf -- {} +  # tox

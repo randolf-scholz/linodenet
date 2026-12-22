@@ -3,20 +3,21 @@ set minimum-version := "1.59.0"
 set shell := ["sh", "-cu"]
 set positional-arguments
 
+DOCS_DIR := canonicalize(source_directory())
 zensical := "uvx --with 'mkdocstrings[python]' -- zensical"
 
 [default]
 [doc('List available commands.')]
 help:
-    @just --justfile {{ quote(source_directory() / "justfile") }} --list --unsorted
+    @just --justfile {{ quote(DOCS_DIR / "justfile") }} --list --unsorted
 
 alias make := build
 
 [doc("Build the Zensical site with generated API Markdown and strict validation.")]
 build *zensical_args:
     # Stage authored pages and static files, and generate API Markdown and navigation.
-    uv run python prepare_sources.py
-    {{ zensical }} build --strict --config-file zensical.toml "$@"
+    uv run python {{ quote(DOCS_DIR / "prepare_sources.py") }}
+    {{ zensical }} build --strict --config-file {{ quote(DOCS_DIR / "zensical.toml") }} "$@"
 
 [doc('Clean all documentation build artifacts.')]
 clean:
