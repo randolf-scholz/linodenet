@@ -45,9 +45,8 @@ python-version = "3.13"
 minversion = "9.2.0"
 strict_xfail = true
 testpaths = ["tests"]
-addopt = [
-    "--disable-plugin-autoload",
-]
+addopts = ["--disable-plugin-autoload"]
+
 
 [tool.ruff]
 extend = "../../pyproject.toml"

@@ -51,9 +51,7 @@ filterwarnings = [
     'ignore:`torch\.jit\..*` is not supported in Python:DeprecationWarning',
     'ignore:`torch\.jit\..*` is not supported in Python:FutureWarning',
 ]
-addopt = [
-    "--disable-plugin-autoload",
-]
+addopts = ["--disable-plugin-autoload"]
 
 
 [tool.ruff]

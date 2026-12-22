@@ -48,9 +48,8 @@ src = ["src", "tests"]
 minversion = "9.2.0"
 testpaths = ["tests"]
 strict_xfail = true
-addopt = [
-    "--disable-plugin-autoload",
-]
+addopts = ["--disable-plugin-autoload"]
+
 
 [tool.tox]
 requires = ["tox>=4.71.0", "tox-uv>=1.40.1"]
