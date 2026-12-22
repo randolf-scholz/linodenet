@@ -7,7 +7,7 @@ build-backend = "uv_build"
 requires-python = ">=3.12"
 name = "torch-parametrize"
 version = "0.1.0"
-description = "Cached PyTorch parametrizations that train under torch.compile and TorchScript"
+description = "Cached PyTorch parametrizations, compatible with torch.compile and TorchScript"
 readme = "README.md"
 license = "Apache-2.0"
 license-files = ["LICENSE"]
