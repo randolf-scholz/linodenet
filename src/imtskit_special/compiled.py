@@ -378,10 +378,8 @@ _singular_triplet                   : Fn | None  = RAW_KERNELS.get("singular_tri
 _spectral_norm                      : Fn | None  = RAW_KERNELS.get("spectral_norm")
 # fmt: on
 
-AVAILABLE_KERNELS: Final[frozenset[str]] = frozenset(
-    {
-        name
-        for name in KnownFunctions.__required_keys__
-        if RAW_KERNELS.get(name) is not None
-    }
-)
+AVAILABLE_KERNELS: Final[frozenset[str]] = frozenset({
+    name
+    for name in KnownFunctions.__required_keys__
+    if RAW_KERNELS.get(name) is not None
+})
