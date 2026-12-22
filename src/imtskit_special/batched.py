@@ -38,7 +38,7 @@ __all__ = [
 ]
 
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from typing import Any, Literal, NamedTuple, Protocol, overload
 
 import torch
@@ -265,20 +265,22 @@ class _TracedLinearization:
 
     The first call traces the split action for a single sample and keeps that
     single trace; later calls must match its per-sample signature. At runtime,
-    `vmap` maps both parts of the trace over the batch dimensions. The module's
-    parameters and buffers are graph inputs, read fresh on every call.
-    """
+    one `vmap` level maps both parts of the trace over the flattened batch
+    dimensions. The module's parameters and buffers are graph inputs, read fresh
+    on every call.
 
-    # Both parts of the trace mapped over one batch axis, set by the first call.
-    prepare_batch: Callable[..., Any]
-    apply_batch: Callable[..., Any]
+    Each input tensor is either batched, with the common batch shape, or shared,
+    without batch dimensions. Shared tensors are not mapped by `vmap`, so all
+    samples use them without a copy. If no tensor has batch dimensions, all of
+    them count as batched with the batch shape `()`.
+    """
 
     def __init__(
         self,
         op: Callable[[Any], Any],
         /,
         *,
-        event_ndim: int,
+        event_ndim: int | Sequence[int],
         randomness: Randomness,
         reverse: bool,
     ) -> None:
@@ -287,15 +289,22 @@ class _TracedLinearization:
             raise TypeError(
                 f"Expected an nn.Module or a method bound to one, got {op!r}."
             )
-        if event_ndim < 0:
+        # A single value applies to every tensor of the primal.
+        event_ndim = event_ndim if isinstance(event_ndim, int) else tuple(event_ndim)
+        if min(event_ndim if isinstance(event_ndim, tuple) else (event_ndim,)) < 0:
             raise ValueError(f"event_ndim must be non-negative, got {event_ndim}")
         self.op = op
         self.module = module
         self.reverse = reverse
-        self.event_ndim = event_ndim
+        self.event_ndim: int | tuple[int, ...] = event_ndim
         self.randomness: Randomness = randomness
         self.signature: _Signature | None = None
         self.split: _SplitTrace | None = None
+        # Both parts of the trace mapped over the batch, by which tensors of the
+        # primal are batched (`True`) or shared (`False`).
+        self.batched: dict[
+            tuple[bool, ...], tuple[Callable[..., Any], Callable[..., Any]]
+        ] = {}
 
     @property
     def state_dict(self) -> dict[str, Tensor]:
@@ -361,6 +370,9 @@ class _TracedLinearization:
     def ensure_traced(self, *leaves: Tensor, is_tuple: bool) -> None:
         r"""Trace on the first call; reject a different signature later.
 
+        Also builds the batched parts of the trace for the pattern of batched
+        and shared tensors, once per pattern.
+
         `torch.compile` runs this eagerly during capture and treats the result
         as a constant, so tracing never happens inside the captured graph.
         Dynamo passes tensors and flags here but garbles structured constants,
@@ -374,35 +386,41 @@ class _TracedLinearization:
             raise RuntimeError(
                 "Create the factory outside `torch.compile`, for example in `__init__`."
             )
+        # The trace has one sample, so the per-sample slices must be contiguous
+        # like its examples. `__call__` views the inputs, so it never copies.
+        assert all(t.is_contiguous() for t in leaves), (
+            "Expected contiguous inputs, since they are viewed, never copied"
+        )
+        match self.event_ndim:
+            case int(e):
+                event_ndims: tuple[int, ...] = (e,) * len(leaves)
+            case tuple(es) if len(es) == len(leaves):
+                event_ndims = es
+            case es:
+                raise ValueError(
+                    f"Got {len(es)} values for event_ndim,"
+                    f" but the primal has {len(leaves)} tensors."
+                )
+        if any(t.ndim < e for t, e in zip(leaves, event_ndims, strict=True)):
+            raise ValueError(
+                f"Expected tensors with at least {event_ndims} dimensions,"
+                f" got {[t.ndim for t in leaves]}."
+            )
         signature = _Signature(
             spec=tree_structure(leaves if is_tuple else leaves[0]),
             leaves=tuple(
                 _LeafSignature(
-                    event_shape=tuple(t.shape[t.ndim - self.event_ndim :]),
+                    event_shape=tuple(t.shape[t.ndim - e :]),
                     dtype=t.dtype,
                     device=t.device,
                 )
-                for t in leaves
+                for t, e in zip(leaves, event_ndims, strict=True)
             ),
         )
         match self.signature:
             case None:
                 self.signature = signature
                 self.split = self.trace(signature)
-                # Values that depend only on the module state, like a weight matrix,
-                # are the same for every sample. Keep them unbatched, so the action
-                # applies them to all samples at once.
-                self.prepare_batch = vmap(
-                    self.split.prepare,
-                    in_dims=(None, 0),
-                    out_dims=(0, self.split.saved_dims),  # type: ignore
-                    randomness=self.randomness,
-                )
-                self.apply_batch = vmap(
-                    self.split.apply,
-                    in_dims=(self.split.saved_dims, 0),
-                    randomness=self.randomness,
-                )
             case _ if self.signature == signature:
                 pass
             case _:
@@ -411,37 +429,83 @@ class _TracedLinearization:
                     " Only the leading batch sizes may change; create a new factory."
                 )
 
+        # A tensor is batched if it has the most batch dimensions.
+        batch_ndims = [t.ndim - e for t, e in zip(leaves, event_ndims, strict=True)]
+        mapped = tuple(n == max(batch_ndims) for n in batch_ndims)
+        if mapped in self.batched:
+            return
+        split = self.split
+        assert split is not None
+        x_dims = tree_unflatten([0 if m else None for m in mapped], signature.spec)
+        # Values that depend only on the module state, like a weight matrix,
+        # are the same for every sample. Keep them unbatched, so the action
+        # applies them to all samples at once.
+        self.batched[mapped] = (
+            vmap(
+                split.prepare,
+                in_dims=(None, x_dims),
+                out_dims=(0, split.saved_dims),  # type: ignore[arg-type]
+                randomness=self.randomness,
+            ),
+            vmap(
+                split.apply,
+                # Directions of the reverse mode are structured like `y`, which
+                # has the full batch shape.
+                in_dims=(split.saved_dims, 0 if self.reverse else x_dims),
+                randomness=self.randomness,
+            ),
+        )
+
     def __call__(self, x: Tree, /) -> tuple[Any, Callable[[Any], Any]]:
-        # Split every tensor into its batch shape and its event shape.
-        leaves: list[Tensor] = tree_leaves(x)
-        batch_shapes = [t.shape[: t.ndim - self.event_ndim] for t in leaves]
-
+        leaves: list[Tensor]
+        leaves, spec = tree_flatten(x)
         assert len(leaves) > 0, "Expected at least one input tensor"
-        assert all(t.ndim >= self.event_ndim for t in leaves), (
-            f"Expected every tensor to have at least {self.event_ndim} dimensions"
-        )
-        assert all(s == batch_shapes[0] for s in batch_shapes), (
-            "Expected one batch shape for all tensors"
-        )
-
         self.ensure_traced(*leaves, is_tuple=isinstance(x, tuple))
+        assert self.signature is not None
+        assert self.split is not None
 
-        batch_shape = batch_shapes[0]
-        NUM = batch_shape.numel()
-        NDIM = len(batch_shape)
+        # Split every tensor into its batch shape and its event shape.
+        shapes: list[torch.Size] = [
+            t.shape[: t.ndim - len(s.event_shape)]
+            for t, s in zip(leaves, self.signature.leaves, strict=True)
+        ]
+        batch_shape = max(shapes, key=len)
+        mapped = tuple(len(s) == len(batch_shape) for s in shapes)
+        assert all(not s or s == batch_shape for s in shapes), (
+            f"Expected broadcastable batch shapes, each {batch_shape} or (), got {shapes}"
+        )
+        prepare, apply = self.batched[mapped]
+        N, NDIM = batch_shape.numel(), len(batch_shape)
 
-        # Flatten the batch dimensions into one `vmap` axis. The trace has one
-        # sample, so the per-sample slices must be contiguous like its examples.
-        flat_x = tree_map(lambda t: t.reshape((NUM, *t.shape[NDIM:])).contiguous(), x)
-        flat_y, saved = self.prepare_batch(self.state_dict, flat_x)
-        y: Tree = tree_map(lambda t: t.reshape((*batch_shape, *t.shape[1:])), flat_y)
+        # Flatten the batch dimensions of the batched tensors into one `vmap` axis.
+        flat_x = [
+            t.view(N, *t.shape[NDIM:]) if m else t
+            for t, m in zip(leaves, mapped, strict=True)
+        ]
+        flat_y, saved = prepare(self.state_dict, tree_unflatten(flat_x, spec))
+        y: Tree = tree_map(lambda t: t.view(*batch_shape, *t.shape[1:]), flat_y)
+
+        # Directions and actions structured like `y` are always batched. The
+        # cotangent of a shared tensor sums over the batch.
+        full = (True,) * self.split.y_spec.num_leaves
+        u_mapped, du_mapped = (full, mapped) if self.reverse else (mapped, full)
 
         def action(u: Tree, /) -> Tree:  # [*batch, *events] -> [*batch, *events]
-            flat_u = tree_map(
-                lambda t: t.reshape((NUM, *t.shape[NDIM:])).contiguous(), u
+            u_leaves, u_spec = tree_flatten(u)
+            flat_u = [
+                t.view(N, *t.shape[NDIM:]) if m else t
+                for t, m in zip(u_leaves, u_mapped, strict=True)
+            ]
+            du_leaves, du_spec = tree_flatten(
+                apply(saved, tree_unflatten(flat_u, u_spec))
             )
-            flat_du = self.apply_batch(saved, flat_u)
-            return tree_map(lambda t: t.reshape((*batch_shape, *t.shape[1:])), flat_du)
+            return tree_unflatten(
+                [
+                    d.view(*batch_shape, *d.shape[1:]) if m else d.sum(0)
+                    for d, m in zip(du_leaves, du_mapped, strict=True)
+                ],
+                du_spec,
+            )
 
         # Map over directions only. All of them share the saved values.
         fn = _vectorize(action, y if self.reverse else x, randomness=self.randomness)
@@ -452,7 +516,7 @@ def make_jvp[X: Tree, R: Tree](
     op: Callable[[X], R],  # [*xs] -> [*ys]
     /,
     *,
-    event_ndim: int = 1,
+    event_ndim: int | Sequence[int] = 1,
     randomness: Randomness = "error",
 ) -> JVP_Factory[X, R]:  # x ↦ ([*ys], [*us, *xs] -> [*us, *ys])
     r"""Construct a factory of batched JVP operators $Uₖ ↦ J(x)Uₖ$ with forward-mode semantics.
@@ -464,9 +528,13 @@ def make_jvp[X: Tree, R: Tree](
             the warning below. The parameters and buffers of the module are the
             only tensors it may capture.
         event_ndim: The number of trailing dimensions of each input tensor that
-            form one sample. The remaining leading dimensions are batch
-            dimensions, shared by all input tensors, and may change between
-            calls.
+            form one sample: one value for all tensors, or one per tensor of a
+            tuple input. The remaining leading dimensions are batch dimensions,
+            which may change between calls. Each tensor either has the common
+            batch shape or no batch dimensions; a tensor without them, like a
+            weight matrix with `event_ndim=2`, is shared by all samples without
+            a copy. Inputs must be contiguous, since they are viewed, never
+            copied.
         randomness: The `vmap` policy for PyTorch random operations in the
             batched action.
 
@@ -520,7 +588,7 @@ def make_vjp[X: Tree, R: Tree](
     op: Callable[[X], R],  # [*xs] -> [*ys]
     /,
     *,
-    event_ndim: int = 1,
+    event_ndim: int | Sequence[int] = 1,
     randomness: Randomness = "error",
 ) -> VJP_Factory[X, R]:  # x ↦ ([*ys], [*us, *ys] -> [*us, *xs])
     r"""Construct a factory of batched VJP operators $Uₖ ↦ J(x)ᵀUₖ$ with reverse-mode semantics.
@@ -532,9 +600,13 @@ def make_vjp[X: Tree, R: Tree](
             the warning below. The parameters and buffers of the module are the
             only tensors it may capture.
         event_ndim: The number of trailing dimensions of each input tensor that
-            form one sample. The remaining leading dimensions are batch
-            dimensions, shared by all input tensors, and may change between
-            calls.
+            form one sample: one value for all tensors, or one per tensor of a
+            tuple input. The remaining leading dimensions are batch dimensions,
+            which may change between calls. Each tensor either has the common
+            batch shape or no batch dimensions; a tensor without them, like a
+            weight matrix with `event_ndim=2`, is shared by all samples without
+            a copy. Inputs must be contiguous, since they are viewed, never
+            copied.
         randomness: The `vmap` policy for PyTorch random operations in the
             batched action.
 
