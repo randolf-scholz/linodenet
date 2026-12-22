@@ -176,6 +176,15 @@ def test_parametrization_list_skew_symmetric_cayley_and_rezero_supports_training
     assert not torch.allclose(model.weight, torch.zeros_like(model.weight))
 
 
+def test_parametrization_list_accepts_modules_in_constructor() -> None:
+    tensor = nn.Parameter(torch.tensor([[1.0, -2.0], [0.5, 3.0]]))
+    parametrization = ParametrizationList([ScaleByTwo(), ShiftByOne()], original=tensor)
+
+    assert len(parametrization) == 2
+    assert parametrization.original_parameter is tensor
+    assert_close(parametrization.cached_parameter, 2 * tensor + 1)
+
+
 def test_parametrization_list_right_inverse_inverts_forward_in_reverse_order() -> None:
     tensor = nn.Parameter(torch.zeros(2, 2))
     parametrization = ParametrizationList([], original=tensor)

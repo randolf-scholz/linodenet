@@ -161,7 +161,7 @@ class ParametrizationList(nn.ModuleList, metaclass=_post_init_hook):
         original: Tensor,
         unsafe: bool = False,
     ) -> None:
-        super().__init__(modules)
+        super().__init__()  # intentionally without arguments!
         if not isinstance(original, nn.Parameter):
             raise TypeError("tensor must be a nn.Parameter")
 
@@ -173,6 +173,9 @@ class ParametrizationList(nn.ModuleList, metaclass=_post_init_hook):
 
         # register the hook that makes the parametrized tensor stale after backward() call
         self.original_parameter.register_post_accumulate_grad_hook(self.set_stale)
+
+        # NOTE: must come last, since add_module evaluates the chain on original_parameter.
+        self.extend(modules)
 
     def __post_init__(self) -> None:
         if not self.unsafe:
