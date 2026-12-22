@@ -77,7 +77,7 @@ hooks = [
 
 [[repos]]
 repo = "https://github.com/randolf-scholz/assorted-hooks.git"
-rev = "v0.8.0"
+rev = "v0.9.1"
 hooks = [
     { id = "check-archived-hooks" },
     { id = "update-requirements" },
@@ -191,7 +191,7 @@ hooks = [
 
 [[repos]]
 repo = "https://github.com/randolf-scholz/assorted-hooks.git"
-rev = "v0.8.0"
+rev = "v0.9.1"
 hooks = [
     {
         id = "pyright-concise",
