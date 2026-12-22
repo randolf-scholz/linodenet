@@ -54,7 +54,7 @@ class LinearContraction(nn.Linear):
         register_parametrization(self, "weight", Contraction(lipschitz_bound=c))
         self.parametrizations: ModuleMapping[nn.Module]
         assert isinstance(self.parametrizations.weight, nn.Module)
-        param = self.parametrizations.weight.original_parameter
+        param = self.parametrizations.weight.original
         assert isinstance(param, nn.Parameter)
         self.weight_parameter: nn.Parameter = param
 
@@ -114,8 +114,8 @@ class RankOneContraction(nn.Module):
         self.parametrizations: ModuleMapping[nn.Module]
         assert isinstance(self.parametrizations.weight_u, nn.Module)
         assert isinstance(self.parametrizations.weight_v, nn.Module)
-        u_param = self.parametrizations.weight_u.original_parameter
-        v_param = self.parametrizations.weight_v.original_parameter
+        u_param = self.parametrizations.weight_u.original
+        v_param = self.parametrizations.weight_v.original
         assert isinstance(u_param, nn.Parameter)
         assert isinstance(v_param, nn.Parameter)
         self.weight_u_parameter: nn.Parameter = u_param
@@ -209,8 +209,8 @@ class LowRankContraction(nn.Module):
         self.parametrizations: ModuleMapping[nn.Module]
         assert isinstance(self.parametrizations.weight_u, nn.Module)
         assert isinstance(self.parametrizations.weight_v, nn.Module)
-        u_param = self.parametrizations.weight_u.original_parameter
-        v_param = self.parametrizations.weight_v.original_parameter
+        u_param = self.parametrizations.weight_u.original
+        v_param = self.parametrizations.weight_v.original
         assert isinstance(u_param, nn.Parameter)
         assert isinstance(v_param, nn.Parameter)
         self.weight_u_parameter: nn.Parameter = u_param

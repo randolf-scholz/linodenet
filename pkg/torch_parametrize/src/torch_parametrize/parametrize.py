@@ -3,7 +3,7 @@ r"""Cached parametrizations for PyTorch module parameters.
 ## Cache behavior
 
 Parametrized attributes are buffers backed by `ParametrizationList` caches.
-The trainable source remains in `original_parameter`. Attribute access reads
+The trainable source remains in `original`. Attribute access reads
 the cache rather than recomputing the parametrization.
 
 Call `update_parametrizations` after modifying parameters, or register an
@@ -127,7 +127,7 @@ class ParametrizationList(nn.ModuleList, metaclass=_post_init_hook):
     Args:
         modules: Modules applied in sequence. If any of them has no
             `right_inverse`, refreshes leave the source parameter unchanged.
-        original: Source `nn.Parameter`, stored as `original_parameter`.
+        original: Source `nn.Parameter`, stored as `original`.
         unsafe: Whether to skip shape and dtype checks on the transformations
             and their non-`None` right-inverse results.
 
@@ -137,7 +137,7 @@ class ParametrizationList(nn.ModuleList, metaclass=_post_init_hook):
         Gradient accumulation marks the cache stale and fills it with NaNs.
     """
 
-    original_parameter: nn.Parameter
+    original: nn.Parameter
     r"""PARAM: Original parameter from which the cached value is computed."""
     cached_parameter: Tensor
     r"""BUFFER: Holds cached version of the parametrized tensor."""
@@ -164,20 +164,20 @@ class ParametrizationList(nn.ModuleList, metaclass=_post_init_hook):
             raise TypeError("tensor must be a nn.Parameter")
 
         # get the tensor to parametrizations
-        self.register_parameter("original_parameter", original)
+        self.register_parameter("original", original)
         self.register_buffer("cached_parameter", None)
         self.register_buffer("is_stale", torch.tensor(True), persistent=True)
         self.unsafe = unsafe
 
         # register the hook that makes the parametrized tensor stale after backward() call
-        self.original_parameter.register_post_accumulate_grad_hook(self.set_stale)
+        self.original.register_post_accumulate_grad_hook(self.set_stale)
 
-        # NOTE: must come last, since add_module evaluates the chain on original_parameter.
+        # NOTE: must come last, since add_module evaluates the chain on original.
         self.extend(modules)
 
     def __post_init__(self) -> None:
         if not self.unsafe:
-            _assert_is_safe_parametrization(self, self.original_parameter)
+            _assert_is_safe_parametrization(self, self.original)
 
         # initialize the cache
         self.initialize_cache()
@@ -211,7 +211,7 @@ class ParametrizationList(nn.ModuleList, metaclass=_post_init_hook):
 
     @_jit_export
     def evaluate(self) -> Tensor:
-        return self.forward(self.original_parameter)
+        return self.forward(self.original)
 
     @_jit_export
     def right_inverse(self, y: Tensor) -> Tensor | None:
@@ -269,7 +269,7 @@ class ParametrizationList(nn.ModuleList, metaclass=_post_init_hook):
             # update the original parameters based on the new parametrization
             pullback = self.right_inverse(self.cached_parameter)
             if pullback is not None:
-                self.original_parameter.copy_(pullback)
+                self.original.copy_(pullback)
 
             # detach the cached tensors from the autograd engine
             self.cached_parameter.detach_()
@@ -331,14 +331,18 @@ def _export_right_inverse(arg: nn.Module | None, /) -> nn.Module | None:
 
 
 # region torch replacements  -----------------------------------------------------------
-def register_parametrization(
-    module: nn.Module,
+def register_parametrization[M: nn.Module](
+    module: M,
     tensor_name: str,
     parametrization: nn.Module | None,
     *,
     unsafe: bool = False,
-) -> None:
-    r"""Register a parametrization, chaining multiple registrations via ParametrizationList."""
+) -> M:
+    r"""Register a parametrization, chaining multiple registrations via ParametrizationList.
+
+    Returns:
+        The given module, which is modified in-place.
+    """
     match get_parametrizations(module):
         case None:
             parametrizations = nn.ModuleDict()
@@ -374,7 +378,7 @@ def register_parametrization(
 
         case ParametrizationList() as params_list:
             # The tensor is already parametrized
-            original = params_list.original_parameter
+            original = params_list.original
 
         case torch_ParametrizationList():
             raise NotImplementedError(
@@ -400,6 +404,7 @@ def register_parametrization(
     setattr(module, tensor_name, params_list.cached_parameter)
 
     assert getattr(module, tensor_name) is params_list.cached_parameter
+    return module
 
 
 def _assert_is_safe_parametrization(module: nn.Module, tensor: Tensor) -> None:
@@ -520,7 +525,7 @@ def _supports_fallback_interface(parametrization: nn.Module, /) -> bool:
     return (
         isinstance(parametrization, nn.Module)
         and isinstance(getattr(parametrization, "cached_parameter", None), Tensor)
-        and isinstance(getattr(parametrization, "original_parameter", None), Tensor)
+        and isinstance(getattr(parametrization, "original", None), Tensor)
         and isinstance(getattr(parametrization, "is_stale", None), Tensor)
     )
 
@@ -534,15 +539,15 @@ def _update_fallback(module: nn.Module, tensor_name: str, parametrization: nn.Mo
 
     # for type checker
     assert isinstance(parametrization.cached_parameter, Tensor)
-    assert isinstance(parametrization.original_parameter, Tensor)
+    assert isinstance(parametrization.original, Tensor)
     assert isinstance(parametrization.is_stale, Tensor)
 
     with torch.no_grad():
-        new_tensor = parametrization(parametrization.original_parameter)
+        new_tensor = parametrization(parametrization.original)
         parametrization.cached_parameter.copy_(new_tensor)
         parametrization.cached_parameter.detach_()
 
-    new_tensor = parametrization(parametrization.original_parameter)
+    new_tensor = parametrization(parametrization.original)
     parametrization.cached_parameter.copy_(new_tensor)
     parametrization.is_stale.fill_(False)
     setattr(module, tensor_name, parametrization.cached_parameter)

@@ -78,8 +78,9 @@ def test_register_parametrization_and_is_parametrized() -> None:
     assert not is_parametrized(model, "weight")
     assert not is_upper_triangular(model.weight)
 
-    register_parametrization(model, "weight", UpperTriangular())
+    result = register_parametrization(model, "weight", UpperTriangular())
 
+    assert result is model
     assert is_parametrized(model)
     assert is_parametrized(model, "weight")
     assert not is_parametrized(model, "bias")
@@ -152,7 +153,7 @@ def test_register_parametrization_new_installs_parametrization_list() -> None:
     parametrization = model.parametrizations["weight"]
     assert isinstance(parametrization, ParametrizationList)
     assert len(parametrization) == 1
-    assert torch.allclose(model.weight, 2 * parametrization.original_parameter)
+    assert torch.allclose(model.weight, 2 * parametrization.original)
 
 
 def test_register_parametrization_new_appends_on_second_registration() -> None:
@@ -165,4 +166,4 @@ def test_register_parametrization_new_appends_on_second_registration() -> None:
     assert isinstance(parametrization, ParametrizationList)
     assert len(parametrization) == 2
     assert is_parametrized(model, "weight")
-    assert torch.allclose(model.weight, 2 * parametrization.original_parameter + 1)
+    assert torch.allclose(model.weight, 2 * parametrization.original + 1)

@@ -88,10 +88,10 @@ def register_parametrization_list(
         case None:
             module.register_module(
                 "parametrized_tensors",
-                nn.ParameterDict({tensor_name: wrapper.original_parameter}),
+                nn.ParameterDict({tensor_name: wrapper.original}),
             )
         case nn.ParameterDict() as parametrized_tensors:
-            parametrized_tensors[tensor_name] = wrapper.original_parameter
+            parametrized_tensors[tensor_name] = wrapper.original
         case value:
             raise TypeError(f"Expected a nn.ParameterDict, but got {type(value)}!")
 
@@ -186,7 +186,7 @@ def test_parametrization_list_accepts_modules_in_constructor() -> None:
     parametrization = ParametrizationList([ScaleByTwo(), ShiftByOne()], original=tensor)
 
     assert len(parametrization) == 2
-    assert parametrization.original_parameter is tensor
+    assert parametrization.original is tensor
     assert_close(parametrization.cached_parameter, 2 * tensor + 1)
 
 
@@ -215,5 +215,5 @@ def test_missing_right_inverse_leaves_class_and_original_unchanged() -> None:
 
     assert not hasattr(SquareWithoutInverse, "right_inverse")
     assert parametrization.right_inverse(original) is None
-    assert_close(parametrization.original_parameter.detach(), original)
+    assert_close(parametrization.original.detach(), original)
     assert_close(parametrization.cached_parameter.detach(), (2 * original).square())

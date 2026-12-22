@@ -161,9 +161,7 @@ class TestParametrization(TestSuite):
         cached_weight = layer.weight.clone()
 
         with torch.no_grad():
-            parametrization.original_parameter.add_(
-                torch.randn_like(parametrization.original_parameter)
-            )
+            parametrization.original.add_(torch.randn_like(parametrization.original))
 
         y1 = model(x)
         self.assert_close(y1, y0, atol=self.VALUE_ATOL, rtol=self.VALUE_RTOL)
@@ -188,7 +186,7 @@ class TestParametrization(TestSuite):
         register_optimizer_hook(optimizer, model)
         P = self.get_weight_parametrization(layer)
         self.assert_stale(P, False)
-        original_parameter = P.original_parameter.detach().clone()
+        original_parameter = P.original.detach().clone()
         original_output = model(x).detach().clone()
 
         for _ in range(self.NUM_ITERATIONS):
@@ -200,7 +198,7 @@ class TestParametrization(TestSuite):
             self.assert_stale(P, False)
             self.check_parametrization(name, model)
 
-        assert not torch.allclose(P.original_parameter, original_parameter)
+        assert not torch.allclose(P.original, original_parameter)
         assert not torch.allclose(model(x), original_output)
 
     @pytest_xfail(raises=NotImplementedError, strict=False)
@@ -223,9 +221,7 @@ class TestParametrization(TestSuite):
         self.assert_stale(parametrization, False)
 
         with torch.no_grad():
-            parametrization.original_parameter.add_(
-                torch.randn_like(parametrization.original_parameter)
-            )
+            parametrization.original.add_(torch.randn_like(parametrization.original))
 
         y1 = compiled_model(x)
         self.assert_close(y1, y0, atol=self.VALUE_ATOL, rtol=self.VALUE_RTOL)
@@ -246,7 +242,7 @@ class TestParametrization(TestSuite):
         compiled_layer = self.get_parametrized_layer(compiled_model)
         P = self.get_weight_parametrization(compiled_layer)
         self.assert_stale(P, False)
-        original_parameter = P.original_parameter.detach().clone()
+        original_parameter = P.original.detach().clone()
 
         for _ in range(self.NUM_ITERATIONS):
             compiled_model.zero_grad(set_to_none=True)
@@ -258,7 +254,7 @@ class TestParametrization(TestSuite):
             self.assert_stale(P, False)
             self.check_parametrization(name, compiled_model)
 
-        assert not torch.allclose(P.original_parameter, original_parameter)
+        assert not torch.allclose(P.original, original_parameter)
 
     @pytest.mark.xfail
     def test_exported_trainable(self, name: str, device: str) -> None:
@@ -275,7 +271,7 @@ class TestParametrization(TestSuite):
         exported_layer = self.get_parametrized_layer(exported_model)
         P = self.get_weight_parametrization(exported_layer)
         self.assert_stale(P, False)
-        original_parameter = P.original_parameter.detach().clone()
+        original_parameter = P.original.detach().clone()
 
         for _ in range(self.NUM_ITERATIONS):
             exported_model.zero_grad(set_to_none=True)
@@ -287,4 +283,4 @@ class TestParametrization(TestSuite):
             self.assert_stale(P, False)
             self.check_parametrization(name, exported_model)
 
-        assert not torch.allclose(P.original_parameter, original_parameter)
+        assert not torch.allclose(P.original, original_parameter)
