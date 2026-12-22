@@ -14,6 +14,7 @@
       <excludeFolder url="file://$MODULE_DIR$/third_party" />
       <excludeFolder url="file://$MODULE_DIR$/build" />
       <excludeFolder url="file://$MODULE_DIR$/docs/build" />
+      <excludeFolder url="file://$MODULE_DIR$/dist" />
       <excludePattern pattern=".cache" />
       <excludePattern pattern=".benchmarks" />
       <excludePattern pattern=".reports" />
