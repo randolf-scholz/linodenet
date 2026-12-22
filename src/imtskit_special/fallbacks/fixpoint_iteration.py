@@ -12,6 +12,8 @@ from typing import Any, Concatenate, Final, NamedTuple
 import torch
 from torch import Tensor, nn
 
+from imtskit_special.batched import VJP_Factory
+
 _DEFAULT_MAXITER: Final[int] = 256
 
 
@@ -219,6 +221,7 @@ def fixpoint_solve(
     x0: Tensor,
     *,
     args: tuple[Tensor, ...] = (),
+    vjp: VJP_Factory[tuple[Tensor, ...], Tensor] | None = None,
     maxiter: int = _DEFAULT_MAXITER,
     atol: float = 1e-6,
     rtol: float = 1e-6,
@@ -238,6 +241,13 @@ def fixpoint_solve(
             and any additional tensor parameters afterwards.
         x0: Starting point of the iteration.
         args: Tensor parameters passed through to `fn`.
+        vjp: Optional factory from `make_vjp` for the operator
+            $(x, *args) ↦ fn(x, *args)$, which takes the tuple `(x, *args)`.
+            The backward solve then runs in `torch.while_loop`, so compiled
+            autograd captures it in a single graph. The batch shapes of `args`
+            must broadcast against that of `x`. If `None`, the backward solve uses
+            `torch.autograd.grad` in a Python loop, which compiled autograd
+            cannot capture.
         maxiter: Maximum number of fixed point iterations used in both forward
             and backward solves.
         atol: Absolute tolerance for convergence.
@@ -271,6 +281,17 @@ def fixpoint_solve(
     def backward_hook(g: Tensor | None, /) -> Tensor | None:
         if g is None:
             return None
+
+        if vjp is not None:
+            # SEC: solve u = g + (∂f/∂x)ᵀu by fixed point iteration
+            _, vjp_fn = vjp((sol.x, *args))
+            return _fixpoint_solve_impl(
+                lambda u: g + vjp_fn(u)[0],
+                g,
+                maxiter=t_maxiter,
+                atol=t_atol,
+                rtol=t_rtol,
+            ).x
 
         with torch.enable_grad():
             # FIXME: https://github.com/pytorch/pytorch/issues/179510
