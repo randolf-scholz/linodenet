@@ -351,23 +351,12 @@ def test_factory_accepts_tied_weights(
     torch.testing.assert_close(apply(directions), expected(directions))
 
 
-@pytest.mark.parametrize(
-    ("make", "reference"),
-    [(make_jvp, batched_jvp_safe), (make_vjp, batched_vjp)],
-    ids=["make_jvp", "make_vjp"],
-)
-def test_factory_accepts_non_contiguous_inputs(
-    make: Callable[..., Callable[[Tensor], tuple[Tensor, Callable[..., Tensor]]]],
-    reference: Callable[..., tuple[Tensor, Callable[..., Tensor]]],
-) -> None:
-    r"""The trace records views for contiguous samples, so inputs must be copied."""
+@pytest.mark.parametrize("make", [make_jvp, make_vjp], ids=["make_jvp", "make_vjp"])
+def test_factory_rejects_non_contiguous_inputs(make: Callable[..., Any]) -> None:
+    r"""Inputs are only viewed, never copied, so they must be contiguous."""
     module = _Module(lambda z: z.flatten(-2).tanh().unflatten(-1, (3, 2)))
-    x, directions = torch.randn(4, 2, 3).mT, torch.randn(5, 4, 2, 3).mT
-
-    _, apply = make(module, event_ndim=2)(x)
-
-    _, expected = reference(module, x)
-    torch.testing.assert_close(apply(directions), expected(directions))
+    with pytest.raises(AssertionError, match="contiguous"):
+        make(module, event_ndim=2)(torch.randn(4, 2, 3).mT)
 
 
 @pytest.mark.parametrize("make", [make_jvp, make_vjp], ids=["make_jvp", "make_vjp"])
@@ -533,7 +522,7 @@ def test_factory_new_primal_batch_compiles_once(
         _, apply = factory(x)
         g = torch.ones_like(x)
         if not loop:
-            return apply(g.expand(8, *x.shape))
+            return apply(g.expand(8, *x.shape).contiguous())
         _, u = torch.while_loop(
             lambda i, _: i < 5,
             lambda i, u: (i + 1, g + 0.5 * apply(u)),
@@ -580,3 +569,111 @@ def test_factory_traces_tuple_in_compiled_region(make: Callable[..., Any]) -> No
     compiled = torch.compile(action, backend="eager", fullgraph=True)
 
     torch.testing.assert_close(compiled(x), make(_Module(_coupled))(x)[1](x))
+
+
+@pytest.mark.parametrize(
+    ("shape_a", "shape_b"),
+    [((2, 3, 4), (3, 4)), ((2, 3, 4), (4,)), ((1, 3, 4), (2, 1, 4))],
+    ids=["suffix", "unbatched", "mutual"],
+)
+@pytest.mark.parametrize("make", [make_jvp, make_vjp], ids=["make_jvp", "make_vjp"])
+def test_factory_broadcasts_batch_shapes(
+    make: Callable[..., Any],
+    shape_a: tuple[int, ...],
+    shape_b: tuple[int, ...],
+) -> None:
+    r"""Broadcast inputs must match the reference on inputs expanded to full shape.
+
+    The tangents of a broadcast input broadcast as well, and its cotangents sum
+    over the broadcast dimensions.
+    """
+    reverse = make is make_vjp
+    a, b = torch.randn(shape_a), torch.randn(shape_b)
+    batch = torch.broadcast_shapes(shape_a[:-1], shape_b[:-1])
+    expanded = (a.expand(*batch, 4), b.expand(*batch, 4))
+
+    y, apply = make(_Module(_coupled))((a, b))
+    expected_y, expected = (batched_vjp if reverse else batched_jvp_safe)(
+        _coupled, expanded
+    )
+    torch.testing.assert_close(y, expected_y)
+
+    # Align a shape with the batch shape behind the leading direction axis.
+    def padded(shape: tuple[int, ...]) -> tuple[int, ...]:
+        return (5, *(1,) * (len(batch) + 1 - len(shape)), *shape)
+
+    if reverse:
+        directions = (torch.randn(5, *batch, 4), torch.randn(5, *batch, 4))
+        da, db = expected(directions)
+        expected_action = (
+            da.sum_to_size(padded(shape_a)).reshape(5, *shape_a),
+            db.sum_to_size(padded(shape_b)).reshape(5, *shape_b),
+        )
+    else:
+        directions = (torch.randn(5, *shape_a), torch.randn(5, *shape_b))
+        expected_action = expected((
+            directions[0].reshape(padded(shape_a)).expand(5, *batch, 4),
+            directions[1].reshape(padded(shape_b)).expand(5, *batch, 4),
+        ))
+    torch.testing.assert_close(apply(directions), expected_action)
+
+
+@pytest.mark.parametrize("make", [make_jvp, make_vjp], ids=["make_jvp", "make_vjp"])
+def test_factory_rejects_incompatible_batch_shapes(make: Callable[..., Any]) -> None:
+    with pytest.raises(AssertionError, match="broadcastable"):
+        make(_Module(_coupled))((torch.ones(2, 4), torch.ones(3, 4)))
+
+
+def _matvec(state: tuple[Tensor, Tensor]) -> Tensor:
+    x, w = state
+    return torch.tanh(torch.einsum("...ij,...j->...i", w, x))
+
+
+@pytest.mark.parametrize("compiled", [False, True], ids=["eager", "compiled"])
+@pytest.mark.parametrize("make", [make_jvp, make_vjp], ids=["make_jvp", "make_vjp"])
+def test_factory_per_input_event_ndim(make: Callable[..., Any], compiled: bool) -> None:
+    r"""An unbatched weight matrix with `event_ndim=2` is shared by all samples.
+
+    Its cotangent sums over the samples, and under `torch.compile` new batch sizes
+    must not recompile.
+    """
+    reverse = make is make_vjp
+    factory = make(_Module(_matvec), event_ndim=(1, 2))
+    w = torch.randn(4, 4)
+
+    def action(x: Tensor, w: Tensor, u: Any) -> Any:
+        _, apply = factory((x, w))
+        return apply(u)
+
+    torch.compiler.reset()
+    counter = CompileCounter()
+    impl = (
+        torch.compile(action, backend=counter, fullgraph=True, dynamic=True)
+        if compiled
+        else action
+    )
+
+    for batch in ((3,), (5,), (2, 3)):
+        x = torch.randn(*batch, 4)
+        expanded = (x, w.expand(*batch, 4, 4))
+        if reverse:
+            u = torch.randn(2, *batch, 4)
+            dx, dw = batched_vjp(_matvec, expanded)[1](u)
+            reference = (dx, dw.sum(tuple(range(1, len(batch) + 1))))
+        else:
+            u = (torch.randn(2, *batch, 4), torch.randn(2, 4, 4))
+            reference = batched_jvp_safe(_matvec, expanded)[1]((
+                u[0],
+                u[1].reshape(2, *(1,) * len(batch), 4, 4).expand(2, *batch, 4, 4),
+            ))
+        torch.testing.assert_close(impl(x, w, u), reference)
+
+    if compiled:
+        # One graph per number of batch dimensions.
+        assert counter.frame_count == 2, f"Recompiled: {counter.frame_count=}"
+
+
+def test_factory_rejects_event_ndim_length() -> None:
+    factory = make_vjp(_Module(_matvec), event_ndim=(1, 2, 1))
+    with pytest.raises(ValueError, match="values for event_ndim"):
+        factory((torch.ones(3, 4), torch.ones(4, 4)))
