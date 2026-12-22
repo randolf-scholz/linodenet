@@ -345,12 +345,12 @@ class Token:
     kind: TokenKind  # "IDENT", "INT", "ELLIPSIS", "STAR", "DSTAR", symbols like "[", "]", "(", ")", ",", "EOF"
 
     @overload
-    def __init__(
-        self, pos: int, kind: Literal[TokenKind.IDENT, TokenKind.NUMBER], value: str
-    ) -> None: ...
+    def __init__(self, pos: int, kind: TokenKind, /) -> None: ...
     @overload
-    def __init__(self, pos: int, kind: TokenKind) -> None: ...
-    def __init__(self, pos: int, kind: TokenKind, value: str | None = None) -> None:
+    def __init__(
+        self, pos: int, kind: Literal[TokenKind.IDENT, TokenKind.NUMBER], /, value: str
+    ) -> None: ...
+    def __init__(self, pos: int, kind: TokenKind, /, value: str | None = None) -> None:
         if kind in {TokenKind.IDENT, TokenKind.NUMBER} and value is None:
             raise AssertionError("IDENT and INT tokens require a value")
         if kind not in {TokenKind.IDENT, TokenKind.NUMBER} and value is not None:
