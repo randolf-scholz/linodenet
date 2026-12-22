@@ -4,7 +4,6 @@ from torch.nn.functional import mse_loss
 from torch.optim import SGD
 
 from torch_parametrize import (
-    ModuleMapping,
     ParametrizationList,
     cached,
     is_parametrized,
@@ -124,14 +123,14 @@ def test_update_parametrizations_heals_connections_after_to() -> None:
     model = nn.Linear(in_features=5, out_features=4, bias=False)
     register_parametrization(model, "weight", UpperTriangular())
 
-    assert isinstance(model.parametrizations, ModuleMapping)
+    assert isinstance(model.parametrizations, nn.ModuleDict)
     parametrization = model.parametrizations["weight"]
     assert isinstance(parametrization, nn.Module)
     assert isinstance(model.weight, Tensor)
     assert model.weight is parametrization.cached_parameter
 
     model = model.to(dtype=torch.float64)
-    assert isinstance(model.parametrizations, ModuleMapping)
+    assert isinstance(model.parametrizations, nn.ModuleDict)
     parametrization = model.parametrizations["weight"]
     assert isinstance(parametrization, nn.Module)
     assert isinstance(model.weight, Tensor)

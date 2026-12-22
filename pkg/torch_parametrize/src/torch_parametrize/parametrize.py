@@ -61,20 +61,17 @@ __all__ = [
 ]
 
 
-import warnings
 from abc import abstractmethod
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
 from contextlib import AbstractContextManager, ContextDecorator
 from types import TracebackType
-from typing import Any, Final, Literal, Protocol, Self, cast, overload
+from typing import TYPE_CHECKING, Any, Final, Literal, Protocol, Self, overload
 
 import torch
 from torch import Tensor, nn
 from torch.nn.utils.parametrize import ParametrizationList as torch_ParametrizationList
 from torch.optim import Optimizer
 from typing_extensions import TypeIs, get_protocol_members, runtime_checkable
-
-from .containers import ModuleMapping, ModuleSequence
 
 try:
     _jit_export = torch.jit.export
@@ -150,7 +147,7 @@ class _post_init_hook(type(Protocol), type):  # pyrefly: ignore[invalid-inherita
     def __post_init__(cls, /) -> None:
         pass
 
-    def __call__[T](cls: type[T], *args: Any, **kwargs: Any) -> T:
+    def __call__[T](cls: type[T], /, *args: Any, **kwargs: Any) -> T:
         instance = super().__call__(*args, **kwargs)  # ty: ignore[invalid-super-argument]
         instance.__post_init__()
         return instance
@@ -171,9 +168,7 @@ class _post_init_hook(type(Protocol), type):  # pyrefly: ignore[invalid-inherita
 
 
 # TODO: Use Intersection type (Surjection & nn.Module)
-class ParametrizationList[
-    S: Surjection,
-](ModuleSequence[S], Parametrization, metaclass=_post_init_hook):  # type: ignore
+class ParametrizationList(nn.ModuleList, Parametrization, metaclass=_post_init_hook):
     r"""Apply a chain of parametrizations to one source parameter.
 
     Args:
@@ -198,6 +193,10 @@ class ParametrizationList[
     unsafe: Final[bool]
     r"""FLAG: Whether to skip shape and dtype checks."""
 
+    if TYPE_CHECKING:
+        # Skipped at runtime, so this does not interfere with JIT compilation.
+        def __iter__(self) -> Iterator[Surjection[Tensor, Tensor]]: ...  # type: ignore
+
     def __init__(
         self,
         # TODO: use intersection type.
@@ -207,7 +206,7 @@ class ParametrizationList[
         original: Tensor,
         unsafe: bool = False,
     ) -> None:
-        super().__init__(modules)  # pyrefly: ignore[bad-argument-type]
+        super().__init__(modules)
         if not isinstance(original, nn.Parameter):
             raise TypeError("tensor must be a nn.Parameter")
 
@@ -227,8 +226,18 @@ class ParametrizationList[
         # initialize the cache
         self.initialize_cache()
 
-    def __setitem__(self, idx: int, module: S, /) -> None:  # type: ignore
-        super().__setitem__(idx, _insert_right_inverse(module))  # type: ignore
+    @overload
+    def __getitem__(self, idx: slice) -> nn.ModuleList: ...
+    @overload
+    def __getitem__(self, idx: int) -> nn.Module: ...
+    def __getitem__(self, idx: int | slice) -> nn.Module | nn.ModuleList:
+        # NOTE: ModuleList slices via self.__class__(...), but we require `original`.
+        if isinstance(idx, slice):
+            return nn.ModuleList(list(self._modules.values())[idx])
+        return self._modules[self._get_abs_string_index(idx)]
+
+    def __setitem__(self, idx: int, module: nn.Module) -> None:
+        super().__setitem__(idx, _insert_right_inverse(module))
         self.initialize_cache()
 
     def add_module(self, name: str, module: nn.Module | None) -> None:
@@ -255,7 +264,7 @@ class ParametrizationList[
         for parametrization in self[::-1]:
             if z is None:
                 return z
-            z = parametrization.right_inverse(z)
+            z = parametrization.right_inverse(z)  # type: ignore
         return z
 
     @_jit_export
@@ -313,7 +322,7 @@ class ParametrizationList[
 class Parametrized(Protocol):
     r"""Protocol for `nn.Module` instances exposing a parametrization mapping."""
 
-    parametrizations: ModuleMapping[ParametrizationList]
+    parametrizations: nn.ModuleDict
 
 
 def is_parametrized(
@@ -328,8 +337,9 @@ def is_parametrized(
         isinstance(module, nn.Module)
         and ((parametrizations := get_parametrizations(module)) is not None)
         and (
-            (tensor_name is None and len(parametrizations) > 0)
-            or (tensor_name in parametrizations)
+            len(parametrizations) > 0
+            if tensor_name is None
+            else tensor_name in parametrizations
         )
     )
 
@@ -371,27 +381,24 @@ def register_parametrization(
     unsafe: bool = False,
 ) -> None:
     r"""Register a parametrization, chaining multiple registrations via ParametrizationList."""
-    parametrizations: ModuleMapping[ParametrizationList]
-
     match get_parametrizations(module):
         case None:
-            module.register_module("parametrizations", ModuleMapping())
-            assert isinstance(module.parametrizations, ModuleMapping)
-            parametrizations = module.parametrizations
-
-        case ModuleMapping() as parametrizations:  # type: ignore
+            parametrizations = nn.ModuleDict()
+            module.register_module("parametrizations", parametrizations)
+        case nn.ModuleDict() as parametrizations:
             pass
-
-        case nn.ModuleDict() as params:
-            warnings.warn("Got nn.ModuleDict()", stacklevel=2)
-            parametrizations = cast("ModuleMapping[ParametrizationList]", params)
-
         case other:
-            raise TypeError(f"Expected a {ModuleMapping!s}, but got {type(other)}!")
+            raise TypeError(f"Expected a nn.ModuleDict, got {type(other)}")
 
     params_list: ParametrizationList
 
-    match parametrizations.get(tensor_name):
+    try:
+        prior_parametrization = parametrizations[tensor_name]
+    except KeyError:
+        prior_parametrization = None
+
+    # NOTE: nn.ModuleDict has no `get` method.
+    match prior_parametrization:
         case None:
             # The tensor wasn't parametrized before.
             original = getattr(module, tensor_name)
@@ -543,25 +550,22 @@ class cached(ContextDecorator, AbstractContextManager):
 
 
 # region functions for parametrization -------------------------------------------------
-def get_parametrizations(module: nn.Module, /) -> ModuleMapping[nn.Module] | None:
+def get_parametrizations(module: nn.Module, /) -> nn.ModuleDict | None:
     r"""Return the (top level) parametrizations on a module, if present."""
     match ps := getattr(module, "parametrizations", None):
         case None:
             return None
 
-        case ModuleMapping():
-            return ps
-
         case nn.ModuleDict():
-            return ModuleMapping(dict(ps.items()))
+            return ps
 
         case nn.Module() as ps:
             # Needed since JIT may replace ModuleDict with a plain Module.
-            return ModuleMapping(dict(ps.named_children()))
+            return nn.ModuleDict(dict(ps.named_children()))
 
         case _:
             raise TypeError(
-                f"Expected parametrizations to be a ModuleMapping "
+                f"Expected parametrizations to be a nn.ModuleDict"
                 f" or nn.Module, but got {type(ps)}!"
             )
 

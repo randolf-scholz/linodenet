@@ -1,9 +1,6 @@
 r"""Cached PyTorch parametrizations with TorchScript support."""
 
 __all__ = [
-    # Classes
-    "ModuleMapping",
-    "ModuleSequence",
     # Protocols
     "Surjection",
     "Parametrization",
@@ -23,7 +20,6 @@ __all__ = [
     "cached",
 ]
 
-from .containers import ModuleMapping, ModuleSequence
 from .parametrize import (
     Parametrization,
     ParametrizationList,
