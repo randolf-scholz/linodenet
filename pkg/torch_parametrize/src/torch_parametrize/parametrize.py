@@ -41,12 +41,8 @@ provided by `torch.nn.utils.parametrize`.
 __all__ = [
     # Protocols
     "Surjection",
-    "Parametrization",
     "Parametrized",
-    "is_parametrization",
-    "is_surjection",
     # Functions
-    "assert_is_safe_parametrization",
     "get_parametrizations",
     "register_optimizer_hook",
     "update_parametrizations",
@@ -55,7 +51,7 @@ __all__ = [
     "cached",
     "is_parametrized",
     "register_parametrization",
-    "remove_parametrizations",
+    # "remove_parametrizations",
     # "transfer_parametrizations_and_params",
     # "type_before_parametrizations",
 ]
@@ -71,7 +67,7 @@ import torch
 from torch import Tensor, nn
 from torch.nn.utils.parametrize import ParametrizationList as torch_ParametrizationList
 from torch.optim import Optimizer
-from typing_extensions import TypeIs, get_protocol_members, runtime_checkable
+from typing_extensions import TypeIs, runtime_checkable
 
 try:
     _jit_export = torch.jit.export
@@ -81,6 +77,7 @@ except AttributeError:
 
 
 # TODO: Use IntersectionType
+@runtime_checkable
 class Surjection[X, Y](Protocol):
     r"""Protocol for parametrization maps with an optional right inverse.
 
@@ -99,49 +96,7 @@ class Surjection[X, Y](Protocol):
     def right_inverse(self, y: Y, /) -> X | None: ...
 
 
-# TODO: Use IntersectionType
-def is_surjection(obj: object, /) -> TypeIs[Surjection]:
-    r"""Check whether an object is a module with a callable `right_inverse`.
-
-    This checks the interface through dynamic attribute access. It does not
-    verify surjectivity or the mathematical right-inverse identity.
-    """
-    return isinstance(obj, nn.Module) and callable(getattr(obj, "right_inverse", None))
-
-
-@runtime_checkable
-class Parametrization(Protocol):
-    r"""Protocol for parametrizations."""
-
-    @abstractmethod
-    def __call__(self, arg: Tensor, /) -> Tensor:
-        r"""Apply the parametrization to the given tensor."""
-        ...
-
-    @abstractmethod
-    def right_inverse(self, arg: Tensor, /) -> Tensor | None:
-        r"""Compute the right inverse of the parametrization."""
-        ...
-
-    @abstractmethod
-    def update_parametrization(self) -> None:
-        r"""Update both the cached and the original tensors."""
-        ...
-
-
-def is_parametrization(obj: object, /) -> TypeIs[Parametrization]:
-    r"""Check whether all members of the parametrization protocol are callable.
-
-    The check uses dynamic attribute access and accepts either an instance or
-    a class. It checks the interface, without evaluating the parametrization.
-    """
-    return isinstance(obj, nn.Module) and all(
-        callable(getattr(obj, name, None))
-        for name in get_protocol_members(Parametrization)
-    )
-
-
-class _post_init_hook(type(Protocol), type):  # pyrefly: ignore[invalid-inheritance]
+class _post_init_hook(type):
     r"""Metaclass that calls `__post_init__` after instance initialization."""
 
     def __post_init__(cls, /) -> None:
@@ -168,7 +123,7 @@ class _post_init_hook(type(Protocol), type):  # pyrefly: ignore[invalid-inherita
 
 
 # TODO: Use Intersection type (Surjection & nn.Module)
-class ParametrizationList(nn.ModuleList, Parametrization, metaclass=_post_init_hook):
+class ParametrizationList(nn.ModuleList, metaclass=_post_init_hook):
     r"""Apply a chain of parametrizations to one source parameter.
 
     Args:
@@ -221,7 +176,7 @@ class ParametrizationList(nn.ModuleList, Parametrization, metaclass=_post_init_h
 
     def __post_init__(self) -> None:
         if not self.unsafe:
-            assert_is_safe_parametrization(self, self.original_parameter)
+            _assert_is_safe_parametrization(self, self.original_parameter)
 
         # initialize the cache
         self.initialize_cache()
@@ -431,7 +386,7 @@ def register_parametrization(
 
     if isinstance(parametrization, nn.Module):
         if not unsafe:
-            assert_is_safe_parametrization(parametrization, original)
+            _assert_is_safe_parametrization(parametrization, original)
 
         # append the parametrization to the list
         params_list.append(parametrization)
@@ -444,7 +399,7 @@ def register_parametrization(
     assert getattr(module, tensor_name) is params_list.cached_parameter
 
 
-def assert_is_safe_parametrization(module: nn.Module, tensor: Tensor) -> None:
+def _assert_is_safe_parametrization(module: nn.Module, tensor: Tensor) -> None:
     r"""Check that a parametrization preserves tensor shape and dtype.
 
     A non-`None` right-inverse result must preserve these properties too.
@@ -452,7 +407,6 @@ def assert_is_safe_parametrization(module: nn.Module, tensor: Tensor) -> None:
     and the mathematical right-inverse identity are not checked.
     """
     transform = _insert_right_inverse(module)
-    assert is_surjection(transform)
     Y = tensor
     X = transform(Y)
 
@@ -477,7 +431,7 @@ def assert_is_safe_parametrization(module: nn.Module, tensor: Tensor) -> None:
 
     # check right inverse
     try:
-        Z = transform.right_inverse(X)
+        Z = transform.right_inverse(X)  # type: ignore
     except NotImplementedError:
         pass
     else:
@@ -501,20 +455,6 @@ def assert_is_safe_parametrization(module: nn.Module, tensor: Tensor) -> None:
                 f"\noriginal shape: {Y.shape}"
                 f"\nreturned shape: {Z.shape}"
             )
-
-
-def remove_parametrizations(
-    module: nn.Module,
-    tensor_name: str,
-    *,
-    leave_parametrized: bool = True,
-) -> nn.Module:
-    r"""Remove parametrizations from a module parameter.
-
-    Raises:
-        NotImplementedError: Parametrization removal is not implemented.
-    """
-    raise NotImplementedError
 
 
 class cached(ContextDecorator, AbstractContextManager):
