@@ -636,9 +636,7 @@ markers = [
 ]
 addopts = [
     # Load optional plugins explicitly with `-p`.
-    "-p", "no:benchmark",
-    "-p", "no:xdist",
-    "-p", "no:pytest_cov",
+    "--disable-plugin-autoload",
     "--doctest-modules",
     # "--junit-xml=.reports/pytest.xml",
     # xdists options
