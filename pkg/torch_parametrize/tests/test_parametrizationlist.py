@@ -1,3 +1,4 @@
+import pytest
 import torch
 from torch import Tensor, nn
 from torch.nn.functional import mse_loss
@@ -203,6 +204,30 @@ def test_parametrization_list_right_inverse_inverts_forward_in_reverse_order() -
     assert recovered is not None
     assert torch.allclose(transformed, 2 * original + 1)
     assert torch.allclose(recovered, original)
+
+
+@pytest.mark.parametrize(
+    ("modules", "expected"),
+    [
+        ([SquareWithoutInverse()], 1),
+        ([ScaleByTwo(), SquareWithoutInverse()], 1),
+        ([ScaleByTwo(), ShiftByOne()], 2),
+    ],
+    ids=["no-inverse", "mixed", "all-inverses"],
+)
+def test_refresh_evaluates_twice_only_for_pullback(
+    modules: list[nn.Module], expected: int
+) -> None:
+    original = nn.Parameter(torch.tensor([[1.0, -2.0], [0.5, 3.0]]))
+    parametrization = ParametrizationList(modules, original=original)
+    calls: list[int] = []
+    handle = modules[0].register_forward_hook(lambda *_: calls.append(1))
+
+    parametrization.update_parametrization()
+    handle.remove()
+
+    assert len(calls) == expected
+    assert_close(parametrization.cached_parameter, parametrization(original))
 
 
 def test_missing_right_inverse_leaves_class_and_original_unchanged() -> None:
