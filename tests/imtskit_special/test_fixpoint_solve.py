@@ -8,6 +8,7 @@ import torch
 from torch import Tensor, nn
 from torch.nn import functional as F
 
+from imtskit_special.batched import make_vjp
 from imtskit_special.fallbacks import fixpoint_solve, fixpoint_solve_functional
 from tests.testing import DEVICES, TestSuite, pytest_xfail
 
@@ -35,6 +36,18 @@ class LinearModule(nn.Module):
         return F.linear(x, self.weight, self.bias)
 
 
+class AffineStep(nn.Module):
+    r"""Fixed point map $(x, y) ↦ xAᵀ + b + y$ of a `LinearModule`."""
+
+    def __init__(self, linear: LinearModule, /) -> None:
+        super().__init__()
+        self.linear = linear
+
+    def forward(self, xs: tuple[Tensor, Tensor], /) -> Tensor:
+        x, y = xs
+        return self.linear(x) + y
+
+
 class Case(NamedTuple):
     fn: Callable[Concatenate[Tensor, ...], Tensor]
     x: Tensor
@@ -50,43 +63,38 @@ class Mode(StrEnum):
 class TestFixpoint(TestSuite):
     VALUE_ATOL = 1e-6
     VALUE_RTOL = 1e-6
+    # `trace_autograd_ops` lets Dynamo trace `loss.backward()`, so forward and
+    # backward compile into one graph. `fullgraph` turns a graph break, which would
+    # silently run the backward eagerly, into a failure.
     DYNAMO_OPTIONS = {
-        "trace_autograd_ops": False,
+        "trace_autograd_ops": True,
         "compiled_autograd": False,
     }
 
-    def run_check(self, mode: Mode, solver, case: Case, /) -> None:
+    def run_check(self, mode: Mode, solver, case: Case, /) -> Tensor:
+        r"""Run the solver and backpropagate a loss, returning the solution."""
+
+        def forward(y0: Tensor) -> tuple[Tensor, Tensor]:
+            y_star = solver(case.fn, y0, *case.args)
+            return y_star, y_star.square().sum()
+
+        def backward(y0: Tensor) -> Tensor:
+            y_star, loss = forward(y0)
+            loss.backward()
+            return y_star.detach()
+
         match mode:
             case Mode.EAGER:
-
-                def forward(y0: Tensor) -> Tensor:
-                    y_star = solver(case.fn, y0, *case.args)
-                    return y_star.square().sum()
-
-                loss = forward(case.x)
-                loss.backward()
-
+                y_star = backward(case.x)
             case Mode.COMPILE_FORWARD:
-
-                def forward(y0: Tensor) -> Tensor:
-                    y_star = solver(case.fn, y0, *case.args)
-                    return y_star.square().sum()
-
-                compiled_forward = torch.compile(forward)
-                loss = compiled_forward(case.x)
+                y_star, loss = torch.compile(forward)(case.x)
                 loss.backward()
-
             case Mode.COMPILE_BACKWARD:
-
-                def backward(y0: Tensor) -> None:
-                    y_star = solver(case.fn, y0, *case.args)
-                    loss = y_star.square().sum()
-                    loss.backward()
-
-                compiled_backward = torch.compile(backward)
-                compiled_backward(case.x)
+                with torch._dynamo.config.patch(self.DYNAMO_OPTIONS):
+                    y_star = torch.compile(backward, fullgraph=True)(case.x)
 
         self.assert_test_case_grads(case)
+        return y_star.detach()
 
     def assert_test_case_grads(self, case: Case, /) -> None:
         if case.args:
@@ -156,7 +164,11 @@ class TestFixpointSolveFunctional(TestFixpoint):
                 rtol=1e-6,
             )
 
-        with pytest_xfail(condition=module):
+        with pytest_xfail(
+            "Module parameters receive no gradient; the backward solve"
+            " in a Python loop breaks the graph.",
+            condition=module or mode == Mode.COMPILE_BACKWARD,
+        ):
             self.run_check(mode, solver, case)
 
     @pytest.mark.parametrize("eager", [True, False], ids=["eager", "compiled"])
@@ -321,11 +333,6 @@ class TestFixpointSolveFunctional(TestFixpoint):
 class TestFixpointSolve(TestFixpoint):
     SEED = 0
 
-    DYNAMO_OPTIONS = {
-        "trace_autograd_ops": True,
-        "compiled_autograd": True,
-    }
-
     @pytest.mark.parametrize("mode", list(Mode), ids=str)
     @pytest.mark.parametrize("module", [False, True], ids=["functional", "module"])
     def test_linear(self, mode: Mode, module: bool) -> None:
@@ -345,7 +352,11 @@ class TestFixpointSolve(TestFixpoint):
                 rtol=1e-6,
             )
 
-        self.run_check(mode, solver, case)
+        with pytest_xfail(
+            "Without `vjp`, the backward solve runs in a Python loop.",
+            condition=mode == Mode.COMPILE_BACKWARD,
+        ):
+            self.run_check(mode, solver, case)
 
     @pytest.mark.parametrize("eager", [True, False], ids=["eager", "compiled"])
     @pytest.mark.parametrize("module", [False, True], ids=["functional", "module"])
@@ -463,3 +474,47 @@ class TestFixpointSolve(TestFixpoint):
             rtol=0.0,
         )
         assert not x_star.requires_grad
+
+    @pytest.mark.parametrize("mode", list(Mode), ids=str)
+    def test_vjp_factory(self, mode: Mode) -> None:
+        r"""Check the `make_vjp` backward against the exact linear fixed point.
+
+        The backward solve runs in `torch.while_loop`, so in compile-backward mode
+        forward and backward must compile into a single graph.
+        """
+        torch.manual_seed(self.SEED)
+        case = self.make_linear_module(5, 3, dtype=torch.float64)
+        assert isinstance(case.fn, LinearModule)
+        step = AffineStep(case.fn)
+        factory = make_vjp(step)
+        y = case.x.detach().requires_grad_()
+
+        def solver(fn: AffineStep, y: Tensor, /) -> Tensor:
+            return fixpoint_solve(
+                lambda x, y: fn((x, y)),
+                torch.zeros_like(y),
+                args=(y,),
+                vjp=factory,
+                maxiter=256,
+                atol=1e-12,
+                rtol=0.0,
+            )
+
+        x_star = self.run_check(mode, solver, Case(step, y, ()))
+
+        weight = case.fn.weight.detach().clone().requires_grad_()
+        bias = case.fn.bias.detach().clone().requires_grad_()
+        reference_y = y.detach().clone().requires_grad_()
+        eye = torch.eye(weight.shape[-1], dtype=weight.dtype)
+        reference_x = torch.linalg.solve(eye - weight, (reference_y + bias).mT).mT
+        reference_x.square().sum().backward()
+
+        self.assert_close(x_star, reference_x.detach(), atol=1e-10, rtol=1e-10)
+        for actual, expected in [
+            (case.fn.weight.grad, weight.grad),
+            (case.fn.bias.grad, bias.grad),
+            (y.grad, reference_y.grad),
+        ]:
+            assert actual is not None
+            assert expected is not None
+            self.assert_close(actual, expected, atol=1e-9, rtol=1e-9)
