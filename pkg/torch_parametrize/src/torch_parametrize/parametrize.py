@@ -229,6 +229,14 @@ class ParametrizationList(nn.ModuleList, metaclass=_post_init_hook):
         return z
 
     @_jit_export
+    def _has_right_inverse(self) -> bool:
+        # NOTE: JIT does not support generator expressions.
+        for parametrization in self:  # noqa: SIM110
+            if not hasattr(parametrization, "right_inverse"):
+                return False
+        return True
+
+    @_jit_export
     def initialize_cache(self) -> None:
         with torch.no_grad():
             # first, set the buffer, ensuring cached_parameter has
@@ -263,13 +271,15 @@ class ParametrizationList(nn.ModuleList, metaclass=_post_init_hook):
             - `register_optimizer_hook`: Refresh caches after optimizer steps.
         """
         with torch.no_grad():
-            # recompute the parametrization given the modified parameters
-            self.cached_parameter.copy_(self.evaluate())
+            # NOTE: this evaluation only serves the pullback, so skip it if there is none.
+            if self._has_right_inverse():
+                # recompute the parametrization given the modified parameters
+                self.cached_parameter.copy_(self.evaluate())
 
-            # update the original parameters based on the new parametrization
-            pullback = self.right_inverse(self.cached_parameter)
-            if pullback is not None:
-                self.original.copy_(pullback)
+                # update the original parameters based on the new parametrization
+                pullback = self.right_inverse(self.cached_parameter)
+                if pullback is not None:
+                    self.original.copy_(pullback)
 
             # detach the cached tensors from the autograd engine
             self.cached_parameter.detach_()
