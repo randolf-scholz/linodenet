@@ -19,6 +19,11 @@ class UpperTriangular(nn.Module):
         return y
 
 
+class UpperTriangularWithoutInverse(nn.Module):
+    def forward(self, x: Tensor) -> Tensor:
+        return x.triu()
+
+
 def is_upper_triangular(x: Tensor) -> bool:
     return torch.equal(x, x.triu())
 
@@ -79,6 +84,19 @@ class TestTorchScript:
         scripted = script(model)
 
         assert is_upper_triangular(scripted.weight)
+        assert_update_refreshes_parametrized_weight(scripted)
+
+    def test_training_scripted_model_without_right_inverse(self) -> None:
+        jit = getattr(torch, "jit", None)
+        script = getattr(jit, "script", None)
+        if not callable(script):
+            pytest.skip("torch.jit.script is unavailable in this PyTorch build")
+
+        # The chain mixes modules with and without a right inverse.
+        model = make_parametrized_model()
+        register_parametrization(model, "weight", UpperTriangularWithoutInverse())
+        scripted = script(model)
+
         assert_update_refreshes_parametrized_weight(scripted)
 
     def test_training_deserialized_scripted_model(self) -> None:

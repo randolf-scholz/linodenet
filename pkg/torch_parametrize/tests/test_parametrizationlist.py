@@ -56,6 +56,11 @@ class ShiftByOne(nn.Module):
         return y - 1
 
 
+class SquareWithoutInverse(nn.Module):
+    def forward(self, x: Tensor) -> Tensor:
+        return x.square()
+
+
 def register_parametrization_list(
     module: nn.Module,
     tensor_name: str,
@@ -198,3 +203,17 @@ def test_parametrization_list_right_inverse_inverts_forward_in_reverse_order() -
     assert recovered is not None
     assert torch.allclose(transformed, 2 * original + 1)
     assert torch.allclose(recovered, original)
+
+
+def test_missing_right_inverse_leaves_class_and_original_unchanged() -> None:
+    original = torch.tensor([[1.0, -2.0], [0.5, 3.0]])
+    parametrization = ParametrizationList(
+        [ScaleByTwo(), SquareWithoutInverse()],
+        original=nn.Parameter(original.clone()),
+    )
+    parametrization.update_parametrization()
+
+    assert not hasattr(SquareWithoutInverse, "right_inverse")
+    assert parametrization.right_inverse(original) is None
+    assert_close(parametrization.original_parameter.detach(), original)
+    assert_close(parametrization.cached_parameter.detach(), (2 * original).square())

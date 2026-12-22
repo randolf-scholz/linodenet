@@ -15,7 +15,6 @@ fills it with NaNs until it is refreshed.
 ## API
 
 - `Surjection`: Protocol for maps with an optional right inverse.
-- `Parametrization`: Protocol for maps with a right inverse and cache update.
 - `Parametrized`: Protocol for modules exposing a `parametrizations` mapping.
 - `ParametrizationList`: Chain of parametrizations sharing one source parameter
     and one cached output tensor.
@@ -24,14 +23,13 @@ fills it with NaNs until it is refreshed.
 - `update_parametrizations`: Refresh parametrizations recursively.
 - `register_optimizer_hook`: Refresh caches after each optimizer step.
 - `cached`: Context manager and decorator that refreshes caches on exit.
-- `remove_parametrizations`: Placeholder; removal is not implemented.
 
 ## Tensor invariants
 
 Unless `unsafe=True`, parametrizations and non-`None` right-inverse results
 must preserve shape and dtype. The source must be an `nn.Parameter`.
-Modules without a `right_inverse` receive a method returning `None`, which
-skips the pullback to the source parameter. Multiple parametrizations on one
+If any module in a chain has no `right_inverse`, or its `right_inverse` returns
+`None`, the source parameter is left unchanged. Multiple parametrizations on one
 parameter are applied in registration order; right inverses run in reverse.
 
 This API uses explicit cache refreshes rather than the property-based access
@@ -127,8 +125,8 @@ class ParametrizationList(nn.ModuleList, metaclass=_post_init_hook):
     r"""Apply a chain of parametrizations to one source parameter.
 
     Args:
-        modules: Modules applied in sequence. Modules without a `right_inverse`
-            receive a method returning `None`, which skips the source pullback.
+        modules: Modules applied in sequence. If any of them has no
+            `right_inverse`, refreshes leave the source parameter unchanged.
         original: Source `nn.Parameter`, stored as `original_parameter`.
         unsafe: Whether to skip shape and dtype checks on the transformations
             and their non-`None` right-inverse results.
@@ -195,15 +193,15 @@ class ParametrizationList(nn.ModuleList, metaclass=_post_init_hook):
         return self._modules[self._get_abs_string_index(idx)]
 
     def __setitem__(self, idx: int, module: nn.Module) -> None:
-        super().__setitem__(idx, _insert_right_inverse(module))
+        super().__setitem__(idx, _export_right_inverse(module))
         self.initialize_cache()
 
     def add_module(self, name: str, module: nn.Module | None) -> None:
-        super().add_module(name, _insert_right_inverse(module))
+        super().add_module(name, _export_right_inverse(module))
         self.initialize_cache()
 
     def insert(self, index: int, module: nn.Module) -> None:
-        super().insert(index, _insert_right_inverse(module))
+        super().insert(index, _export_right_inverse(module))
         self.initialize_cache()
 
     def forward(self, x: Tensor) -> Tensor:
@@ -222,7 +220,12 @@ class ParametrizationList(nn.ModuleList, metaclass=_post_init_hook):
         for parametrization in self[::-1]:
             if z is None:
                 return z
-            z = parametrization.right_inverse(z)  # type: ignore
+            # NOTE: JIT resolves hasattr statically, but can't compare a method to None.
+            z = (
+                parametrization.right_inverse(z)  # type: ignore
+                if hasattr(parametrization, "right_inverse")
+                else None
+            )
         return z
 
     @_jit_export
@@ -304,29 +307,26 @@ def is_parametrized(
 
 # TODO: use intersection type (Surjection & nn.Module)
 @overload
-def _insert_right_inverse(arg: None, /) -> None: ...
+def _export_right_inverse(arg: None, /) -> None: ...
 @overload
-def _insert_right_inverse[M: nn.Module](arg: M, /) -> M: ...
-def _insert_right_inverse(arg: nn.Module | None, /) -> nn.Module | None:
+def _export_right_inverse[M: nn.Module](arg: M, /) -> M: ...
+def _export_right_inverse(arg: nn.Module | None, /) -> nn.Module | None:
     if arg is None:
         return None
 
     if not isinstance(arg, nn.Module):
         raise TypeError(f"Expected a nn.Module, but got {type(arg)}!")
 
-    if (right_inverse := getattr(arg, "right_inverse", None)) is not None:
-        if not callable(right_inverse):
+    if hasattr(arg, "right_inverse"):
+        if not callable(arg.right_inverse):
             raise TypeError(
-                f"Given Module has a non-callable right_inverse attribute: {type(right_inverse)}"
+                f"Given Module has a non-callable right_inverse attribute: {type(arg.right_inverse)}"
             )
 
         # Ensure that right_inverse is jit-exported, otherwise we won't be able to call it
         # Note: we assume jit.export is idempotent.
         arg.__class__.right_inverse = _jit_export(arg.__class__.right_inverse)  # type: ignore
-        return arg
 
-    # inject a trivial right_inverse method
-    arg.__class__.right_inverse = _jit_export(lambda _self, _tensor: None)  # type: ignore
     return arg
 
 
@@ -409,7 +409,7 @@ def _assert_is_safe_parametrization(module: nn.Module, tensor: Tensor) -> None:
     A right inverse raising `NotImplementedError` is accepted. Device equality
     and the mathematical right-inverse identity are not checked.
     """
-    transform = _insert_right_inverse(module)
+    transform = _export_right_inverse(module)
     Y = tensor
     X = transform(Y)
 
@@ -433,6 +433,9 @@ def _assert_is_safe_parametrization(module: nn.Module, tensor: Tensor) -> None:
         )
 
     # check right inverse
+    if not hasattr(transform, "right_inverse"):
+        return
+
     try:
         Z = transform.right_inverse(X)  # type: ignore
     except NotImplementedError:
