@@ -18,10 +18,7 @@ from torch import Tensor, nn
 from torch.nn import functional as F
 
 from imtskit.nn import ModuleMapping
-from torch_parametrize import (
-    register_parametrization,
-    update_parametrizations,
-)
+from torch_parametrize import register_parametrization, update_parametrizations
 
 from .projections import Contraction, UnitVector
 from .surjections import OrthogonalHouseholder

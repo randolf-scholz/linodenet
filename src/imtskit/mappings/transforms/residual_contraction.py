@@ -26,10 +26,7 @@ from imtskit.mappings.surjections import OrthogonalHouseholder
 from imtskit.nn.rezero import ReZero, resolve_gate
 from imtskit.special import fixpoint_solve
 from imtskit_special.trace_estimation import LogAbsDetEstimators
-from torch_parametrize import (
-    register_parametrization,
-    update_parametrizations,
-)
+from torch_parametrize import register_parametrization, update_parametrizations
 
 DEFAULT_REZERO_SCALAR_MAP: Final[NonExpansiveMapping] = (
     NonExpansiveMapping.SMOOTH_SOFTSIGN
