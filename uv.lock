@@ -3195,7 +3195,6 @@ name = "torch-parametrize"
 version = "0.1.0"
 source = { editable = "pkg/torch_parametrize" }
 dependencies = [
-    { name = "numpy" },
     { name = "torch" },
     { name = "typing-extensions" },
 ]
@@ -3204,6 +3203,7 @@ dependencies = [
 dev = [
     { name = "pyrefly" },
     { name = "pytest" },
+    { name = "pytest-benchmark" },
     { name = "ruff" },
     { name = "tox" },
     { name = "tox-uv" },
@@ -3216,11 +3216,11 @@ lint = [
 ]
 test = [
     { name = "pytest" },
+    { name = "pytest-benchmark" },
 ]
 
 [package.metadata]
 requires-dist = [
-    { name = "numpy", specifier = ">=2.5.5" },
     { name = "torch", specifier = ">=2.9.0" },
     { name = "typing-extensions", specifier = ">=4.16.0" },
 ]
@@ -3229,6 +3229,7 @@ requires-dist = [
 dev = [
     { name = "pyrefly", specifier = ">=1.5.3" },
     { name = "pytest", specifier = ">=9.2.0" },
+    { name = "pytest-benchmark", specifier = ">=5.3.1" },
     { name = "ruff", specifier = ">=0.17.8" },
     { name = "tox", specifier = ">=4.71.0" },
     { name = "tox-uv", specifier = ">=1.40.1" },
@@ -3239,7 +3240,10 @@ lint = [
     { name = "ruff", specifier = ">=0.17.8" },
     { name = "ty", specifier = ">=1.5.0" },
 ]
-test = [{ name = "pytest", specifier = ">=9.2.0" }]
+test = [
+    { name = "pytest", specifier = ">=9.2.0" },
+    { name = "pytest-benchmark", specifier = ">=5.3.1" },
+]
 
 [[package]]
 name = "torchdiffeq"
