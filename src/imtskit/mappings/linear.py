@@ -11,7 +11,7 @@ Notes:
 __all__ = ["LinearContraction", "RankOneContraction", "LowRankContraction"]
 
 import math
-from typing import Final, override
+from typing import Final
 
 import torch
 from torch import Tensor, nn
@@ -76,7 +76,6 @@ class RankOneContraction(nn.Module):
     weight_v: Tensor
     bias: nn.Parameter | None
 
-    @override
     def __init__(
         self,
         in_features: int,
@@ -162,7 +161,6 @@ class LowRankContraction(nn.Module):
     singular_values: nn.Parameter
     bias: nn.Parameter | None
 
-    @override
     def __init__(
         self,
         in_features: int,
