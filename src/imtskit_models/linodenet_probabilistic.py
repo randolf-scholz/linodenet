@@ -578,13 +578,11 @@ def make_linodenet_prob(
                 decoder_module = TransformSequence([Shiesh(t=1.0, a=1.0)])
             case "shiesh-lowrank-shiesh":
                 rank = 1 if low_rank is None else low_rank
-                decoder_module = TransformSequence(
-                    [
-                        Shiesh(t=1.0, a=1.0),
-                        LowRankTransform(input_size, rank=rank),
-                        Shiesh(t=1.0, a=1.0),
-                    ]
-                )
+                decoder_module = TransformSequence([
+                    Shiesh(t=1.0, a=1.0),
+                    LowRankTransform(input_size, rank=rank),
+                    Shiesh(t=1.0, a=1.0),
+                ])
             case _:
                 raise ValueError(f"Unknown decoder: {decoder!r}.")
 
@@ -741,7 +739,8 @@ class KoopmanFilter(nn.Module):
         posterior_scale = cholesky(cov)
         delta = mean - prior_mean
         trace = (
-            torch.cholesky_solve(cov, prior_scale)
+            torch
+            .cholesky_solve(cov, prior_scale)
             .diagonal(dim1=-2, dim2=-1)
             .sum(dim=-1)
         )
@@ -1158,13 +1157,11 @@ def make_koopman_filter(
                 rank = input_size if low_rank is None else low_rank
                 layer = LowRankTransform(latent_size, rank=rank)
                 nn.init.constant_(layer.theta, 0.1)
-                decoder_module = TransformSequence(
-                    [
-                        Shiesh(t=1.0, a=1.0),
-                        layer,
-                        Shiesh(t=1.0, a=1.0),
-                    ]
-                )
+                decoder_module = TransformSequence([
+                    Shiesh(t=1.0, a=1.0),
+                    layer,
+                    Shiesh(t=1.0, a=1.0),
+                ])
             case _:
                 raise ValueError(f"Unknown decoder: {decoder!r}.")
 

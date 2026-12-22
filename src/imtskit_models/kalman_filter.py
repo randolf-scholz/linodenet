@@ -457,12 +457,10 @@ class ContinuousTimeKalmanFilter(nn.Module):
         mean_mask = valid_steps.unsqueeze(dim=-1)
         cov_mask = mean_mask.unsqueeze(dim=-1)
 
-        pred_means, pred_covs = self.decode_state(
-            (
-                post_means.masked_fill(~mean_mask, 0.0),
-                post_covs.masked_fill(~cov_mask, 0.0),
-            )
-        )
+        pred_means, pred_covs = self.decode_state((
+            post_means.masked_fill(~mean_mask, 0.0),
+            post_covs.masked_fill(~cov_mask, 0.0),
+        ))
         pred_means = pred_means.masked_fill(~mean_mask, nan)
         pred_covs = pred_covs.masked_fill(~cov_mask, nan)
 
@@ -1052,12 +1050,10 @@ class DiscreteTimeKalmanFilter(nn.Module):
         mean_mask = valid_steps.unsqueeze(dim=-1)
         cov_mask = mean_mask.unsqueeze(dim=-1)
 
-        pred_means, pred_covs = self.decode_state(
-            (
-                post_means.masked_fill(~mean_mask, 0.0),
-                post_covs.masked_fill(~cov_mask, 0.0),
-            )
-        )
+        pred_means, pred_covs = self.decode_state((
+            post_means.masked_fill(~mean_mask, 0.0),
+            post_covs.masked_fill(~cov_mask, 0.0),
+        ))
         pred_means = pred_means.masked_fill(~mean_mask, nan)
         pred_covs = pred_covs.masked_fill(~cov_mask, nan)
 

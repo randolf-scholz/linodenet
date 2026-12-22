@@ -295,7 +295,8 @@ class DiscreteTimeNKF(nn.Module):
         )
         self.pred_means, _ = self._encode_observations(mean, query_mask)
         self.pred_scales = (
-            cov.diagonal(dim1=-2, dim2=-1)
+            cov
+            .diagonal(dim1=-2, dim2=-1)
             .clamp_min(0.0)
             .sqrt()
             .masked_fill(~query_mask, nan)
@@ -621,7 +622,8 @@ class ContinuousTimeNKF(nn.Module):
         )
         self.pred_means, _ = self._encode_observations(mean, query_mask)
         self.pred_scales = (
-            cov.diagonal(dim1=-2, dim2=-1)
+            cov
+            .diagonal(dim1=-2, dim2=-1)
             .clamp_min(0.0)
             .sqrt()
             .masked_fill(~query_mask, nan)

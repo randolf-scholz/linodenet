@@ -405,12 +405,10 @@ class ProFITi(nn.Module):
             output_mode="embeddings",
         )
 
-        flow = ConditionalFlowSequence(
-            [
-                ProFITiBlock(latent_dim=config.dim_latent)
-                for _ in range(config.num_flow_layers)
-            ]
-        )
+        flow = ConditionalFlowSequence([
+            ProFITiBlock(latent_dim=config.dim_latent)
+            for _ in range(config.num_flow_layers)
+        ])
 
         return cls(
             context_embedding=conditioning_module,

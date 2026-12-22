@@ -271,7 +271,8 @@ class EventBatch(NamedTuple):
         qry_idx = inv_perm[ctx_size:].movedim(0, seq_dim).squeeze(-1)
 
         batch_idx = tuple(
-            torch.arange(size, device=times.device)
+            torch
+            .arange(size, device=times.device)
             .reshape(
                 *(size if j == i else 1 for j in range(len(batch_shape))),
             )
@@ -284,22 +285,26 @@ class EventBatch(NamedTuple):
                 times.take_along_dim(permutation, dim=0).movedim(0, seq_dim).squeeze(-1)
             ),
             context_values=(
-                torch.cat([X, X.new_full(ctx_pad_shape, nan)], dim=0)
+                torch
+                .cat([X, X.new_full(ctx_pad_shape, nan)], dim=0)
                 .take_along_dim(permutation, dim=0)
                 .movedim(0, seq_dim)
             ),
             context_mask=(
-                torch.cat([C, C.new_zeros(ctx_pad_shape)], dim=0)
+                torch
+                .cat([C, C.new_zeros(ctx_pad_shape)], dim=0)
                 .take_along_dim(permutation, dim=0)
                 .movedim(0, seq_dim)
             ),
             query_mask=(
-                torch.cat([M.new_zeros(qry_pad_shape), M], dim=0)
+                torch
+                .cat([M.new_zeros(qry_pad_shape), M], dim=0)
                 .take_along_dim(permutation, dim=0)
                 .movedim(0, seq_dim)
             ),
             target_values=(
-                torch.cat([Y.new_full(qry_pad_shape, nan), Y], dim=0)
+                torch
+                .cat([Y.new_full(qry_pad_shape, nan), Y], dim=0)
                 .take_along_dim(permutation, dim=0)
                 .movedim(0, seq_dim)
                 if Y is not None
@@ -424,7 +429,8 @@ class DiscreteTimeEventBatch(NamedTuple):
         qry_idx = inv_perm[ctx_size:].movedim(0, seq_dim).squeeze(-1)
 
         batch_idx = tuple(
-            torch.arange(size, device=steps.device)
+            torch
+            .arange(size, device=steps.device)
             .reshape(
                 *(size if j == i else 1 for j in range(len(batch_shape))),
             )
@@ -434,28 +440,33 @@ class DiscreteTimeEventBatch(NamedTuple):
 
         return DiscreteTimeEventBatch(
             steps=(
-                steps.take_along_dim(permutation, dim=0)
+                steps
+                .take_along_dim(permutation, dim=0)
                 .masked_fill(~valid.take_along_dim(permutation, dim=0), 0)
                 .movedim(0, seq_dim)
                 .squeeze(-1)
             ),
             context_mask=(
-                torch.cat([C, C.new_zeros(ctx_pad_shape)], dim=0)
+                torch
+                .cat([C, C.new_zeros(ctx_pad_shape)], dim=0)
                 .take_along_dim(permutation, dim=0)
                 .movedim(0, seq_dim)
             ),
             context_values=(
-                torch.cat([X, X.new_full(ctx_pad_shape, nan)], dim=0)
+                torch
+                .cat([X, X.new_full(ctx_pad_shape, nan)], dim=0)
                 .take_along_dim(permutation, dim=0)
                 .movedim(0, seq_dim)
             ),
             query_mask=(
-                torch.cat([M.new_zeros(qry_pad_shape), M], dim=0)
+                torch
+                .cat([M.new_zeros(qry_pad_shape), M], dim=0)
                 .take_along_dim(permutation, dim=0)
                 .movedim(0, seq_dim)
             ),
             target_values=(
-                torch.cat([Y.new_full(qry_pad_shape, nan), Y], dim=0)
+                torch
+                .cat([Y.new_full(qry_pad_shape, nan), Y], dim=0)
                 .take_along_dim(permutation, dim=0)
                 .movedim(0, seq_dim)
                 if Y is not None
@@ -950,7 +961,8 @@ class MergedTimeData:
         time_idx = torch.where(keep, valid_idx, pad_idx)
 
         batch_idx = tuple(
-            torch.arange(batch_size, device=device)
+            torch
+            .arange(batch_size, device=device)
             .reshape(
                 *(batch_size if j == i else 1 for j in range(len(batch_shape))),
             )
@@ -1460,28 +1472,33 @@ def split_to_merged(
 
     return MergedTimeData(
         timestamps=(
-            timestamps.take_along_dim(permutation.squeeze(-1), dim=-1)
+            timestamps
+            .take_along_dim(permutation.squeeze(-1), dim=-1)
             .unsqueeze(-1)
             .movedim(-2, seq_dim)
             .squeeze(-1)
         ),
         context_mask=(
-            torch.cat([C, C.new_zeros((*batch_shape, qry_size, ctx_dim))], dim=-2)
+            torch
+            .cat([C, C.new_zeros((*batch_shape, qry_size, ctx_dim))], dim=-2)
             .take_along_dim(permutation, dim=-2)
             .movedim(-2, seq_dim)
         ),
         context_values=(
-            torch.cat([X, X.new_full((*batch_shape, qry_size, ctx_dim), nan)], dim=-2)
+            torch
+            .cat([X, X.new_full((*batch_shape, qry_size, ctx_dim), nan)], dim=-2)
             .take_along_dim(permutation, dim=-2)
             .movedim(-2, seq_dim)
         ),
         query_mask=(
-            torch.cat([M.new_zeros((*batch_shape, ctx_size, qry_dim)), M], dim=-2)
+            torch
+            .cat([M.new_zeros((*batch_shape, ctx_size, qry_dim)), M], dim=-2)
             .take_along_dim(permutation, dim=-2)
             .movedim(-2, seq_dim)
         ),
         target_values=(
-            torch.cat([Y.new_full((*batch_shape, ctx_size, qry_dim), nan), Y], dim=-2)
+            torch
+            .cat([Y.new_full((*batch_shape, ctx_size, qry_dim), nan), Y], dim=-2)
             .take_along_dim(permutation, dim=-2)
             .movedim(-2, seq_dim)
             if Y is not None
@@ -1540,32 +1557,38 @@ def split_to_triplet(
 
     return TripletTimeData(
         context_times=(
-            T.new_full((*batch_shape, num_context), nan)
+            T
+            .new_full((*batch_shape, num_context), nan)
             .index_put(ctx_idx, T[*ctx_batch_idx, ctx_size_idx])
             .movedim(-1, target_dim)
         ),
         context_channels=(
-            ctx_value_idx.new_full((*batch_shape, num_context), -1)
+            ctx_value_idx
+            .new_full((*batch_shape, num_context), -1)
             .index_put(ctx_idx, ctx_value_idx)
             .movedim(-1, target_dim)
         ),
         context_values=(
-            X.new_full((*batch_shape, num_context), nan)
+            X
+            .new_full((*batch_shape, num_context), nan)
             .index_put(ctx_idx, X[*ctx_batch_idx, ctx_size_idx, ctx_value_idx])
             .movedim(-1, target_dim)
         ),
         query_times=(
-            Q.new_full((*batch_shape, num_query), nan)
+            Q
+            .new_full((*batch_shape, num_query), nan)
             .index_put(qry_idx, Q[*qry_batch_idx, qry_size_idx])
             .movedim(-1, target_dim)
         ),
         query_channels=(
-            qry_value_idx.new_full((*batch_shape, num_query), -1)
+            qry_value_idx
+            .new_full((*batch_shape, num_query), -1)
             .index_put(qry_idx, qry_value_idx)
             .movedim(-1, target_dim)
         ),
         target_values=(
-            Y.new_full((*batch_shape, num_query), nan)
+            Y
+            .new_full((*batch_shape, num_query), nan)
             .index_put(qry_idx, Y[*qry_batch_idx, qry_size_idx, qry_value_idx])
             .movedim(-1, target_dim)
             if Y is not None
@@ -1620,7 +1643,8 @@ def merged_to_split(
 
     return SplitTimeData(
         context_times=(
-            T.take_along_dim(ctx_perm, dim=0)
+            T
+            .take_along_dim(ctx_perm, dim=0)
             .masked_fill(ctx_oob, nan)
             .unsqueeze(-1)
             .movedim(0, seq_dim)
@@ -1629,7 +1653,8 @@ def merged_to_split(
         context_mask=C.take_along_dim(ctx_perm[..., None], dim=0).movedim(0, seq_dim),
         context_values=X.take_along_dim(ctx_perm[..., None], dim=0).movedim(0, seq_dim),
         query_times=(
-            T.take_along_dim(qry_perm, dim=0)
+            T
+            .take_along_dim(qry_perm, dim=0)
             .masked_fill(qry_oob, nan)
             .unsqueeze(-1)
             .movedim(0, seq_dim)
@@ -1727,14 +1752,16 @@ def triplet_to_split(
     target_dim = -2 if batch_first else 0
     return SplitTimeData(
         context_times=(
-            T_flat.new_full((num_batches, ctx_size), nan)
+            T_flat
+            .new_full((num_batches, ctx_size), nan)
             .index_put(ctx_indices, T_flat[ctx_steps])
             .reshape(*batch_shape, ctx_size, 1)
             .movedim(-2, target_dim)
             .squeeze(-1)
         ),
         context_mask=(
-            C_flat.new_zeros((num_batches, ctx_size, ctx_dim), dtype=torch.bool)
+            C_flat
+            .new_zeros((num_batches, ctx_size, ctx_dim), dtype=torch.bool)
             .index_put(
                 (*ctx_indices, ctx_channels),
                 ctx_channels.new_ones((), dtype=torch.bool),
@@ -1743,20 +1770,23 @@ def triplet_to_split(
             .movedim(-2, target_dim)
         ),
         context_values=(
-            X_flat.new_full((num_batches, ctx_size, ctx_dim), nan)
+            X_flat
+            .new_full((num_batches, ctx_size, ctx_dim), nan)
             .index_put((*ctx_indices, ctx_channels), X_flat[ctx_steps])
             .reshape(*batch_shape, ctx_size, ctx_dim)
             .movedim(-2, target_dim)
         ),
         query_times=(
-            Q_flat.new_full((num_batches, qry_size), nan)
+            Q_flat
+            .new_full((num_batches, qry_size), nan)
             .index_put(qry_indices, Q_flat[qry_steps])
             .reshape(*batch_shape, qry_size, 1)
             .movedim(-2, target_dim)
             .squeeze(-1)
         ),
         query_mask=(
-            M_flat.new_zeros((num_batches, qry_size, qry_dim), dtype=torch.bool)
+            M_flat
+            .new_zeros((num_batches, qry_size, qry_dim), dtype=torch.bool)
             .index_put(
                 (*qry_indices, qry_channels),
                 qry_channels.new_ones((), dtype=torch.bool),
@@ -1765,7 +1795,8 @@ def triplet_to_split(
             .movedim(-2, target_dim)
         ),
         target_values=(
-            Y_flat.new_full((num_batches, qry_size, qry_dim), nan)
+            Y_flat
+            .new_full((num_batches, qry_size, qry_dim), nan)
             .index_put((*qry_indices, qry_channels), Y_flat[qry_steps])
             .reshape(*batch_shape, qry_size, qry_dim)
             .movedim(-2, target_dim)

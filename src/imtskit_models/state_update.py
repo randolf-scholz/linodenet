@@ -433,12 +433,14 @@ class AttentionGain(nn.Module):
     def forward(self, v: Tensor, x: Tensor, /) -> Tensor:
         # (..., output_size, H, d_h)
         q = (
-            self.query_proj(x)  # (..., output_size * H * d_h)
+            self
+            .query_proj(x)  # (..., output_size * H * d_h)
             .unflatten(-1, (self.output_size, self.num_heads, self.head_dim))
             .swapaxes(-2, -3)  # (..., H, output_size, d_h)
         )
         k = (
-            self.key_proj(x)  # (..., input_size * H * d_h)
+            self
+            .key_proj(x)  # (..., input_size * H * d_h)
             .unflatten(-1, (self.input_size, self.num_heads, self.head_dim))
             .swapaxes(-2, -3)  # (..., H, input_size, d_h)
         )

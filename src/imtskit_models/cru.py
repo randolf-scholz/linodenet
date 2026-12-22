@@ -532,7 +532,8 @@ class CRU(nn.Module):
 
         # create a mask for the transition matrix model
         band_mask = (
-            torch.ones((latent_size, latent_size), dtype=torch.bool)
+            torch
+            .ones((latent_size, latent_size), dtype=torch.bool)
             .triu(-bandwidth)
             .tril(bandwidth)
         )

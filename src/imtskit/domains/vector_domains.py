@@ -320,17 +320,15 @@ class VectorDomains(VectorDomain, PosetEnum):
 
 
 V = VectorDomains  # temporary alias
-V.KNOWN_MEETS = tuple[tuple[V, Meet[V] | V], ...](
-    [
-        (V.EMPTY, V.NEGATIVE & V.NONNEGATIVE),
-        (V.EMPTY, V.NONZERO & V.ZERO),
-        (V.EMPTY, V.POSITIVE & V.NONPOSITIVE),
-        (V.EMPTY, V.POSITIVE & V.NEGATIVE),
-        (V.ONE_HOT, V.BOOLEAN & V.STOCHASTIC),
-        (V.ONE_HOT, V.STOCHASTIC & V.UNIT_VECTOR),
-        (V.ZERO, V.NONNEGATIVE & V.NONPOSITIVE),
-    ]
-)
+V.KNOWN_MEETS = tuple[tuple[V, Meet[V] | V], ...]([
+    (V.EMPTY, V.NEGATIVE & V.NONNEGATIVE),
+    (V.EMPTY, V.NONZERO & V.ZERO),
+    (V.EMPTY, V.POSITIVE & V.NONPOSITIVE),
+    (V.EMPTY, V.POSITIVE & V.NEGATIVE),
+    (V.ONE_HOT, V.BOOLEAN & V.STOCHASTIC),
+    (V.ONE_HOT, V.STOCHASTIC & V.UNIT_VECTOR),
+    (V.ZERO, V.NONNEGATIVE & V.NONPOSITIVE),
+])
 V.KNOWN_SUPERTYPES = frozendict[V, set[V]]({
     V.BOOLEAN: {V.REAL & V.NONNEGATIVE},
     V.DISCRETE: {V.REAL},
