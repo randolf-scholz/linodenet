@@ -134,24 +134,22 @@ def make_data(
 @pytest.mark.parametrize("method", FFILL_METHODS)
 def test_forward_fill_matches_reference(method: str) -> None:
     r"""All forward-fill implementations match the scanning reference."""
-    x = torch.tensor(
+    x = torch.tensor([
         [
-            [
-                [float("nan"), 1.0],
-                [2.0, float("nan")],
-                [float("nan"), float("nan")],
-                [3.0, 4.0],
-                [float("nan"), float("nan")],
-            ],
-            [
-                [1.0, float("nan")],
-                [float("nan"), 2.0],
-                [float("nan"), 3.0],
-                [4.0, float("nan")],
-                [float("nan"), float("nan")],
-            ],
-        ]
-    )
+            [float("nan"), 1.0],
+            [2.0, float("nan")],
+            [float("nan"), float("nan")],
+            [3.0, 4.0],
+            [float("nan"), float("nan")],
+        ],
+        [
+            [1.0, float("nan")],
+            [float("nan"), 2.0],
+            [float("nan"), 3.0],
+            [4.0, float("nan")],
+            [float("nan"), float("nan")],
+        ],
+    ])
 
     actual = FFILL_METHODS[method](x)
     expected = ffill_loop(x)
