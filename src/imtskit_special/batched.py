@@ -474,6 +474,7 @@ class _TracedLinearization:
         )
         setup, apply = self.batched[mapped]
         NDIM = len(batch_shape)
+        y_spec = self.split.y_spec
 
         # Flatten the batch dimensions of the batched tensors into one `vmap` axis.
         # The trace works on flat tuples of tensors; only `y` and the action get
@@ -483,34 +484,42 @@ class _TracedLinearization:
             for t, m in zip(leaves, mapped, strict=True)
         )
         y_flat, saved = setup(self.state_dict, x_flat)
-        y_spec = self.split.y_spec
         y: Tree = tree_unflatten(
             [t.view(*batch_shape, *t.shape[1:]) for t in y_flat], y_spec
         )
 
-        # Directions and actions structured like `y` are always batched. The
-        # cotangent of a shared tensor sums over the batch.
-        full = (True,) * y_spec.num_leaves
-        a_mapped = mapped if self.reverse else full
-        u_mapped = full if self.reverse else mapped
-        a_spec = x_spec if self.reverse else y_spec
-        example = y if self.reverse else x
+        # Tensors structured like `y` are always batched, so only the side
+        # structured like `x` distinguishes batched from shared tensors.
+        if self.reverse:
 
-        def action(u: Tree, /) -> Tree:  # [*batch, *events] -> [*batch, *events]
-            u_flat = tuple(
-                t.view(batch_shape.numel(), *t.shape[NDIM:]) if m else t
-                for t, m in zip(tree_leaves(u), u_mapped, strict=True)
-            )
-            a_flat = apply(saved, u_flat)
-            return tree_unflatten(
-                [
-                    a.view(*batch_shape, *a.shape[1:]) if m else a.sum(0)
-                    for a, m in zip(a_flat, a_mapped, strict=True)
-                ],
-                a_spec,
-            )
+            def action(u: Tree, /) -> Tree:  # [*batch, *ys] -> [*batch, *xs]
+                u_flat = tuple(
+                    t.view(batch_shape.numel(), *t.shape[NDIM:]) for t in tree_leaves(u)
+                )
+                a_flat = apply(saved, u_flat)
+                # The cotangent of a shared tensor sums over the batch.
+                return tree_unflatten(
+                    [
+                        a.view(*batch_shape, *a.shape[1:]) if m else a.sum(0)
+                        for a, m in zip(a_flat, mapped, strict=True)
+                    ],
+                    x_spec,
+                )
+
+        else:
+
+            def action(u: Tree, /) -> Tree:  # [*batch, *xs] -> [*batch, *ys]
+                u_flat = tuple(
+                    t.view(batch_shape.numel(), *t.shape[NDIM:]) if m else t
+                    for t, m in zip(tree_leaves(u), mapped, strict=True)
+                )
+                a_flat = apply(saved, u_flat)
+                return tree_unflatten(
+                    [a.view(*batch_shape, *a.shape[1:]) for a in a_flat], y_spec
+                )
 
         # Map over directions only. All of them share the saved values.
+        example = y if self.reverse else x
         return y, _vectorize(action, example, randomness=self.randomness)
 
 
