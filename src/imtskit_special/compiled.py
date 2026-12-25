@@ -101,10 +101,8 @@ def _compile_fns() -> KnownFunctions:
                 name=name,
                 sources=[str(_SOURCE_DIR / _OPERATOR_SOURCE_FILES[name])],
                 extra_cflags=["-O3"],  # "-DPy_LIMITED_API=0x030E0000"],
-                extra_cuda_cflags=["-O3"],
                 is_python_module=False,
                 verbose=False,
-                with_cuda=torch.cuda.is_available(),
             )
         except Exception as exc:
             exc.add_note(f"Could not compile {name}!")

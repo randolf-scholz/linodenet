@@ -17,7 +17,7 @@ info:
     #!/usr/bin/env bash
     set -euo pipefail
     source "{{ venv_activate }}"
-    python -c 'import torch; print(f"torch={torch.__version__}"); print(f"cuda={torch.version.cuda}"); print(f"cxx11_abi={int(torch.compiled_with_cxx11_abi())}"); print(f"cmake_prefix={torch.utils.cmake_prefix_path}")'
+    python -c 'import torch; print(f"torch={torch.__version__}"); print(f"cuda={torch.version.cuda}"); print(f"cxx11_abi={int(torch.compiled_with_cxx11_abi())}")'
 
 [doc("Configure a Release Ninja build in src/imtskit_special/build.")]
 configure:

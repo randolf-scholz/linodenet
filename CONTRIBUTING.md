@@ -9,9 +9,10 @@ relevant documentation. Project configuration lives in `pyproject.toml`;
 
 Development targets Linux and Python 3.14 (`>=3.14,<3.15`). Install `uv` for
 environment and dependency management, and `just` for the repository's recipes.
-The native extension requires a C++20 compiler; the default build also requires
-the CUDA toolkit, cuDNN, and `clang-tidy`. CMake, Ninja, and the Python build tools
-are included in the development dependencies.
+The native extension requires a C++20 compiler. The CUDA toolkit is not needed: the
+operators are device-agnostic, so the same build serves CPU and CUDA tensors. CMake,
+Ninja, `clang-tidy`, and the Python build tools are included in the development
+dependencies.
 
 Clone the repository (or your fork):
 

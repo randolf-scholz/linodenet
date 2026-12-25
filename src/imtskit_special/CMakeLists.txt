@@ -6,12 +6,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
 # Section: configure user-facing build options.
-option(IMTSKIT_SPECIAL_USE_CUDA "Enable CUDA-dependent build configuration" ON)
 option(IMTSKIT_SPECIAL_ENABLE_CLANG_TIDY "Run clang-tidy during builds" OFF)
-option(IMTSKIT_SPECIAL_USE_CUDNN "Enable cuDNN support" ON)
-option(IMTSKIT_SPECIAL_USE_CUSPARSELT "Enable cuSPARSELt support" OFF)
-option(IMTSKIT_SPECIAL_USE_CUDSS "Enable cuDSS support" OFF)
-option(IMTSKIT_SPECIAL_USE_CUFILE "Enable cuFile support" OFF)
 set(
         IMTSKIT_SPECIAL_TORCH_CXX11_ABI
         ""
@@ -21,12 +16,11 @@ set(
 
 find_package(Python REQUIRED COMPONENTS Interpreter)
 execute_process(
-        COMMAND "${Python_EXECUTABLE}" -c "import torch; print(torch.utils.cmake_prefix_path)"
-        OUTPUT_VARIABLE IMTSKIT_SPECIAL_TORCH_CMAKE_PREFIX
+        COMMAND "${Python_EXECUTABLE}" -c "import torch; print(torch.__path__[0])"
+        OUTPUT_VARIABLE IMTSKIT_SPECIAL_TORCH_ROOT
         OUTPUT_STRIP_TRAILING_WHITESPACE
         COMMAND_ERROR_IS_FATAL ANY
 )
-list(PREPEND CMAKE_PREFIX_PATH "${IMTSKIT_SPECIAL_TORCH_CMAKE_PREFIX}")
 
 if (IMTSKIT_SPECIAL_TORCH_CXX11_ABI STREQUAL "")
     execute_process(
@@ -45,24 +39,6 @@ set(imtskit_special_sources
         csrc/libimtskit_special/hard_bend.cpp
         csrc/libimtskit_special/gaussian_transport.cpp
 )
-
-# Section: discover third-party dependencies from the PyTorch build requirement.
-unset(Caffe2_DIR CACHE)
-unset(Torch_DIR CACHE)
-
-if (IMTSKIT_SPECIAL_USE_CUDA)
-    if (NOT DEFINED TORCH_CUDA_ARCH_LIST)
-        set(TORCH_CUDA_ARCH_LIST "Common")
-    endif ()
-
-    set(CAFFE2_USE_CUDNN "${IMTSKIT_SPECIAL_USE_CUDNN}" CACHE BOOL "Enable cuDNN support" FORCE)
-    set(CAFFE2_USE_CUSPARSELT "${IMTSKIT_SPECIAL_USE_CUSPARSELT}" CACHE BOOL "Enable cuSPARSELt support" FORCE)
-    set(USE_CUDSS "${IMTSKIT_SPECIAL_USE_CUDSS}" CACHE BOOL "Enable cuDSS support" FORCE)
-    set(CAFFE2_USE_CUFILE "${IMTSKIT_SPECIAL_USE_CUFILE}" CACHE BOOL "Enable cuFile support" FORCE)
-    find_package(CUDAToolkit REQUIRED)
-endif ()
-
-find_package(Torch REQUIRED)
 
 # Section: define the shared library target built from the custom operator sources.
 add_library(imtskit_special SHARED ${imtskit_special_sources})
@@ -92,6 +68,19 @@ if (IMTSKIT_SPECIAL_ENABLE_CLANG_TIDY)
     set_property(TARGET imtskit_special PROPERTY CXX_CLANG_TIDY "${CLANG_TIDY}")
 endif ()
 
-target_link_libraries(imtskit_special PRIVATE torch)
+# The operators only call device-agnostic ATen APIs. find_package(Torch) would require the
+# CUDA toolkit for CUDA builds of torch and tie the binary to libtorch_cuda.
+target_include_directories(
+        imtskit_special SYSTEM
+        PRIVATE
+        "${IMTSKIT_SPECIAL_TORCH_ROOT}/include"
+        "${IMTSKIT_SPECIAL_TORCH_ROOT}/include/torch/csrc/api/include"
+)
+target_link_libraries(
+        imtskit_special
+        PRIVATE
+        "${IMTSKIT_SPECIAL_TORCH_ROOT}/lib/libtorch_cpu.so"
+        "${IMTSKIT_SPECIAL_TORCH_ROOT}/lib/libc10.so"
+)
 
 install(TARGETS imtskit_special LIBRARY DESTINATION imtskit_special)

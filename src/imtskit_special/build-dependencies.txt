@@ -1,8 +1,0 @@
-# SEE: https://stackoverflow.com/questions/26333823/clang-doesnt-see-basic-headers
-cuda-13-0
-g++-13  # or whatever shown by clang -v
-intel-basekit  # SEE: https://www.intel.com/content/www/us/en/developer/tools/oneapi/base-toolkit-download.html
-intel-mkl-full
-libcudnn8-dev
-libcusparselt-dev
-libnccl-dev
