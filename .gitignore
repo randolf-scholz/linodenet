@@ -17,8 +17,7 @@ __*/
 #!/**/.vscode/
 
 # for local development
-scratch/
-
+**/scratch/
 # build
 **/build/
 **/dist/
