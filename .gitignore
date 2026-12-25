@@ -3,13 +3,14 @@
 __*/
 .*/
 !/**/.vscode/
+!/**/.config/
 # PyCharm does not reliably separate machine-specific state from
 # shareable project settings. Ignore .idea until this is resolved.
 # https://youtrack.jetbrains.com/issue/IJPL-8639
 # https://youtrack.jetbrains.com/issue/PY-89364
 # https://youtrack.jetbrains.com/issue/PY-89311
 # https://youtrack.jetbrains.com/issue/PY-87091
-#!.idea/
+#!/**/.idea/
 
 # for local development
 scratch/
