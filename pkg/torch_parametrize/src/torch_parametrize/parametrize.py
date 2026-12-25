@@ -59,7 +59,16 @@ from abc import abstractmethod
 from collections.abc import Iterable, Iterator
 from contextlib import AbstractContextManager, ContextDecorator
 from types import TracebackType
-from typing import TYPE_CHECKING, Any, Final, Literal, Protocol, Self, overload
+from typing import (
+    TYPE_CHECKING,
+    Any,
+    Final,
+    Literal,
+    Protocol,
+    Self,
+    overload,
+    override,
+)
 
 import torch
 from torch import Tensor, nn
@@ -186,12 +195,14 @@ class ParametrizationList(nn.ModuleList, metaclass=_post_init_hook):
     def __getitem__(self, idx: slice) -> nn.ModuleList: ...
     @overload
     def __getitem__(self, idx: int) -> nn.Module: ...
+    @override
     def __getitem__(self, idx: int | slice) -> nn.Module | nn.ModuleList:
         # NOTE: ModuleList slices via self.__class__(...), but we require `original`.
         if isinstance(idx, slice):
             return nn.ModuleList(list(self._modules.values())[idx])
         return self._modules[self._get_abs_string_index(idx)]
 
+    @override
     def __setitem__(self, idx: int, module: nn.Module) -> None:
         super().__setitem__(idx, _export_right_inverse(module))
         self.initialize_cache()

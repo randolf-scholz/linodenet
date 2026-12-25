@@ -49,7 +49,7 @@ hooks = [
 
 [[repos]]
 repo = "https://github.com/astral-sh/ruff-pre-commit"
-rev = "v0.17.7"
+rev = "v0.17.8"
 hooks = [
     {
         id = "ruff-check",
@@ -63,7 +63,7 @@ hooks = [
 
 [[repos]]
 repo = "https://github.com/randolf-scholz/assorted-hooks.git"
-rev = "v0.10.0"
+rev = "v0.11.2"
 hooks = [
     { id = "check-archived-hooks" },
     { id = "update-requirements" },
@@ -81,24 +81,9 @@ hooks = [
     { id = "check-direct-imports" },
     { id = "check-dunder-all", files = "/src/" },
     { id = "use-relative-imports" },
-    {
-        id = "check-signatures",
-        files = "/src/",
-        args = [
-            "--max-positional-args",
-            "5",
-            "--ignore-names",
-            "forward",
-            "backward",
-            "--",
-        ],
-    },
+    { id = "check-signatures", files = "/src/" },
     { id = "check-clean-interface", files = "/src/" },
-    {
-        id = "pyright-concise",
-        groups = ["unused"],
-        stages = ["manual"],
-    }
+    { id = "pyright-concise", groups = ["unused"], stages = ["manual"] }
 ]
 
 
