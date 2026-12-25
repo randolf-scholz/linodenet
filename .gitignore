@@ -1,22 +1,28 @@
 # region custom ------------------------------------------------------------------------
+# local files
+*.local.*
+
 # hidden/private directories
 __*/
 .*/
-!/**/.vscode/
 !/**/.config/
-# PyCharm does not reliably separate machine-specific state from
-# shareable project settings. Ignore .idea until this is resolved.
+# PyCharm and VS Code do not reliably separate machine-specific state from
+# shareable project settings. Ignore .idea and .vscode until this is resolved.
 # https://youtrack.jetbrains.com/issue/IJPL-8639
 # https://youtrack.jetbrains.com/issue/PY-89364
 # https://youtrack.jetbrains.com/issue/PY-89311
 # https://youtrack.jetbrains.com/issue/PY-87091
+# https://github.com/microsoft/vscode/issues/40233
 #!/**/.idea/
+#!/**/.vscode/
 
 # for local development
 scratch/
 
-# local files
-*.local.*
+# build
+**/build/
+**/dist/
+
 # tensorboard
 *events.out.tfevents*
 # logfiles
@@ -30,11 +36,4 @@ scratch/
 *.pt
 *.torch
 *.pt.trace.json
-
-# libtorch
-**/libtorch/
-**/build/
-
-# testing
-**/tests/**/reports/
 # endregion custom ---------------------------------------------------------------------
