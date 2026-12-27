@@ -22,8 +22,10 @@ from imtskit.domains.matrix_tests import (
     is_negative_definite,
     is_negative_diagonal,
     is_negative_semidefinite,
+    is_normal,
     is_one_hot,
     is_ones,
+    is_orthogonal,
     is_orthogonal_projection,
     is_permutation,
     is_positive_definite,
@@ -39,7 +41,9 @@ from imtskit.domains.matrix_tests import (
     is_symmetric,
     is_tall,
     is_toeplitz,
+    is_traceless,
     is_triangular,
+    is_tridiagonal,
     is_upper_triangular,
     is_wide,
     is_zero,
@@ -123,6 +127,62 @@ def test_square_matrix_tests_return_false_for_size_mismatch() -> None:
 
     assert result.shape == (2,)
     assert not result.any()
+
+
+@pytest.mark.parametrize("shape", [(2, 1), (1, 2), (3, 2), (2, 3)])
+@pytest.mark.parametrize("dim", [(-2, -1), (0, 2)])
+@pytest.mark.parametrize(
+    "check",
+    [
+        is_diagonal,
+        is_normal,
+        is_orthogonal,
+        is_orthogonal_projection,
+        is_skew_symmetric,
+        is_symmetric,
+        is_traceless,
+        is_tridiagonal,
+    ],
+)
+def test_square_checks_reject_non_square(
+    check: MatrixTest, dim: tuple[int, int], shape: tuple[int, int]
+) -> None:
+    x = torch.stack([torch.zeros(shape), torch.ones(shape), torch.eye(*shape)])
+
+    result = check(x.movedim((-2, -1), dim), dim=dim)
+
+    assert torch.equal(result, torch.zeros(3, dtype=torch.bool))
+
+
+@pytest.mark.parametrize("dim", [(-2, -1), (0, 1), (0, 2), (-3, -2)])
+@pytest.mark.parametrize(
+    ("check", "valid", "invalid"),
+    [
+        (is_diagonal, [[1.0, 0.0], [0.0, 2.0]], [[1.0, 1.0], [0.0, 2.0]]),
+        (is_normal, [[0.0, 1.0], [-1.0, 0.0]], [[1.0, 1.0], [0.0, 1.0]]),
+        (is_orthogonal, [[0.0, 1.0], [-1.0, 0.0]], [[1.0, 1.0], [0.0, 1.0]]),
+        (is_skew_symmetric, [[0.0, 1.0], [-1.0, 0.0]], [[0.0, 1.0], [1.0, 0.0]]),
+        (is_symmetric, [[1.0, 2.0], [2.0, 3.0]], [[1.0, 2.0], [0.0, 3.0]]),
+        (is_traceless, [[1.0, 2.0], [3.0, -1.0]], [[1.0, 2.0], [3.0, 1.0]]),
+        (
+            is_tridiagonal,
+            [[1.0, 1.0, 0.0], [1.0, 1.0, 1.0], [0.0, 1.0, 1.0]],
+            [[1.0, 1.0, 1.0], [1.0, 1.0, 1.0], [0.0, 1.0, 1.0]],
+        ),
+    ],
+)
+# batch sizes equal to and different from the matrix size
+@pytest.mark.parametrize("repeats", [1, 2])
+def test_square_checks_support_non_default_dims(
+    check: MatrixTest,
+    valid: list[list[float]],
+    invalid: list[list[float]],
+    dim: tuple[int, int],
+    repeats: int,
+) -> None:
+    x = torch.tensor([valid, invalid] * repeats).movedim((-2, -1), dim)
+
+    assert torch.equal(check(x, dim=dim), torch.tensor([True, False] * repeats))
 
 
 def test_rectangular_matrix_tests_return_false_for_shape_mismatch() -> None:

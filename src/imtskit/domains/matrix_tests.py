@@ -431,12 +431,11 @@ def is_symmetric(
     rtol, atol = Tolerance.infer(x, rtol=rtol, atol=atol)
     if size is not None and not _has_size(x, size, dim):
         return _full_false(x, dim)
-    return torch.isclose(
-        x,
-        x.swapaxes(*dim),
-        rtol=rtol,
-        atol=atol,
-    ).all(dim=dim)
+
+    x = x.movedim(dim, (-2, -1))
+    if x.shape[-2] != x.shape[-1]:
+        return torch.zeros(x.shape[:-2], dtype=torch.bool, device=x.device)
+    return torch.isclose(x, x.mT, rtol=rtol, atol=atol).all(dim=(-2, -1))
 
 
 @signature("(..., n, n) -> bool[(...)]")
@@ -453,7 +452,11 @@ def is_skew_symmetric(
     rtol, atol = Tolerance.infer(x, rtol=rtol, atol=atol)
     if size is not None and not _has_size(x, size, dim):
         return _full_false(x, dim)
-    return torch.isclose(x, -x.swapaxes(*dim), rtol=rtol, atol=atol).all(dim=dim)
+
+    x = x.movedim(dim, (-2, -1))
+    if x.shape[-2] != x.shape[-1]:
+        return torch.zeros(x.shape[:-2], dtype=torch.bool, device=x.device)
+    return torch.isclose(x, -x.mT, rtol=rtol, atol=atol).all(dim=(-2, -1))
 
 
 @signature("(..., n, n) -> bool[(...)]")
@@ -470,12 +473,12 @@ def is_orthogonal(
     rtol, atol = Tolerance.infer(x, rtol=rtol, atol=atol)
     if size is not None and not _has_size(x, size, dim):
         return _full_false(x, dim)
-    return torch.isclose(
-        x @ x.swapaxes(*dim),
-        torch.eye(x.shape[dim[-1]], dtype=x.dtype, device=x.device),
-        rtol=rtol,
-        atol=atol,
-    ).all(dim=dim)
+
+    x = x.movedim(dim, (-2, -1))
+    if x.shape[-2] != x.shape[-1]:
+        return torch.zeros(x.shape[:-2], dtype=torch.bool, device=x.device)
+    eye = torch.eye(x.shape[-1], dtype=x.dtype, device=x.device)
+    return torch.isclose(x @ x.mT, eye, rtol=rtol, atol=atol).all(dim=(-2, -1))
 
 
 @signature("(..., m, n) -> bool[(...)]")
@@ -986,8 +989,12 @@ def is_traceless(
     rtol, atol = Tolerance.infer(x, rtol=rtol, atol=atol)
     if size is not None and not _has_size(x, size, dim):
         return _full_false(x, dim)
+
+    x = x.movedim(dim, (-2, -1))
+    if x.shape[-2] != x.shape[-1]:
+        return torch.zeros(x.shape[:-2], dtype=torch.bool, device=x.device)
     return torch.isclose(
-        torch.sum(x.diagonal(dim1=dim[-1], dim2=dim[-2]), dim=-1),
+        torch.sum(x.diagonal(dim1=-2, dim2=-1), dim=-1),
         torch.zeros((), dtype=x.dtype, device=x.device),
         rtol=rtol,
         atol=atol,
@@ -1008,10 +1015,11 @@ def is_normal(
     rtol, atol = Tolerance.infer(x, rtol=rtol, atol=atol)
     if size is not None and not _has_size(x, size, dim):
         return _full_false(x, dim)
-    result = torch.isclose(
-        x @ x.swapaxes(*dim), x.swapaxes(*dim) @ x, rtol=rtol, atol=atol
-    )
-    return result.all(dim=(-2, -1))
+
+    x = x.movedim(dim, (-2, -1))
+    if x.shape[-2] != x.shape[-1]:
+        return torch.zeros(x.shape[:-2], dtype=torch.bool, device=x.device)
+    return torch.isclose(x @ x.mT, x.mT @ x, rtol=rtol, atol=atol).all(dim=(-2, -1))
 
 
 @signature("(..., 2n, 2n) -> bool[(...)]")
@@ -1076,7 +1084,7 @@ def is_hamiltonian(
 
 
 # region masked ------------------------------------------------------------------------
-@signature("(..., m, n) -> bool[(...)]")
+@signature("(..., n, n) -> bool[(...)]")
 def is_diagonal(
     x: Tensor,
     /,
@@ -1091,7 +1099,10 @@ def is_diagonal(
         return _full_false(x, dim)
 
     x = x.movedim(dim, (-2, -1))
-    mask = torch.eye(x.shape[-2], x.shape[-1], device=x.device, dtype=x.dtype)
+    if x.shape[-2] != x.shape[-1]:
+        return torch.zeros(x.shape[:-2], dtype=torch.bool, device=x.device)
+
+    mask = torch.eye(x.shape[-1], device=x.device, dtype=x.dtype)
     return is_masked(x, mask, rtol=rtol, atol=atol)
 
 
@@ -1149,7 +1160,7 @@ def is_triangular(
     ) | is_upper_triangular(x, shape=shape, dim=dim, rtol=rtol, atol=atol)
 
 
-@signature("(..., m, n) -> bool[(...)]")
+@signature("(..., n, n) -> bool[(...)]")
 def is_tridiagonal(
     x: Tensor,
     /,
@@ -1164,6 +1175,8 @@ def is_tridiagonal(
         return _full_false(x, dim)
 
     x = x.movedim(dim, (-2, -1))
+    if x.shape[-2] != x.shape[-1]:
+        return torch.zeros(x.shape[:-2], dtype=torch.bool, device=x.device)
     return torch.isclose(x, x.triu(-1).tril(+1), rtol=rtol, atol=atol).all(dim=(-2, -1))
 
 
