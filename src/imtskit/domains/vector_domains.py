@@ -344,6 +344,7 @@ V.KNOWN_SUPERTYPES = frozendict[V, set[V]]({
     V.UNIT_VECTOR: {V.NONZERO & V.UNIT_BALL},
     V.UNIT_BALL: {V.UNIT_CUBE},
     V.UNIT_L1_BALL: {V.UNIT_BALL},
+    V.UNIT_L1_SPHERE: {V.UNIT_L1_BALL},
     V.ZERO: {V.BOOLEAN},
 })  # fmt: skip
 V.KNOWN_SUBTYPES = frozendict(

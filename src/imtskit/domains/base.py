@@ -501,7 +501,10 @@ class PosetEnum(Enum, metaclass=_PosetType):
     KNOWN_SUBTYPES: ClassVar[Mapping[Self, Collection[Self | Meet[Self]]]]  # type: ignore
     r"""Declared subtypes and meet-based subtype implications."""
     KNOWN_MEETS: ClassVar[Sequence[tuple[Self, Self | Meet[Self]]]]  # type: ignore
-    r"""Named meets: if $x ≤ aᵢ$ for every factor $aᵢ$, then $x ≤ m$."""
+    r"""Named meets $m = a₁ ∧ … ∧ aₙ$: $x ≤ m$ if and only if $x ≤ aᵢ$ for every $aᵢ$.
+
+    Declare one-directional rules $a₁ ∧ … ∧ aₙ ≤ m$ in `KNOWN_SUBTYPES` instead.
+    """
     # TODO: use typing.ReadOnly for covariance.
     ANY: ClassVar[Self | Any]
     r"""The greatest domain, which is a supertype of every domain."""

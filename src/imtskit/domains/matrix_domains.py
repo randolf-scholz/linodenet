@@ -442,7 +442,7 @@ class Toeplitz(Rectangular):
 
 
 @dataclass(frozen=True)
-class Banded(Toeplitz):
+class Banded(Rectangular):
     r"""Domain of banded matrices."""
 
     _: KW_ONLY
@@ -464,8 +464,11 @@ class Circulant(Square, Toeplitz):
 
 
 @dataclass(frozen=True)
-class Tridiagonal(Circulant):
+class Tridiagonal(Square, Banded):
     r"""Domain of tridiagonal square matrices."""
+
+    lower: int = field(default=-1, init=False, repr=False)
+    upper: int = field(default=1, init=False, repr=False)
 
     def check(self, value: Tensor, /) -> Tensor:
         return tests.is_tridiagonal(value, size=self.size)
@@ -474,6 +477,9 @@ class Tridiagonal(Circulant):
 @dataclass(frozen=True)
 class Diagonal(Tridiagonal):
     r"""Domain of diagonal square matrices."""
+
+    lower: int = field(default=0, init=False, repr=False)
+    upper: int = field(default=0, init=False, repr=False)
 
     def check(self, value: Tensor, /) -> Tensor:
         return tests.is_diagonal(value, size=self.size)
@@ -585,10 +591,9 @@ class LipschitzBounded(Rectangular):
     _: KW_ONLY
     lipschitz_bound: float | None = None
 
-    def __post_init__(self):
-        if self.lipschitz_bound is None:
-            pass
-        elif self.lipschitz_bound < 0:
+    def __post_init__(self) -> None:
+        super().__post_init__()
+        if self.lipschitz_bound is not None and self.lipschitz_bound < 0:
             raise ValueError("lipschitz_bound must be >= 0")
 
     def check(self, value: Tensor, /) -> Tensor:
@@ -618,14 +623,15 @@ class SpectrallyNormalized(LipschitzBounded):
 class Contraction(LipschitzBounded):
     r"""Domain of contraction matrices."""
 
+    _: KW_ONLY
+    lipschitz_bound: float = 1.0
+
     def __post_init__(self) -> None:
         super().__post_init__()
-        if self.lipschitz_bound is not None and not (0 < self.lipschitz_bound <= 1):
+        if not 0 < self.lipschitz_bound <= 1:
             raise ValueError("Contraction bound must satisfy 0 < lipschitz_bound <= 1.")
 
     def check(self, value: Tensor, /) -> Tensor:
-        if self.lipschitz_bound is None:
-            return super().check(value)
         return tests.is_contraction(value, self.lipschitz_bound, shape=self.shape)
 
 
@@ -928,12 +934,12 @@ M.KNOWN_MEETS = (
     (M.POSITIVE_DEFINITE, M.POSITIVE_SEMIDEFINITE & M.INVERTIBLE),
     (M.POSITIVE_DIAGONAL, M.DIAGONAL & M.POSITIVE_DEFINITE),
     (M.SPECIAL_ORTHOGONAL, M.ORTHOGONAL & M.UNIT_DETERMINANT),
-    (M.SQUARE, M.ROW_STOCHASTIC & M.COLUMN_STOCHASTIC),  # theorem
     (M.SQUARE, M.TALL & M.WIDE),
     (M.UPPER_INVERTIBLE, M.UPPER_TRIANGULAR & M.INVERTIBLE),
 )
 M.KNOWN_SUPERTYPES = frozendict({
-    M.BANDED: {M.TOEPLITZ},
+    M.BANDED: {M.RECTANGULAR},
+    M.BLOCK_DIAGONAL: {M.SQUARE},
     M.BOOLEAN: {M.RECTANGULAR},
     M.CAYLEY_ORTHOGONAL: {M.SPECIAL_ORTHOGONAL},
     M.CHOLESKY_FACTOR: {M.LOWER_INVERTIBLE, M.POSITIVE_DIAGONAL_ENTRIES},
@@ -941,14 +947,14 @@ M.KNOWN_SUPERTYPES = frozendict({
     M.COLUMN_ORTHOGONAL: {M.LEFT_INVERTIBLE, M.SPECTRALLY_NORMALIZED},
     M.COLUMN_STOCHASTIC: {M.RECTANGULAR},
     M.CONTRACTION: {M.LIPSCHITZ_BOUNDED},
-    M.DIAGONAL: {M.SYMMETRIC, M.TRIDIAGONAL},
+    M.DIAGONAL: {M.SYMMETRIC, M.TRIDIAGONAL, M.BLOCK_DIAGONAL},
     M.DIAGONALLY_DOMINANT: {M.SQUARE},
     M.DOUBLY_CENTERED: {M.ROW_CENTERED, M.COLUMN_CENTERED},
     M.DOUBLY_STOCHASTIC: {M.SQUARE & M.ROW_STOCHASTIC, M.COLUMN_STOCHASTIC},
     M.EVEN_SQUARE: {M.SQUARE},
     M.HAMILTONIAN: {M.EVEN_SQUARE, M.TRACELESS},
     M.HANKEL: {M.RECTANGULAR},
-    M.HURWITZ: {M.SQUARE, M.NEGATIVE_DEFINITE},
+    M.HURWITZ: {M.INVERTIBLE},
     M.IDENTITY: {M.POSITIVE_SCALAR_MATRIX},
     M.INVERTIBLE: {M.LEFT_INVERTIBLE, M.RIGHT_INVERTIBLE},
     M.LEFT_INVERTIBLE: {M.TALL},
@@ -959,22 +965,22 @@ M.KNOWN_SUPERTYPES = frozendict({
     M.LOW_RANK_SKEW_SYMMETRIC: {M.LOW_RANK_SQUARE, M.SKEW_SYMMETRIC},
     M.LOW_RANK_SQUARE: {M.LOW_RANK, M.SQUARE},
     M.LOW_RANK_SYMMETRIC: {M.LOW_RANK_SQUARE, M.SYMMETRIC},
-    M.NEGATIVE_DEFINITE: {M.NEGATIVE_SEMIDEFINITE, M.INVERTIBLE},
+    M.NEGATIVE_DEFINITE: {M.NEGATIVE_SEMIDEFINITE, M.HURWITZ},
     M.NEGATIVE_DETERMINANT: {M.INVERTIBLE},
     M.NEGATIVE_DIAGONAL: {M.NEGATIVE_DIAGONAL_ENTRIES},
     M.NEGATIVE_DIAGONAL_ENTRIES: {M.RECTANGULAR},
     M.NEGATIVE_SEMIDEFINITE: {M.SYMMETRIC},
     M.NORMAL: {M.SQUARE},
-    M.ONES: {M.BOOLEAN},
-    M.ONE_HOT: {M.BOOLEAN},
-    M.ORTHOGONAL: {M.COLUMN_ORTHOGONAL, M.ROW_ORTHOGONAL},
+    M.ONES: {M.BOOLEAN, M.RANK_ONE},
+    M.ONE_HOT: {M.BOOLEAN, M.RANK_ONE},
+    M.ORTHOGONAL: {M.COLUMN_ORTHOGONAL, M.ROW_ORTHOGONAL, M.NORMAL},
     M.ORTHOGONAL_PROJECTION: {M.PROJECTION, M.SYMMETRIC},
-    M.PERMUTATION: {M.ORTHOGONAL, M.DOUBLY_STOCHASTIC},
+    M.PERMUTATION: {M.BOOLEAN, M.ORTHOGONAL, M.DOUBLY_STOCHASTIC},
     M.POSITIVE_DEFINITE: {M.POSITIVE_SEMIDEFINITE, M.INVERTIBLE},
     M.POSITIVE_DETERMINANT: {M.INVERTIBLE},
     M.POSITIVE_DIAGONAL: {M.POSITIVE_DIAGONAL_ENTRIES},
     M.POSITIVE_DIAGONAL_ENTRIES: {M.RECTANGULAR},
-    M.POSITIVE_SCALAR_MATRIX: {M.POSITIVE_DIAGONAL},
+    M.POSITIVE_SCALAR_MATRIX: {M.POSITIVE_DIAGONAL, M.CIRCULANT},
     M.POSITIVE_SEMIDEFINITE: {M.SYMMETRIC},
     M.PROJECTION: {M.SQUARE},
     M.RANK_ONE: {M.LOW_RANK},
@@ -983,22 +989,23 @@ M.KNOWN_SUPERTYPES = frozendict({
     M.ROW_STOCHASTIC: {M.RECTANGULAR},
     M.SINGULAR: {M.SQUARE},
     M.SKEW_SYMMETRIC: {M.SQUARE, M.NORMAL, M.ZERO_DIAGONAL},
-    M.SPARSE: {M.BOOLEAN},
+    M.SPARSE: {M.RECTANGULAR},
     M.SPECIAL_ORTHOGONAL: {M.ORTHOGONAL, M.UNIT_DETERMINANT},
     M.SPECTRALLY_NORMALIZED: {M.RECTANGULAR, M.LIPSCHITZ_BOUNDED},
     M.SQUARE: {M.TALL, M.WIDE},
-    M.STANDARD_SYMPLECTIC: {M.SYMPLECTIC, M.SKEW_SYMMETRIC},
+    M.STANDARD_NILPOTENT: {M.BOOLEAN},
+    M.STANDARD_SYMPLECTIC: {M.SYMPLECTIC, M.SKEW_SYMMETRIC, M.ORTHOGONAL},
     M.SYMMETRIC: {M.SQUARE, M.NORMAL},
     M.SYMPLECTIC: {M.EVEN_SQUARE, M.UNIT_DETERMINANT},
     M.TALL: {M.RECTANGULAR},
     M.TOEPLITZ: {M.RECTANGULAR},
     M.TRACELESS: {M.SQUARE},
-    M.TRIDIAGONAL: {M.CIRCULANT},
+    M.TRIDIAGONAL: {M.BANDED, M.SQUARE},
     M.UNIT_DETERMINANT: {M.POSITIVE_DETERMINANT},
     M.UPPER_INVERTIBLE: {M.UPPER_TRIANGULAR, M.INVERTIBLE},
     M.UPPER_TRIANGULAR: {M.TRIANGULAR},
     M.WIDE: {M.RECTANGULAR},
-    M.ZERO: {M.BOOLEAN},
+    M.ZERO: {M.BOOLEAN, M.TOEPLITZ, M.LOW_RANK},
     M.ZERO_DIAGONAL: {M.TRACELESS},
 })  # fmt: skip
 M.KNOWN_SUBTYPES = frozendict({
@@ -1009,9 +1016,13 @@ M.KNOWN_SUBTYPES = frozendict({
         M.STANDARD_SYMPLECTIC,
     },
     M.EFFICIENTLY_INVERTIBLE: {
-        M.SPARSE, M.PERMUTATION, M.ORTHOGONAL,
-        M.TRIANGULAR, M.DIAGONAL, M.TRIDIAGONAL,
+        M.ORTHOGONAL,
+        M.TRIANGULAR & M.INVERTIBLE,
+        M.TRIDIAGONAL & M.INVERTIBLE,
+        M.SPARSE & M.INVERTIBLE,
     },
+    # theorem
+    M.SQUARE: {M.ROW_STOCHASTIC & M.COLUMN_STOCHASTIC},
 })  # fmt: skip
 M.ALIASES = frozendict({
     "any"                        : M.ANY,

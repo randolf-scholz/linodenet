@@ -374,8 +374,7 @@ class TestMatrixDomains:
         assert isinstance(meet, Meet)
         assert len(meet) == 3
         assert set(meet) == {M.TALL, M.WIDE, M.SQUARE}
-        expected = {M.TALL & M.WIDE, M.ROW_STOCHASTIC & M.COLUMN_STOCHASTIC}
-        assert M.SQUARE.factorizations == expected
+        assert M.SQUARE.factorizations == {M.TALL & M.WIDE}
         assert M.ROW_STOCHASTIC & M.COLUMN_STOCHASTIC <= M.SQUARE
         assert M.DOUBLY_STOCHASTIC <= M.SQUARE
 
@@ -513,6 +512,85 @@ class TestMatrixDomains:
 
         with pytest.raises(TypeError):
             _ = M.SQUARE <= "square"
+
+    def test_unrelated_domains_are_not_ordered(self) -> None:
+        assert not M.SQUARE <= M.ROW_STOCHASTIC
+        assert not M.SQUARE <= M.COLUMN_STOCHASTIC
+        assert not M.SQUARE <= M.DOUBLY_STOCHASTIC
+        assert not M.ORTHOGONAL <= M.PERMUTATION
+        assert not M.BANDED <= M.TOEPLITZ
+        assert not M.TRIDIAGONAL <= M.TOEPLITZ
+        assert not M.TRIDIAGONAL <= M.CIRCULANT
+        assert not M.DIAGONAL <= M.CIRCULANT
+        assert not M.SPARSE <= M.BOOLEAN
+        assert not M.HURWITZ <= M.SYMMETRIC
+        assert not M.HURWITZ <= M.NEGATIVE_DEFINITE
+
+    def test_corrected_relations(self) -> None:
+        assert M.TRIDIAGONAL <= M.BANDED
+        assert M.TRIDIAGONAL <= M.SQUARE
+        assert M.PERMUTATION <= M.BOOLEAN
+        assert M.POSITIVE_SCALAR_MATRIX <= M.CIRCULANT
+        assert M.ZERO <= M.TOEPLITZ
+        assert M.STANDARD_NILPOTENT <= M.BOOLEAN
+        assert M.STANDARD_SYMPLECTIC <= M.ORTHOGONAL
+        assert M.STANDARD_SYMPLECTIC <= M.EFFICIENTLY_INVERTIBLE
+        assert M.NEGATIVE_DEFINITE <= M.HURWITZ
+        assert M.HURWITZ <= M.INVERTIBLE
+        assert M.ORTHOGONAL <= M.NORMAL
+        assert M.BLOCK_DIAGONAL <= M.SQUARE
+        assert M.DIAGONAL <= M.BLOCK_DIAGONAL
+        assert M.ZERO <= M.LOW_RANK
+        assert M.ONES <= M.RANK_ONE
+        assert M.ONE_HOT <= M.RANK_ONE
+        assert V.UNIT_L1_SPHERE <= V.UNIT_L1_BALL
+
+    def test_efficiently_invertible_requires_invertible(self) -> None:
+        target = M.EFFICIENTLY_INVERTIBLE
+        for domain in (
+            M.IDENTITY,
+            M.PERMUTATION,
+            M.ORTHOGONAL,
+            M.LOWER_INVERTIBLE,
+            M.UPPER_INVERTIBLE,
+            M.POSITIVE_DIAGONAL,
+            M.NEGATIVE_DIAGONAL,
+        ):
+            assert domain <= target
+        for domain in (M.ZERO, M.SPARSE, M.DIAGONAL, M.TRIDIAGONAL, M.TRIANGULAR):
+            assert not domain <= target
+        assert M.DIAGONAL & M.INVERTIBLE <= target
+
+    def test_banded_and_tridiagonal_need_not_be_toeplitz(self) -> None:
+        matrix = tensor([[1.0, 2.0, 0.0], [3.0, 4.0, 5.0], [0.0, 6.0, 7.0]])
+        assert matrix in M.BANDED
+        assert matrix in M.TRIDIAGONAL
+        assert matrix not in M.TOEPLITZ
+        assert not issubclass(type(M.BANDED.value), type(M.TOEPLITZ.value))
+        assert not issubclass(type(M.TRIDIAGONAL.value), type(M.CIRCULANT.value))
+
+    def test_tridiagonal_and_diagonal_fix_bandwidths(self) -> None:
+        tridiagonal, diagonal = Tridiagonal(3), Diagonal(3)
+        assert isinstance(tridiagonal, Banded)
+        assert (tridiagonal.lower, tridiagonal.upper) == (-1, 1)
+        assert (diagonal.lower, diagonal.upper) == (0, 0)
+        assert tridiagonal.shape == diagonal.shape == (3, 3)
+        with pytest.raises(TypeError):
+            Tridiagonal(3, lower=-2)  # type: ignore
+
+    def test_contraction_default_bound(self) -> None:
+        assert Contraction().lipschitz_bound == 1.0
+        assert 5 * torch.eye(2) not in M.CONTRACTION
+        assert 0.5 * torch.eye(2) in M.CONTRACTION
+
+    @pytest.mark.parametrize(
+        "domain_type", [LipschitzBounded, SpectrallyNormalized, Contraction]
+    )
+    def test_lipschitz_domains_reject_partial_shape(
+        self, domain_type: type[LipschitzBounded]
+    ) -> None:
+        with pytest.raises(ValueError, match="both rows and cols"):
+            domain_type(rows=3)
 
     def test_none_meet_rules(self) -> None:
         none_meets = M.EMPTY.factorizations
