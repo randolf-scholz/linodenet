@@ -200,6 +200,21 @@ def _all_true(
     return result
 
 
+def _equivalent_nodes[T](supertypes: Mapping[T, AbstractSet[T]], /) -> dict[T, set[T]]:
+    r"""Return the nodes that are supertypes of each other, given all supertypes."""
+    return {
+        node: equivalent
+        for node, targets in supertypes.items()
+        if (
+            equivalent := {
+                other
+                for other in targets
+                if other is not node and node in supertypes[other]
+            }
+        )
+    }
+
+
 @dataclass(frozen=True)
 class Meet[D: DomainLike](Domain):
     r"""Formal meet expression for the generated lattice.
@@ -414,7 +429,8 @@ class DomainMapping[D: Domain](Mapping[D, D]):
     r"""Immutable monotone mapping between domains.
 
     Lookups first try the exact key. If the key is absent, the mapping falls
-    back to the unique least stored upper bound of the requested key.
+    back to the unique least stored upper bound of the requested key. Undecided
+    comparisons count as unordered.
     """
 
     domains: Final[Mapping[D, D]]
@@ -442,7 +458,9 @@ class DomainMapping[D: Domain](Mapping[D, D]):
 
         for left_domain, left_codomain in items:
             for right_domain, right_codomain in items:
-                if left_domain <= right_domain and not left_codomain <= right_codomain:
+                if (left_domain <= right_domain) is True and (
+                    left_codomain <= right_codomain
+                ) is not True:
                     raise ValueError(
                         "Expected a monotone domain mapping, but "
                         f"{left_domain!r} <= {right_domain!r} while "
@@ -453,7 +471,9 @@ class DomainMapping[D: Domain](Mapping[D, D]):
         if key in self.domains:
             return self.domains[key]
 
-        upper_bounds = {candidate for candidate in self.domains if key <= candidate}
+        upper_bounds = {
+            candidate for candidate in self.domains if (key <= candidate) is True
+        }
         if not upper_bounds:
             raise KeyError(key)
 
@@ -461,7 +481,8 @@ class DomainMapping[D: Domain](Mapping[D, D]):
             candidate
             for candidate in upper_bounds
             if all(
-                other == candidate or not other <= candidate for other in upper_bounds
+                other == candidate or (other <= candidate) is not True
+                for other in upper_bounds
             )
         }
         if not least_upper_bounds:
@@ -502,7 +523,14 @@ class DomainEnum(Domain, Enum, metaclass=_PosetType):
 
 
 class PosetEnum(SymbolicDomain, DomainEnum):
-    r"""Mixin implementing a partial order from immediate-superset edges."""
+    r"""Mixin implementing a partial order from immediate-superset edges.
+
+    Comparisons are three-valued, since the declarations need not be complete. They
+    return `True` if the statement follows from the declarations, `False` if it
+    contradicts them, and `Indeterminate` otherwise. Using an `Indeterminate` as a
+    condition raises a `TypeError`. Write `(a <= b) is True` to test whether the
+    statement is known to hold.
+    """
 
     # TODO: return type should be Collection[Self | Meet[Self] & Self], requiring Intersection
     KNOWN_SUPERTYPES: ClassVar[Mapping[Self, Collection[Self | Meet[Self]]]]
@@ -729,16 +757,11 @@ class PosetEnum(SymbolicDomain, DomainEnum):
             raise TypeError(f"Expected {cls.__name__} targets, got {bad_targets!r}.")
 
         closures = {node: cls._saturate({node}) for node in cls}
-        for node, closure in closures.items():
-            if equivalent := {
-                other
-                for other in closure
-                if other is not node and node in closures[other]
-            }:
-                raise ValueError(
-                    f"Cycle detected in {cls.__name__} order: {node!r} is equivalent"
-                    f" to {equivalent!r}."
-                )
+        if equivalent := _equivalent_nodes(closures):
+            raise ValueError(
+                f"Cycle detected in {cls.__name__} order, got equivalent nodes"
+                f" {equivalent!r}."
+            )
 
         return closures
 
@@ -748,6 +771,26 @@ class PosetEnum(SymbolicDomain, DomainEnum):
         r"""Return all supertypes of the meet of the given nodes."""
         cls._validated_closures()
         return cls._saturate(nodes)
+
+    @classmethod
+    @cache
+    def _implies(cls, factors: AbstractSet[Self], node: Self, /) -> bool | None:
+        r"""Decide $a₁ ∧ … ∧ aₙ ≤ b$, or return `None` if it is undecided.
+
+        The statement is true if it follows from the declared rules. It is false if
+        adding it as a rule would make two distinct nodes equivalent, since distinct
+        nodes denote distinct domains. This covers in particular $b < a$, as well as
+        $a ∧ b$ being empty.
+        """
+        if node in cls._closure_from(factors):
+            return True
+        extended = {
+            other: cls._closure_from(frozenset({other, node}))
+            if factors <= closure
+            else closure
+            for other, closure in cls._validated_closures().items()
+        }
+        return False if _equivalent_nodes(extended) else None
 
     @classmethod
     def _saturate(cls, nodes: AbstractSet[Self], /) -> frozenset[Self]:
@@ -782,7 +825,8 @@ class PosetEnum(SymbolicDomain, DomainEnum):
 
     def __le__(self, other: object, /) -> bool | Indeterminate:
         if isinstance(other, type(self)):
-            return other in self.supertypes
+            result = self._implies(frozenset({self}), other)
+            return Indeterminate(self, "<=", other) if result is None else result
         if isinstance(other, Meet):
             return _all_true(
                 (_le(self, factor) for factor in other),
@@ -796,15 +840,17 @@ class PosetEnum(SymbolicDomain, DomainEnum):
 
     def __lt__(self, other: object, /) -> bool | Indeterminate:
         if isinstance(other, type(self)):
-            return self <= other and self != other
+            # distinct nodes denote distinct domains
+            return self is not other and self <= other
         return NotImplemented
 
     def __ge__(self, other: object, /) -> bool | Indeterminate:
         if isinstance(other, type(self)):
-            return self in other.supertypes
+            return other <= self
         if isinstance(other, Meet):
             if all(isinstance(factor, type(self)) for factor in other):
-                return self in self._closure_from(frozenset(other))
+                result = self._implies(frozenset(other), self)
+                return Indeterminate(other, "<=", self) if result is None else result
             if any(_ge(self, factor) is True for factor in other):
                 return True
             return Indeterminate(self, ">=", other)
@@ -817,7 +863,7 @@ class PosetEnum(SymbolicDomain, DomainEnum):
 
     def __gt__(self, other: object, /) -> bool | Indeterminate:
         if isinstance(other, type(self)):
-            return self >= other and self != other
+            return self is not other and self >= other
         return NotImplemented
 
 
