@@ -604,6 +604,14 @@ class TestMatrixDomains:
         assert 5 * torch.eye(2) not in M.CONTRACTION
         assert 0.5 * torch.eye(2) in M.CONTRACTION
 
+    def test_contraction_is_strict(self) -> None:
+        assert torch.eye(2) not in M.CONTRACTION
+        assert torch.eye(2) in M.SPECTRALLY_NORMALIZED
+        assert torch.eye(2) not in Contraction(lipschitz_bound=1.0)
+        assert 0.99 * torch.eye(2) in M.CONTRACTION
+        assert 0.5 * torch.eye(2) in Contraction(lipschitz_bound=0.5)
+        assert 0.6 * torch.eye(2) not in Contraction(lipschitz_bound=0.5)
+
     @pytest.mark.parametrize(
         "domain_type", [LipschitzBounded, SpectrallyNormalized, Contraction]
     )
@@ -620,15 +628,46 @@ class TestMatrixDomains:
         assert M.NEGATIVE_DEFINITE & M.POSITIVE_DEFINITE in none_meets
 
     def test_zero_and_eye_meet_rules(self) -> None:
-        zero_meets = M.ZERO.factorizations
         eye_meets = M.EYE.factorizations
 
-        assert M.SYMMETRIC & M.SKEW_SYMMETRIC in zero_meets
-        assert M.DIAGONAL & M.ZERO_DIAGONAL in zero_meets
-        assert M.POSITIVE_SEMIDEFINITE & M.NEGATIVE_SEMIDEFINITE in zero_meets
-        assert M.POSITIVE_SEMIDEFINITE & M.SKEW_SYMMETRIC in zero_meets
+        assert M.SYMMETRIC & M.SKEW_SYMMETRIC <= M.ZERO
+        assert M.DIAGONAL & M.ZERO_DIAGONAL <= M.ZERO
+        assert M.POSITIVE_SEMIDEFINITE & M.NEGATIVE_SEMIDEFINITE <= M.ZERO
+        assert M.POSITIVE_SEMIDEFINITE & M.SKEW_SYMMETRIC <= M.ZERO
+        assert M.NEGATIVE_SEMIDEFINITE & M.SKEW_SYMMETRIC <= M.ZERO
         assert M.POSITIVE_DEFINITE & M.ORTHOGONAL in eye_meets
         assert M.DIAGONAL & M.PERMUTATION in eye_meets
+
+    def test_zero_need_not_be_square(self) -> None:
+        for domain in (
+            M.TALL,
+            M.WIDE,
+            M.SQUARE,
+            M.DIAGONAL,
+            M.SYMMETRIC,
+            M.SKEW_SYMMETRIC,
+            M.POSITIVE_SEMIDEFINITE,
+            M.NEGATIVE_SEMIDEFINITE,
+        ):
+            assert not domain >= M.ZERO
+        for domain in (
+            M.BANDED,
+            M.LOWER_TRIANGULAR,
+            M.UPPER_TRIANGULAR,
+            M.LOW_RANK,
+            M.SPARSE,
+            M.EFFICIENTLY_SOLVABLE,
+        ):
+            assert domain >= M.ZERO
+        assert torch.zeros(3, 2) in M.ZERO
+
+    def test_diagonal_is_square_lower_and_upper_triangular(self) -> None:
+        triangular = M.LOWER_TRIANGULAR & M.UPPER_TRIANGULAR
+        assert triangular & M.SQUARE <= M.DIAGONAL
+        assert triangular & M.SQUARE >= M.DIAGONAL
+        assert triangular not in M.DIAGONAL.factorizations
+        assert torch.eye(3, 2) in triangular
+        assert torch.eye(3, 2) not in M.DIAGONAL
 
     def test_tall_and_wide_membership(self) -> None:
         tall = tensor([[1.0], [2.0]])

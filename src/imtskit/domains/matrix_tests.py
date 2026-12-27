@@ -1408,21 +1408,19 @@ def is_contraction(
 ) -> Tensor:
     r"""Check whether the given tensor is a contraction.
 
-    $$ ‖A‖₂ ≤ \min(1, (1 + r)L + a)  $$
+    $$  ‖A‖₂ < 1 \qq{and} ‖A‖₂ ≤ (1 + r)L + a  $$
 
     where $L$ is the `lipschitz_bound`, $r$ is `rtol`, and $a$ is `atol`.
 
     Note:
-        The upper bound is inclusive, so matrices with unit spectral norm
-        may pass when the tolerance-adjusted bound reaches one.
+        The bound $‖A‖₂ < 1$ is strict and ignores the tolerances. Due to rounding
+        in the computed norm, matrices with unit spectral norm may still pass.
     """
     rtol, atol = Tolerance.infer(x, rtol=rtol, atol=atol)
     if shape is not None and not _has_shape(x, shape, dim):
         return _full_false(x, dim)
     sigma = torch.linalg.matrix_norm(x, ord=2, dim=dim)
-    one = torch.ones_like(sigma)
-    c = torch.full_like(sigma, lipschitz_bound)
-    return sigma <= torch.minimum(one, ((1.0 + rtol) * c + atol))
+    return (sigma < 1.0) & (sigma <= (1.0 + rtol) * lipschitz_bound + atol)
 
 
 @signature("(..., m, n) -> bool[(...)]")
