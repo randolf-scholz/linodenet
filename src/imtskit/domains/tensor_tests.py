@@ -15,6 +15,7 @@ __all__ = [
     "is_zero_tensor",
 ]
 
+import math
 from collections.abc import Callable
 from typing import Concatenate, Protocol
 
@@ -217,15 +218,20 @@ def is_sparse_tensor(
     rtol: float = 0.0,  # ruff: ignore[ARG001]
     atol: float = 0.0,  # ruff: ignore[ARG001]
 ) -> Tensor:
-    r"""Check whether the given tensor contains sufficiently many exact zeros."""
+    r"""Check whether the given tensor contains sufficiently many exact zeros.
+
+    Without an explicit `sparsity`, at least one entry must be zero, unless there is
+    only a single entry. An explicit `sparsity` is a lower bound on the fraction of
+    zeros, without exceptions.
+    """
     shape_ok = is_tensor(x, shape=shape)
+    if shape is not None and not _matches_shape(x, shape):
+        return shape_ok
+    dims = tuple(range(x.ndim)) if shape is None else _trailing_dims(x, shape)
     zero_fraction = (x == 0).to(dtype=torch.float32)
-    if shape is None:
-        sparse_ok = zero_fraction.mean() > 0.0
-    else:
-        if not _matches_shape(x, shape):
-            return shape_ok
-        dims = _trailing_dims(x, shape)
-        sparse_ok = zero_fraction if not dims else zero_fraction.mean(dim=dims)
-        sparse_ok = sparse_ok > 0.0 if sparsity is None else sparse_ok >= sparsity
-    return shape_ok & sparse_ok
+    if dims:
+        zero_fraction = zero_fraction.mean(dim=dims)
+    if sparsity is None:
+        single_entry = math.prod(x.shape[dim] for dim in dims) == 1
+        return shape_ok & ((zero_fraction > 0.0) | single_entry)
+    return shape_ok & (zero_fraction >= sparsity)

@@ -1006,9 +1006,10 @@ M.KNOWN_SUPERTYPES = frozendict({
 M.KNOWN_SUBTYPES = frozendict({
     # These relationships are not modeled by inheritance.
     M.SPARSE: {
-        M.ZERO, M.PERMUTATION, M.ONE_HOT, M.BANDED,
-        M.BLOCK_DIAGONAL, M.JORDAN_BLOCK, M.STANDARD_NILPOTENT,
-        M.STANDARD_SYMPLECTIC,
+        M.ZERO, M.PERMUTATION, M.ONE_HOT, M.DIAGONAL,
+        M.JORDAN_BLOCK, M.STANDARD_NILPOTENT, M.STANDARD_SYMPLECTIC,
+        # Not included: BANDED, TRIDIAGONAL and BLOCK_DIAGONAL, because matrices with
+        # large bandwidth or block size relative to their size can be dense.
     },
     # Costs are for solving min_x ‖Ax-b‖₂ given the entries of the m×n matrix A.
     M.EFFICIENTLY_SOLVABLE: {

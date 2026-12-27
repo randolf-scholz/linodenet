@@ -279,10 +279,15 @@ def is_sparse_vector(
     rtol: float = 0.0,  # ruff: ignore[ARG001]
     atol: float = 0.0,  # ruff: ignore[ARG001]
 ) -> Tensor:
-    r"""Check whether the given tensor contains sufficiently many exact zeros."""
+    r"""Check whether the given tensor contains sufficiently many exact zeros.
+
+    Without an explicit `sparsity`, at least one entry must be zero, unless there is
+    only a single entry. An explicit `sparsity` is a lower bound on the fraction of
+    zeros, without exceptions.
+    """
     zero_fraction = (x == 0).to(dtype=torch.float32).mean(dim=dim)
     if sparsity is None:
-        return zero_fraction > 0.0
+        return (zero_fraction > 0.0) | (x.shape[dim] == 1)
     return zero_fraction >= sparsity
 
 

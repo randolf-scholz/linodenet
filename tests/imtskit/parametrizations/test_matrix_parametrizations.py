@@ -118,7 +118,7 @@ class TestParametrization(TestSuite):
         assert domain is not None
         assert type(domain) is MatrixDomains
 
-        if domain <= MatrixDomains.SQUARE:
+        if (domain <= MatrixDomains.SQUARE) is True:
             return SQUARE_SHAPE
         return RECTANGULAR_SHAPE
 

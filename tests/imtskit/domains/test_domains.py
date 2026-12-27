@@ -24,7 +24,7 @@ from imtskit.domains import (
     is_left_invertible,
     is_right_invertible,
 )
-from imtskit.domains.base import PosetEnum
+from imtskit.domains.base import Indeterminate, PosetEnum
 from imtskit.domains.matrix_domains import (
     BackwardStable,
     Banded,
@@ -69,6 +69,7 @@ from imtskit.domains.matrix_domains import (
     RowCentered,
     RowOrthogonal,
     RowStochastic,
+    Sparse as SparseMatrix,
     SpecialOrthogonal,
     SpectrallyNormalized,
     Square,
@@ -83,6 +84,7 @@ from imtskit.domains.matrix_domains import (
     Wide,
     Zero,
 )
+from imtskit.domains.tensor_domains import Sparse as SparseTensor
 from imtskit.domains.vector_domains import (
     Boolean as VectorBoolean,
     Complex as VectorComplex,
@@ -344,6 +346,12 @@ class TestVectorDomains:
         assert tensor([0.0, 1.0, 2.0, 3.0]) not in Sparse(sparsity=0.5)
         assert tensor([0.0, 0.0, 0.0, 1.0]) in Sparse(sparsity=0.75)
 
+    def test_single_entry_is_sparse_by_default(self) -> None:
+        assert tensor([5.0]) in V.SPARSE
+        assert tensor([1.0]) in V.ONE_HOT
+        assert V.SPARSE.check(tensor([[5.0], [0.0]])).tolist() == [True, True]
+        assert tensor([5.0]) not in Sparse(sparsity=0.5)
+
     def test_sparse_validation(self) -> None:
         with pytest.raises(ValueError, match=r"Expected sparsity"):
             Sparse(sparsity=-0.1)
@@ -353,6 +361,25 @@ class TestVectorDomains:
 
 
 class TestTensorDomains:
+    def test_sparse_membership(self) -> None:
+        dense, sparse = (
+            tensor([[1.0, 2.0], [3.0, 4.0]]),
+            tensor([[1.0, 0.0], [3.0, 4.0]]),
+        )
+        assert sparse in T.SPARSE
+        assert dense not in T.SPARSE
+        # single entries are sparse, unless the sparsity is specified
+        assert tensor(5.0) in T.SPARSE
+        assert tensor([[5.0]]) in T.SPARSE
+        assert tensor([[5.0]]) not in SparseTensor(sparsity=0.5)
+        # the sparsity is respected with and without shape
+        assert sparse in SparseTensor(sparsity=0.25)
+        assert sparse not in SparseTensor(sparsity=0.5)
+        assert sparse not in SparseTensor((2, 2), sparsity=0.5)
+        # batched entries are checked individually
+        assert SparseTensor((1,)).check(dense.reshape(4, 1)).tolist() == [True] * 4
+        assert SparseTensor((2,)).check(sparse).tolist() == [True, False]
+
     def test_partial_order_and_representation(self) -> None:
         assert T.EMPTY < T.ANY
         assert T.EMPTY <= T.ZERO
@@ -373,8 +400,8 @@ class TestTensorDomains:
         assert T.ONE <= T.NONZERO
         assert T.ONE != T.NONZERO
 
-        assert not T.SPARSE <= T.COMPLEX
-        assert not T.NONZERO <= T.SPARSE
+        assert (T.SPARSE <= T.COMPLEX) is not True
+        assert (T.NONZERO <= T.SPARSE) is not True
 
         with pytest.raises(TypeError):
             assert T.ANY <= "any"
@@ -557,7 +584,7 @@ class TestMatrixDomains:
 
     @pytest.mark.parametrize(
         "domain",
-        [M.SQUARE, M.SYMMETRIC, M.DIAGONAL, M.ZERO, M.NORMAL, M.BOOLEAN, M.TALL],
+        [M.SQUARE, M.SYMMETRIC, M.DIAGONAL, M.NORMAL, M.BOOLEAN, M.TALL],
     )
     def test_false_term_decides_despite_undecided_term(self, domain: M) -> None:
         # Terms are iterated in hash order, which must not affect the result.
@@ -674,9 +701,9 @@ class TestMatrixDomains:
         assert M.EMPTY <= M.NEGATIVE_DEFINITE
 
         assert not M.SYMMETRIC <= M.ORTHOGONAL
-        assert not M.ORTHOGONAL <= M.SYMMETRIC
-        assert not M.LOW_RANK <= M.BANDED
-        assert not M.BANDED <= M.LOW_RANK
+        assert (M.ORTHOGONAL <= M.SYMMETRIC) is not True
+        assert (M.LOW_RANK <= M.BANDED) is not True
+        assert (M.BANDED <= M.LOW_RANK) is not True
         assert not M.POSITIVE_DEFINITE <= M.NEGATIVE_DEFINITE
         assert not M.NEGATIVE_DEFINITE <= M.POSITIVE_DEFINITE
 
@@ -686,17 +713,62 @@ class TestMatrixDomains:
             _ = M.SQUARE <= "square"
 
     def test_unrelated_domains_are_not_ordered(self) -> None:
-        assert not M.SQUARE <= M.ROW_STOCHASTIC
-        assert not M.SQUARE <= M.COLUMN_STOCHASTIC
+        assert (M.SQUARE <= M.ROW_STOCHASTIC) is not True
+        assert (M.SQUARE <= M.COLUMN_STOCHASTIC) is not True
         assert not M.SQUARE <= M.DOUBLY_STOCHASTIC
         assert not M.ORTHOGONAL <= M.PERMUTATION
-        assert not M.BANDED <= M.TOEPLITZ
-        assert not M.TRIDIAGONAL <= M.TOEPLITZ
-        assert not M.TRIDIAGONAL <= M.CIRCULANT
-        assert not M.DIAGONAL <= M.CIRCULANT
-        assert not M.SPARSE <= M.BOOLEAN
-        assert not M.HURWITZ <= M.SYMMETRIC
+        assert (M.BANDED <= M.TOEPLITZ) is not True
+        assert (M.TRIDIAGONAL <= M.TOEPLITZ) is not True
+        assert (M.TRIDIAGONAL <= M.CIRCULANT) is not True
+        assert (M.DIAGONAL <= M.CIRCULANT) is not True
+        assert (M.SPARSE <= M.BOOLEAN) is not True
+        assert (M.HURWITZ <= M.SYMMETRIC) is not True
         assert not M.HURWITZ <= M.NEGATIVE_DEFINITE
+
+    def test_sparse_relations_agree_with_membership(self) -> None:
+        for domain in (M.ZERO, M.IDENTITY, M.DIAGONAL, M.PERMUTATION, M.ONE_HOT):
+            assert domain <= M.SPARSE
+        for size in (1, 2, 3):
+            assert torch.eye(size) in M.SPARSE
+        assert tensor([[5.0]]) in M.SPARSE
+        assert tensor([[5.0]]) not in SparseMatrix(sparsity=0.5)
+        assert M.SPARSE.check(torch.ones(4, 1, 1)).tolist() == [True] * 4
+
+        # these can be dense
+        dense = torch.ones(2, 2)
+        assert dense not in M.SPARSE
+        for domain in (M.BANDED, M.TRIDIAGONAL, M.BLOCK_DIAGONAL):
+            assert dense in domain
+            assert (domain <= M.SPARSE) is not True
+
+    def test_order_is_three_valued(self) -> None:
+        # false, since the reverse is known to be strict
+        assert (M.SQUARE <= M.TALL) is True
+        assert (M.TALL <= M.SQUARE) is False
+        assert (M.SQUARE >= M.TALL) is False
+        # false, since SQUARE ≡ TALL would follow
+        assert (M.TALL <= M.WIDE) is False
+        # false, since the domains are disjoint
+        assert (M.INVERTIBLE <= M.SINGULAR) is False
+        # false, since INVERTIBLE ≡ SQUARE would follow
+        assert (M.TALL & M.WIDE <= M.INVERTIBLE) is False
+        # true, but not declared
+        assert isinstance(M.HOUSEHOLDER <= M.SYMMETRIC, Indeterminate)
+        assert isinstance(M.SYMMETRIC >= M.HOUSEHOLDER, Indeterminate)
+        assert isinstance(M.HOUSEHOLDER < M.SYMMETRIC, Indeterminate)
+        assert isinstance(M.SYMMETRIC > M.HOUSEHOLDER, Indeterminate)
+        assert isinstance(M.HOUSEHOLDER & M.TOEPLITZ <= M.SYMMETRIC, Indeterminate)
+        with pytest.raises(TypeError, match="could not be determined"):
+            assert not M.HOUSEHOLDER <= M.SYMMETRIC
+
+    def test_domain_mapping_treats_undecided_as_unordered(self) -> None:
+        # HOUSEHOLDER ≤ SYMMETRIC is undecided
+        mapping = DomainMapping({M.SYMMETRIC: M.SYMMETRIC, M.NORMAL: M.SQUARE})
+        assert mapping[M.HOUSEHOLDER] == M.SQUARE
+        with pytest.raises(KeyError):
+            _ = DomainMapping({M.SYMMETRIC: M.SYMMETRIC})[M.HOUSEHOLDER]
+        with pytest.raises(ValueError, match="monotone"):
+            DomainMapping({M.SQUARE: M.HOUSEHOLDER, M.TALL: M.SYMMETRIC})
 
     def test_corrected_relations(self) -> None:
         assert M.TRIDIAGONAL <= M.BANDED
@@ -760,7 +832,7 @@ class TestMatrixDomains:
             M.POSITIVE_DEFINITE,
             M.PROJECTION,
         ):
-            assert not domain <= target
+            assert (domain <= target) is not True
         assert M.TRIANGULAR & M.INVERTIBLE <= target
 
     def test_banded_and_tridiagonal_need_not_be_toeplitz(self) -> None:
@@ -830,7 +902,7 @@ class TestMatrixDomains:
             M.POSITIVE_SEMIDEFINITE,
             M.NEGATIVE_SEMIDEFINITE,
         ):
-            assert not domain >= M.ZERO
+            assert (domain >= M.ZERO) is not True
         for domain in (
             M.BANDED,
             M.LOWER_TRIANGULAR,
