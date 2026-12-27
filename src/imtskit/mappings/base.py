@@ -41,16 +41,16 @@ class BijectionSequence[
                 f"Inversion not implemented for subclass {type(self)}"
             )
 
-        def _inverse_iterator() -> Iterator[Transform]:
+        def _inverse_iterator() -> Iterator[Bijection]:
             for i, layer in enumerate(reversed(self)):
                 try:
-                    yield ~layer  # type: ignore
+                    yield ~layer  # pyrefly: ignore[unsupported-operation]
                 except (TypeError, NotImplementedError) as exc:
                     raise NotImplementedError(
                         f"Inversion not implemented for layer {i} of type {type(layer)}"
                     ) from exc
 
-        return BijectionSequence(_inverse_iterator())
+        return BijectionSequence(_inverse_iterator())  # ty: ignore[invalid-argument-type]
 
     def forward(self, x: Tensor, /) -> Tensor:
         for layer in self:
@@ -83,13 +83,13 @@ class TransformSequence[
         def _inverse_iterator() -> Iterator[Transform]:
             for i, layer in enumerate(reversed(self)):
                 try:
-                    yield ~layer  # type: ignore
+                    yield ~layer  # pyrefly: ignore[unsupported-operation]
                 except (TypeError, NotImplementedError) as exc:
                     raise NotImplementedError(
                         f"Inversion not implemented for layer {i} of type {type(layer)}"
                     ) from exc
 
-        return TransformSequence(_inverse_iterator())
+        return TransformSequence(_inverse_iterator())  # ty: ignore[invalid-argument-type]
 
     def forward(self, x: Tensor, /) -> Tensor:
         return self.encode(x)
@@ -148,13 +148,13 @@ class ConditionalBijectionSequence[
         def _inverse_iterator() -> Iterator[ConditionalBijection]:
             for i, layer in enumerate(reversed(self)):
                 try:
-                    yield ~layer  # type: ignore
+                    yield ~layer  # pyrefly: ignore[unsupported-operation]
                 except (TypeError, NotImplementedError) as exc:
                     raise NotImplementedError(
                         f"Inversion not implemented for layer {i} of type {type(layer)}"
                     ) from exc
 
-        return ConditionalBijectionSequence(_inverse_iterator())
+        return ConditionalBijectionSequence(_inverse_iterator())  # ty: ignore[invalid-argument-type]
 
     def condition(self, context: Tensor, /) -> BijectionSequence:
         return BijectionSequence(layer.condition(context) for layer in self)
@@ -190,13 +190,13 @@ class ConditionalTransformSequence[
         def _inverse_iterator() -> Iterator[ConditionalTransform]:
             for i, layer in enumerate(reversed(self)):
                 try:
-                    yield ~layer  # type: ignore
+                    yield ~layer  # pyrefly: ignore[unsupported-operation]
                 except (TypeError, NotImplementedError) as exc:
                     raise NotImplementedError(
                         f"Inversion not implemented for layer {i} of type {type(layer)}"
                     ) from exc
 
-        return ConditionalTransformSequence(_inverse_iterator())
+        return ConditionalTransformSequence(_inverse_iterator())  # ty: ignore[invalid-argument-type]
 
     def condition(self, context: Tensor, /) -> TransformSequence:
         return TransformSequence(layer.condition(context) for layer in self)
