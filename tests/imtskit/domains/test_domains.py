@@ -485,6 +485,47 @@ class TestMatrixDomains:
         assert meet <= join
         assert join >= meet
 
+    def test_meet_and_join_comparisons_are_dual(self) -> None:
+        # reflexivity and monotonicity hold in both directions
+        meet = M.TALL & M.WIDE
+        join = M.TALL | M.WIDE
+        assert meet <= meet
+        assert meet >= meet
+        assert join <= join
+        assert join >= join
+        assert (M.SQUARE | M.WIDE) <= join
+        assert join >= (M.SQUARE | M.WIDE)
+
+    def test_strict_order_ignores_redundant_terms(self) -> None:
+        # SQUARE ≤ TALL, hence TALL ∧ SQUARE ≡ SQUARE and TALL ∨ SQUARE ≡ TALL
+        meet = M.TALL & M.SQUARE
+        join = M.TALL | M.SQUARE
+        assert meet >= M.SQUARE
+        assert not meet > M.SQUARE
+        assert join <= M.TALL
+        assert not join < M.TALL
+        # genuinely strict comparisons still hold
+        assert meet > M.ORTHOGONAL
+        # every matrix is tall or wide, so strictness must not be claimed here
+        with pytest.raises(TypeError, match="could not be determined"):
+            assert (M.TALL | M.WIDE) < M.RECTANGULAR
+
+    def test_strict_order_against_own_terms(self) -> None:
+        meet = M.TALL & M.WIDE
+        join = M.TALL | M.WIDE
+        assert meet < M.TALL
+        assert M.TALL > meet
+        assert join > M.TALL
+        assert M.TALL < join
+        assert meet < join
+        assert join > meet
+        # TALL ∧ WIDE ≡ SQUARE, TALL ∧ SQUARE ≡ SQUARE and TALL ∨ SQUARE ≡ TALL
+        assert not meet < M.SQUARE
+        assert not (M.TALL & M.SQUARE) < M.SQUARE
+        assert not (M.TALL | M.SQUARE) > M.TALL
+        assert not meet < meet
+        assert not join > join
+
     def test_meet_and_join_sufficient_rules_return_notimplemented(self) -> None:
         meet = M.TALL & M.WIDE
         join = M.TALL | M.WIDE

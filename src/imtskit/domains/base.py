@@ -270,7 +270,7 @@ class Meet[D: DomainLike](Domain):
         # (A₁ ∧ … ∧ Aₙ) < B ⇐ Aᵢ < B for some i (sufficient condition)
         if any(_lt(member, other) is True for member in self):
             return True
-        return NotImplemented
+        return self <= other and not self >= other
 
     def __ge__(self, other: object, /) -> bool | Indeterminate:
         # B ≤ (A₁ ∧ … ∧ Aₙ) ⟺ B ≤ A₁ and … and B ≤ Aₙ
@@ -285,7 +285,8 @@ class Meet[D: DomainLike](Domain):
         return True
 
     def __gt__(self, other: object, /) -> bool | Indeterminate:
-        return self >= other and self != other
+        # NOTE: `!=` is structural, but A ∧ B ≡ A whenever A ≤ B.
+        return self >= other and not self <= other
 
 
 @dataclass(frozen=True)
@@ -378,13 +379,17 @@ class Join[D: DomainLike](Domain):
         return True
 
     def __lt__(self, other: object, /) -> bool | Indeterminate:
-        return self <= other and self != other
+        # NOTE: `!=` is structural, but A ∨ B ≡ B whenever A ≤ B.
+        return self <= other and not self >= other
 
     def __ge__(self, other: object, /) -> bool | Indeterminate:
         # B ≤ (A₁ ∨ … ∨ Aₙ) ⇐ B ≤ Aᵢ for some i (sufficient condition)
         if any(_ge(member, other) is True for member in self):
             return True
-        if is_domain(other):
+        # Deliberately not dual to `Meet.__le__`, which returns `NotImplemented`:
+        # `meet <= join` is reflected to this method, so it must decide the result.
+        # Joins are excluded, since `other.__le__(self)` can decide those exactly.
+        if is_domain(other) and not isinstance(other, Join):
             return Indeterminate(other, "<=", self)
         return NotImplemented
 
@@ -392,7 +397,7 @@ class Join[D: DomainLike](Domain):
         # B < (A₁ ∨ … ∨ Aₙ) ⇐ B < Aᵢ for some i (sufficient condition)
         if any(_gt(member, other) is True for member in self):
             return True
-        return NotImplemented
+        return self >= other and not self <= other
 
 
 @dataclass(frozen=True)
