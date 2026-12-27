@@ -662,6 +662,15 @@ class TestMatrixDomains:
         assert M.ONES <= M.RANK_ONE
         assert M.ONE_HOT <= M.RANK_ONE
         assert V.UNIT_L1_SPHERE <= V.UNIT_L1_BALL
+        assert V.UNIT_L1_SPHERE <= V.NONZERO
+        assert V.STOCHASTIC <= V.UNIT_L1_SPHERE
+        assert V.ONE <= V.BOOLEAN
+        assert M.CIRCULANT <= M.NORMAL
+        assert M.HOUSEHOLDER <= M.ORTHOGONAL
+        assert M.HADAMARD <= M.SQUARE
+        assert M.POSITIVE_DEFINITE <= M.POSITIVE_DETERMINANT
+        assert M.DIAGONAL <= M.DIAGONALLY_DOMINANT
+        assert M.IDENTITY <= M.SPECIAL_ORTHOGONAL
 
     def test_efficiently_solvable(self) -> None:
         target = M.EFFICIENTLY_SOLVABLE
