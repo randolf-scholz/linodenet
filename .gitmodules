@@ -18,31 +18,31 @@
 	url = https://github.com/rtqichen/torchdiffeq.git
 [submodule "third_party/separable_flows"]
 	path = third_party/separable_flows
-	url = git@github.com:yalavarthivk/separable_flows.git
+	url = https://github.com/yalavarthivk/separable_flows.git
 [submodule "third_party/ProFITi"]
 	path = third_party/ProFITi
-	url = git@github.com:yalavarthivk/ProFITi.git
+	url = https://github.com/yalavarthivk/ProFITi.git
 [submodule "third_party/set_transformer"]
 	path = third_party/set_transformer
-	url = git@github.com:juho-lee/set_transformer.git
+	url = https://github.com/juho-lee/set_transformer.git
 [submodule "third_party/GraFITi"]
 	path = third_party/GraFITi
-	url = git@github.com:yalavarthivk/GraFITi.git
+	url = https://github.com/yalavarthivk/GraFITi.git
 [submodule "third_party/latent_ode"]
 	path = third_party/latent_ode
-	url = git@github.com:YuliaRubanova/latent_ode.git
+	url = https://github.com/YuliaRubanova/latent_ode.git
 [submodule "third_party/NCDSSM"]
 	path = third_party/NCDSSM
 	url = https://github.com/clear-nus/NCDSSM
 [submodule "third_party/hetvae"]
 	path = third_party/hetvae
-	url = git@github.com:reml-lab/hetvae.git
+	url = https://github.com/reml-lab/hetvae.git
 [submodule "third_party/APN"]
 	path = third_party/APN
-	url = git@github.com:decisionintelligence/APN.git
+	url = https://github.com/decisionintelligence/APN.git
 [submodule "third_party/survae_flows"]
 	path = third_party/survae_flows
-	url = git@github.com:didriknielsen/survae_flows.git
+	url = https://github.com/didriknielsen/survae_flows.git
 [submodule "third_party/t-PatchGNN"]
 	path = third_party/t-PatchGNN
 	url = https://github.com/usail-hkust/t-PatchGNN.git
