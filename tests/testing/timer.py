@@ -1,104 +1,127 @@
-__all__ = ["timer"]
+r"""Time synchronous code with an optional timeout."""
 
+__all__ = ["timer"]
 
 import gc
 import logging
 import signal
 import sys
-import threading
 from contextlib import ContextDecorator
+from math import isfinite
 from time import perf_counter_ns
 from types import FrameType, TracebackType
-from typing import Any, ClassVar, Literal, Never, Self
-
-from tqdm import tqdm
-
-_TICK_INTERVAL = 200
+from typing import ClassVar, Final, Never, Self
 
 
 class timer(ContextDecorator):
     r"""Context manager for timing a block of code.
 
+    A timeout requires the main thread, an idle real-time alarm, and an existing
+    `SIGALRM` disposition of `SIG_DFL` or `SIG_IGN`. Contexts without a timeout
+    can nest. An instance can be reused after it exits.
+
     Args:
-        timeout: Timeout in seconds. ``None`` disables timeouts.
-        progress_bar: If ``True``, enable a tqdm progress bar via :meth:`tick`.
+        timeout: Finite, positive timeout in seconds, or `None` to time the
+            block without an alarm. Fractional seconds are supported.
+        msg: Message for the exception raised when the timeout expires.
+        disable_gc: Temporarily disable automatic garbage collection and
+            restore its previous state on exit.
+
+    Raises:
+        ValueError: If the timeout is invalid or used outside the main thread.
+        RuntimeError: If the instance is already active, the real-time alarm is
+            armed, or `SIGALRM` is set to an unsupported handler.
+        TimeoutError: If the timeout expires. This exception propagates.
     """
 
-    LOGGER: ClassVar[logging.Logger] = logging.getLogger(f"{__name__}/{__qualname__}")
+    LOGGER: ClassVar[logging.Logger] = logging.getLogger(f"{__name__}.{__qualname__}")
 
-    start_time: int | None = None
+    start_time: int | None
     r"""Start time of the timer."""
-    end_time: int | None = None
+    end_time: int | None
     r"""End time of the timer."""
-    exc: TimeoutError | None = None
-    r"""Timeout error raised by the timer, if any."""
+    exception: TimeoutError | None
+    r"""The timeout exception from the current or most recent run, if any."""
+    disable_gc: bool = False
+    r"""Whether to disable garbage collection."""
+    timeout: Final[float | None]
+    r"""Timeout in seconds."""
 
     def __init__(
         self,
-        timeout: int | None = None,
+        timeout: float | None = None,
         *,
-        disable_gc: bool = True,
-        progress_bar: bool = False,
+        msg: str = "Execution timed out.",
+        disable_gc: bool = False,
     ) -> None:
-        if timeout is not None and timeout <= 0:
-            raise ValueError("timeout must be positive seconds or None.")
-        if progress_bar and timeout is None:
-            raise ValueError("progress_bar requires a timeout.")
-        self.timeout = timeout
+        super().__init__()
+        if timeout is not None and (not isfinite(timeout) or timeout <= 0):
+            raise ValueError("timeout must be finite and positive or None.")
         self.disable_gc = disable_gc
-        self.progress_bar = progress_bar
-        self._alarm_handler: Any = None
-        self._alarm_remaining: int = 0
-        self._progress_bar: tqdm | None = None
-        self._tick_interval: float = _TICK_INTERVAL / 1000
-        self._tick_thread: threading.Thread | None = None
-        self._tick_stop: threading.Event | None = None
+        self.timeout = timeout
+        self.exception = None
+        self.start_time = None
+        self.end_time = None
 
-    def _timeout_handler(self, signum: int, frame: FrameType | None) -> Never:  # ruff: ignore[ARG002]
-        self.exc = TimeoutError(f"Timed out after {self.timeout} seconds.")
-        raise self.exc
+        self._message = msg
+        self._active = False
+        self._previous_handler: signal.Handlers | None = None
+        self._gc_was_enabled: bool | None = None
+
+    def _timeout_handler(self, signum: int, frame: FrameType | None, /) -> Never:  # ruff: ignore[ARG002]
+        exc = TimeoutError(self._message)
+        exc.add_note(f"Timed out after {self.timeout} seconds.")
+        self.exception = exc
+        raise exc
 
     def __enter__(self) -> Self:
-        r"""Disable garbage collection and start the timer."""
-        self.exc = None
-        self._progress_bar = None
-        self._tick_stop = None
-        self._tick_thread = None
-        # flush pending writes
+        r"""Start the timer, optionally disabling garbage collection and setting an alarm."""
+        if self._active:
+            raise RuntimeError("Timer is already active.")
+
+        self.start_time = None
+        self.end_time = None
+        self.exception = None
+
+        # Flush buffered output and collect garbage before measuring the block.
         sys.stdout.flush()
         sys.stderr.flush()
-
-        # collect garbage
         gc.collect()
 
-        # disable garbage collection
-        if self.disable_gc:
-            gc.disable()
+        try:
+            self._active = True
 
-        # set timeout if configured
-        if self.timeout is not None:
-            self._alarm_handler = signal.getsignal(signal.SIGALRM)
-            self._alarm_remaining = signal.alarm(0)
-            signal.signal(signal.SIGALRM, self._timeout_handler)
-            signal.alarm(self.timeout)
+            if self.disable_gc:
+                self._gc_was_enabled = gc.isenabled()
+                gc.disable()
 
-        # initialize progress bar if configured
-        if self.progress_bar:
-            self._progress_bar = tqdm(total=self.timeout, unit="s", leave=False)
-            self._progress_bar.n = self._progress_bar.total
-            self._progress_bar.set_description("Remaining time")
-            self._progress_bar.refresh()
-            self._tick_stop = threading.Event()
-            self._tick_thread = threading.Thread(
-                target=self.tick,
-                name=f"{self.__class__.__qualname__}-tick",
-                daemon=True,
-            )
-            self._tick_thread.start()
+            if self.timeout is not None:
+                self._claim_alarm()
+                signal.setitimer(signal.ITIMER_REAL, self.timeout)
 
-        # start timer
-        self.start_time = perf_counter_ns()
+            # Take the benchmark timestamp after all setup, including arming the alarm.
+            self.start_time = perf_counter_ns()
+        except BaseException:
+            # Python skips __exit__ if __enter__ raises.
+            if self._active:
+                self.start_time = None
+            self._cleanup()
+            raise
+
         return self
+
+    def _claim_alarm(self) -> None:
+        if any(signal.getitimer(signal.ITIMER_REAL)):
+            raise RuntimeError("The real-time alarm is already in use.")
+
+        match old_handler := signal.getsignal(signal.SIGALRM):
+            case signal.SIG_DFL | signal.SIG_IGN:
+                old_handler = signal.Handlers(old_handler)
+                # Installing the handler checks the calling thread before arming.
+                signal.signal(signal.SIGALRM, self._timeout_handler)
+                self._previous_handler = old_handler
+            case _:
+                raise RuntimeError("SIGALRM must be set to SIG_DFL or SIG_IGN.")
 
     def __exit__(
         self,
@@ -106,35 +129,34 @@ class timer(ContextDecorator):
         exc_val: BaseException | None,
         exc_tb: TracebackType | None,
         /,
-    ) -> Literal[False]:
-        r"""Stop the timer and re-enable garbage collection."""
-        self.end_time = perf_counter_ns()
+    ) -> None:
+        r"""Stop timing, release the alarm, and restore the handler and GC state."""
+        try:
+            # Stop measuring before restoring process state.
+            self.end_time = perf_counter_ns()
+        finally:
+            self._cleanup()
 
-        if self.timeout is not None:
-            signal.alarm(0)
-            signal.signal(signal.SIGALRM, self._alarm_handler)
-            if self._alarm_remaining:
-                signal.alarm(self._alarm_remaining)
+    def _cleanup(self) -> None:
+        try:
+            if self._previous_handler is not None:
+                try:
+                    # Disarm the alarm before restoring the original handler.
+                    signal.setitimer(signal.ITIMER_REAL, 0)
+                finally:
+                    signal.signal(signal.SIGALRM, self._previous_handler)
+        finally:
+            match self._gc_was_enabled:
+                case True:
+                    gc.enable()
+                case False:
+                    gc.disable()
+                case None:
+                    pass
 
-        if self.progress_bar:
-            assert self._tick_stop is not None
-            assert self._tick_thread is not None
-            assert self._progress_bar is not None
-            self._tick_stop.set()
-            self._progress_bar.close()
-            self._tick_thread.join(timeout=self._tick_interval)
-
-        if exc_val is self.exc and self.exc is not None:
-            # timeout occurred
-            pass
-
-        # re-enable garbage collection
-        if self.disable_gc:
-            gc.enable()
-
-        # collect garbage
-        gc.collect()
-        return False
+            self._gc_was_enabled = None
+            self._previous_handler = None
+            self._active = False
 
     @property
     def elapsed_time(self) -> float:
@@ -143,10 +165,10 @@ class timer(ContextDecorator):
 
     @property
     def remaining_time(self) -> float | None:
-        r"""Remaining time in seconds (float)."""
+        r"""Seconds left until the timeout, or `None` without a timeout."""
         if self.timeout is None:
             return None
-        return self.timeout - self.elapsed_seconds
+        return max(0.0, self.timeout - self.elapsed_time)
 
     @property
     def elapsed_nanos(self) -> int:
@@ -182,12 +204,12 @@ class timer(ContextDecorator):
         ns = self.elapsed_nanos
 
         # Format nanoseconds into a human-readable string.
-        days, remainder = divmod(ns, 86_400_000_000_000)
-        hours, remainder = divmod(remainder, 3_600_000_000_000)
-        minutes, remainder = divmod(remainder, 60_000_000_000)
+        days, remainder = divmod(ns, 24 * 60 * 60 * 1_000_000_000)
+        hours, remainder = divmod(remainder, 60 * 60 * 1_000_000_000)
+        minutes, remainder = divmod(remainder, 60 * 1_000_000_000)
         seconds, remainder = divmod(remainder, 1_000_000_000)
         milliseconds, remainder = divmod(remainder, 1_000_000)
-        microseconds = remainder // 1_000
+        microseconds, nanoseconds = divmod(remainder, 1_000)
 
         if days:
             return f"{days}d {hours}h"
@@ -195,10 +217,10 @@ class timer(ContextDecorator):
             return f"{hours}h {minutes}m"
         if minutes:
             return f"{minutes}m {seconds}s"
-        if seconds:  # print 2 decimal places
-            return f"{seconds}.{remainder // 10**7:02d}s"
-        if milliseconds:  # print 2 decimal places
-            return f"{milliseconds}.{remainder // 10**4:02d}ms"
-        if microseconds:  # print 2 decimal places
-            return f"{microseconds}.{remainder // 10}µs"
-        return f"{remainder}ns"
+        if seconds:  # two decimal places.
+            return f"{seconds}.{milliseconds // 10:02d}s"
+        if milliseconds:  # two decimal places.
+            return f"{milliseconds}.{microseconds // 10:02d}ms"
+        if microseconds:  # two decimal places.
+            return f"{microseconds}.{nanoseconds // 10:02d}µs"
+        return f"{nanoseconds}ns"
