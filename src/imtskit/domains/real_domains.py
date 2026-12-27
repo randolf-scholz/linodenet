@@ -17,7 +17,7 @@ from typing import Any, ClassVar, Final, Self, cast, overload
 import torch
 from torch import Tensor
 
-from .base import PosetEnum, ScalarDomain
+from .base import DomainEnum, ScalarDomain
 
 __logger__ = logging.getLogger(__name__)
 
@@ -81,12 +81,22 @@ class Interval(RealDomain):
     @overload
     def __new__(cls, s: str | Interval, /) -> Interval: ...
     @overload
-    def __new__(  # pyrefly: ignore[inconsistent-overload]
+    def __new__(
         cls,
-        /,
         lower: float,
         upper: float,
+        /,
         *,
+        lower_inclusive: bool,
+        upper_inclusive: bool,
+    ) -> Interval: ...
+    @overload
+    def __new__(
+        cls,
+        /,
+        *,
+        lower: float,
+        upper: float,
         lower_inclusive: bool,
         upper_inclusive: bool,
     ) -> Interval: ...
@@ -766,7 +776,7 @@ class IntervalUnion(RealDomain, Collection[Interval]):
         return f"{self.__class__.__name__}('{self!s}')"
 
 
-class RealDomains(RealDomain, PosetEnum):
+class RealDomains(RealDomain, DomainEnum):
     r"""Enumeration of some real domains."""
 
     _value_: RealDomain

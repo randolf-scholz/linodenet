@@ -16,13 +16,13 @@ __all__ = [
 
 from collections.abc import Mapping
 from dataclasses import KW_ONLY, dataclass
-from typing import Any, ClassVar, Final, Self, overload
+from typing import ClassVar, Final, Self, overload
 
 import torch
 from torch import Tensor as TorchTensor
 
 from . import tensor_tests as tests
-from .base import Indeterminate, PosetEnum, TensorDomain
+from .base import PosetEnum, TensorDomain
 
 
 @dataclass(frozen=True)
@@ -177,18 +177,6 @@ class TensorDomains(TensorDomain, PosetEnum):
 
     def __hash__(self) -> int:
         return PosetEnum.__hash__(self)
-
-    def __le__(self, other: Any, /) -> bool | Indeterminate:
-        return PosetEnum.__le__(self, other)
-
-    def __lt__(self, other: Any, /) -> bool | Indeterminate:
-        return PosetEnum.__lt__(self, other)
-
-    def __ge__(self, other: Any, /) -> bool | Indeterminate:
-        return PosetEnum.__ge__(self, other)
-
-    def __gt__(self, other: Any, /) -> bool | Indeterminate:
-        return PosetEnum.__gt__(self, other)
 
 
 T = TensorDomains  # temporary alias

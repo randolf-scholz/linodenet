@@ -477,7 +477,7 @@ def _meet_element[T](objs: Iterable, name: str, kind: type[T]) -> T | None:
             raise ValueError(
                 f"Expected all {name!r} values to be the same, but got {vals!r}."
             )
-    return None
+    return candidate
 
 
 class _PosetType(_ProtocolMeta, EnumType):
@@ -492,24 +492,26 @@ class _PosetType(_ProtocolMeta, EnumType):
         pass
 
 
-class PosetEnum(Enum, metaclass=_PosetType):
+class DomainEnum(Domain, Enum, metaclass=_PosetType):
+    r"""Base class for enumerations of domains."""
+
+    def __str__(self) -> str:
+        return str(self.value)
+
+
+class PosetEnum(DomainEnum):
     r"""Mixin implementing a partial order from immediate-superset edges."""
 
     # TODO: return type should be Collection[Self | Meet[Self] & Self], requiring Intersection
-    KNOWN_SUPERTYPES: ClassVar[Mapping[Self, Collection[Self | Meet[Self]]]]  # type: ignore
+    KNOWN_SUPERTYPES: ClassVar[Mapping[Self, Collection[Self | Meet[Self]]]]
     r"""Declared immediate supertypes of each domain."""
-    KNOWN_SUBTYPES: ClassVar[Mapping[Self, Collection[Self | Meet[Self]]]]  # type: ignore
+    KNOWN_SUBTYPES: ClassVar[Mapping[Self, Collection[Self | Meet[Self]]]]
     r"""Declared subtypes and meet-based subtype implications."""
-    KNOWN_MEETS: ClassVar[Sequence[tuple[Self, Self | Meet[Self]]]]  # type: ignore
+    KNOWN_MEETS: ClassVar[Sequence[tuple[Self, Self | Meet[Self]]]]
     r"""Named meets $m = a₁ ∧ … ∧ aₙ$: $x ≤ m$ if and only if $x ≤ aᵢ$ for every $aᵢ$.
 
     Declare one-directional rules $a₁ ∧ … ∧ aₙ ≤ m$ in `KNOWN_SUBTYPES` instead.
     """
-    # TODO: use typing.ReadOnly for covariance.
-    ANY: ClassVar[Self | Any]
-    r"""The greatest domain, which is a supertype of every domain."""
-    EMPTY: ClassVar[Self | Any]
-    r"""The least domain, which is a subtype of every domain."""
 
     def __init_subclass__(cls) -> None:
         if getattr(cls, "KNOWN_SUPERTYPES", None) is None:
@@ -518,9 +520,9 @@ class PosetEnum(Enum, metaclass=_PosetType):
             cls.KNOWN_SUBTYPES = {}
         if getattr(cls, "KNOWN_MEETS", None) is None:
             cls.KNOWN_MEETS = []
-        if getattr(cls, "ANY", None) is None:
+        if "ANY" not in cls.__members__:
             raise TypeError(f"{cls} must have a top node named ANY.")
-        if getattr(cls, "EMPTY", None) is None:
+        if "EMPTY" not in cls.__members__:
             raise TypeError(f"{cls} must have a bottom node named EMPTY.")
 
     @classmethod
@@ -692,13 +694,15 @@ class PosetEnum(Enum, metaclass=_PosetType):
             for subtype in subtypes:
                 supertypes[subtype].add(node)
 
-        if cls.ANY is not None:
-            for node in cls:
-                if node is not cls.ANY:
-                    supertypes[node].add(cls.ANY)
+        # make TOP a supertype of every node
+        top = cls["ANY"]
+        for node in cls:
+            if node is not top:
+                supertypes[node].add(top)
 
-        if cls.EMPTY is not None:
-            supertypes[cls.EMPTY].update(node for node in cls if node is not cls.EMPTY)
+        # make BOTTOM a subtype of every node.
+        bottom = cls["EMPTY"]
+        supertypes[bottom].update(node for node in cls if node is not bottom)
 
         return {src: frozenset(targets) for src, targets in supertypes.items()}
 
@@ -777,9 +781,7 @@ class PosetEnum(Enum, metaclass=_PosetType):
     @property
     def factorizations(self) -> frozenset[Meet[Self]]:
         return frozenset(
-            Meet(factors)  # pyrefly: ignore[bad-argument-type]
-            for node, factors in self._parse_known_meets()
-            if node is self
+            Meet(factors) for node, factors in self._parse_known_meets() if node is self
         )
 
     def __le__(self, other: object, /) -> bool | Indeterminate:
@@ -832,8 +834,11 @@ class PosetEnum(Enum, metaclass=_PosetType):
             return self >= other and self != other
         return NotImplemented
 
-    def __str__(self) -> str:
-        return str(self.value)
+    def __and__[D: DomainLike](self, other: D | Meet[D], /) -> Meet[Self | D]:
+        return Meet({self, other})
+
+    def __or__[D: DomainLike](self, other: D | Join[D], /) -> Join[Self | D]:
+        return Join({self, other})
 
 
 @runtime_checkable
@@ -863,12 +868,6 @@ class VectorDomain(Domain, Protocol):
     def shape(self) -> tuple[int] | None:
         return None if self.size is None else (self.size,)
 
-    def __and__(self, other: Self, /) -> VectorDomain | Meet[VectorDomain]:
-        return Meet({self, other})
-
-    def __or__(self, other: Self, /) -> VectorDomain | Join[VectorDomain]:
-        return Join({self, other})
-
 
 @runtime_checkable
 class MatrixDomain(Domain, Protocol):
@@ -888,12 +887,6 @@ class MatrixDomain(Domain, Protocol):
             return None
         return self.rows, self.cols
 
-    def __and__(self, other: Self, /) -> MatrixDomain | Meet[MatrixDomain]:
-        return Meet({self, other})
-
-    def __or__(self, other: Self, /) -> MatrixDomain | Join[MatrixDomain]:
-        return Join({self, other})
-
 
 @runtime_checkable
 class TensorDomain(Domain, Protocol):
@@ -902,12 +895,6 @@ class TensorDomain(Domain, Protocol):
     @property
     @abstractmethod
     def shape(self) -> tuple[int, ...] | None: ...
-
-    def __and__(self, other: Self, /) -> TensorDomain | Meet[TensorDomain]:
-        return Meet({self, other})
-
-    def __or__(self, other: Self, /) -> TensorDomain | Join[TensorDomain]:
-        return Join({self, other})
 
 
 @final

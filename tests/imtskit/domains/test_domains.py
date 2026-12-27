@@ -66,6 +66,7 @@ from imtskit.domains.matrix_domains import (
     SpecialOrthogonal,
     SpectrallyNormalized,
     Square,
+    Symmetric,
     Symplectic,
     Tall,
     Toeplitz,
@@ -377,6 +378,21 @@ class TestMatrixDomains:
         assert M.SQUARE.factorizations == {M.TALL & M.WIDE}
         assert M.ROW_STOCHASTIC & M.COLUMN_STOCHASTIC <= M.SQUARE
         assert M.DOUBLY_STOCHASTIC <= M.SQUARE
+
+    def test_meet_of_domains_has_common_shape(self) -> None:
+        meet = Square(3) & Symmetric(3)
+        assert isinstance(meet, Meet)
+        assert (meet.rows, meet.cols, meet.shape) == (3, 3, (3, 3))
+        partial = Square(3) & Symmetric()
+        assert isinstance(partial, Meet)
+        assert partial.shape == (3, 3)
+        unspecified = Square() & Symmetric()
+        assert isinstance(unspecified, Meet)
+        assert unspecified.shape is None
+        conflicting = Square(3) & Symmetric(4)
+        assert isinstance(conflicting, Meet)
+        with pytest.raises(ValueError, match="to be the same"):
+            _ = conflicting.shape
 
     def test_poset_join_expression(self) -> None:
         join = M.TALL | M.WIDE | M.SQUARE

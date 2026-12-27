@@ -70,13 +70,13 @@ __all__ = [
 
 from collections.abc import Mapping
 from dataclasses import KW_ONLY, dataclass, field
-from typing import Any, ClassVar, Literal, Self
+from typing import ClassVar, Literal, Self
 
 import torch
 from torch import Tensor
 
 from . import matrix_tests as tests
-from .base import Indeterminate, MatrixDomain, PosetEnum
+from .base import MatrixDomain, PosetEnum
 
 
 @dataclass(frozen=True)
@@ -883,18 +883,6 @@ class MatrixDomains(MatrixDomain, PosetEnum):
 
     def check(self, value: Tensor, /) -> Tensor:
         return self.value.check(value)
-
-    def __le__(self, other: Any, /) -> bool | Indeterminate:
-        return PosetEnum.__le__(self, other)
-
-    def __lt__(self, other: Any, /) -> bool | Indeterminate:
-        return PosetEnum.__lt__(self, other)
-
-    def __ge__(self, other: Any, /) -> bool | Indeterminate:
-        return PosetEnum.__ge__(self, other)
-
-    def __gt__(self, other: Any, /) -> bool | Indeterminate:
-        return PosetEnum.__gt__(self, other)
 
     @classmethod
     def _missing_(cls, value: object) -> Self | None:
