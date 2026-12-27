@@ -161,7 +161,7 @@ SHAPES: list[tuple[int, int]] = [
 ]
 
 
-class BasicTest:
+class TestBasic:
     SHAPES = [
         # m > n
         (8, 4),
