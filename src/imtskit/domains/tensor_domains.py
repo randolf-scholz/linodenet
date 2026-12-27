@@ -52,7 +52,7 @@ class Complex(Tensor):
 
 @dataclass(frozen=True)
 class Real(Complex):
-    r"""Domain of tensors with real dtype."""
+    r"""Domain of tensors with values in the real numbers, regardless of dtype."""
 
     def check(self, value: TorchTensor, /) -> TorchTensor:
         return tests.is_real_tensor(value, shape=self.shape)

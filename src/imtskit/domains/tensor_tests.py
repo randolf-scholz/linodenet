@@ -96,12 +96,16 @@ def is_real_tensor(
     rtol: float = 0.0,  # ruff: ignore[ARG001]
     atol: float = 0.0,  # ruff: ignore[ARG001]
 ) -> Tensor:
-    r"""Check whether the given tensor has a real dtype."""
-    return is_tensor(x, shape=shape) & x.new_full(
-        _tensor_batch_shape(x, shape),
-        not x.is_complex(),
-        dtype=torch.bool,
-    )
+    r"""Check whether all entries of the given tensor are real numbers.
+
+    Complex dtypes are accepted if all imaginary parts are exactly zero.
+    """
+    shape_ok = is_tensor(x, shape=shape)
+    if not x.is_complex() or not _matches_shape(x, shape):
+        return shape_ok
+    dims = tuple(range(x.ndim)) if shape is None else _trailing_dims(x, shape)
+    is_real = x.imag == 0
+    return shape_ok & (is_real.all(dim=dims) if dims else is_real)
 
 
 @signature("(*shape) -> bool[batch]")

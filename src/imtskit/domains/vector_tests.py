@@ -72,8 +72,13 @@ def is_real_vector(
     rtol: float = 0.0,  # ruff: ignore[ARG001]
     atol: float = 0.0,  # ruff: ignore[ARG001]
 ) -> Tensor:
-    r"""Check whether the given tensor has a real dtype."""
-    return x.new_full(_vector_batch_shape(x, dim), not x.is_complex(), dtype=torch.bool)
+    r"""Check whether all entries of the given vector are real numbers.
+
+    Complex dtypes are accepted if all imaginary parts are exactly zero.
+    """
+    if x.is_complex():
+        return (x.imag == 0).all(dim=dim)
+    return x.new_full(_vector_batch_shape(x, dim), fill_value=True, dtype=torch.bool)
 
 
 @signature("(..., n) -> bool[(...)]")

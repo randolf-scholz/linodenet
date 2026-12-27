@@ -73,7 +73,7 @@ class Complex(Vector):
 
 @dataclass(frozen=True)
 class Real(Complex):
-    r"""Domain of vectors with real dtype."""
+    r"""Domain of vectors with values in the real numbers, regardless of dtype."""
 
     def check(self, value: Tensor, /) -> Tensor:
         return Vector.check(self, value) & tests.is_real_vector(value)

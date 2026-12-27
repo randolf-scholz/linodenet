@@ -84,7 +84,7 @@ from imtskit.domains.matrix_domains import (
     Wide,
     Zero,
 )
-from imtskit.domains.tensor_domains import Sparse as SparseTensor
+from imtskit.domains.tensor_domains import Real as RealTensor, Sparse as SparseTensor
 from imtskit.domains.vector_domains import (
     Boolean as VectorBoolean,
     Complex as VectorComplex,
@@ -338,6 +338,16 @@ class TestVectorDomains:
         assert tensor([True, True]) in VectorOne()
         assert tensor([1, 0], dtype=torch.int64) not in VectorOne()
 
+    def test_real_depends_on_values_not_dtype(self) -> None:
+        batch = tensor([[1.0 + 0.0j, 2.0 + 0.0j], [1.0 + 0.0j, 0.0 + 1.0j]])
+        assert V.REAL.check(batch).tolist() == [True, False]
+        # BOOLEAN, ZERO and ONE are subsets of REAL
+        for domain, value in ((V.ZERO, 0.0), (V.ONE, 1.0), (V.BOOLEAN, 1.0)):
+            vector = torch.full((3,), value, dtype=torch.complex64)
+            assert domain <= V.REAL
+            assert vector in domain
+            assert vector in V.REAL
+
     def test_sparse_membership(self) -> None:
         assert tensor([1.0, 0.0, 2.0]) in Sparse()
         assert tensor([1.0, 2.0, 3.0]) not in Sparse()
@@ -361,6 +371,22 @@ class TestVectorDomains:
 
 
 class TestTensorDomains:
+    def test_real_depends_on_values_not_dtype(self) -> None:
+        batch = tensor([[1.0 + 0.0j, 2.0 + 0.0j], [1.0 + 0.0j, 0.0 + 1.0j]])
+        assert batch not in T.REAL
+        assert batch.real in T.REAL
+        assert batch[0] in T.REAL
+        assert batch[0, 0] in T.REAL
+        assert RealTensor((2,)).check(batch).tolist() == [True, False]
+        assert RealTensor(()).check(batch).tolist() == [[True, True], [True, False]]
+        assert not RealTensor((3,)).check(batch).any()
+        # BOOLEAN, ZERO and ONE are subsets of REAL
+        for domain, value in ((T.ZERO, 0.0), (T.ONE, 1.0), (T.BOOLEAN, 1.0)):
+            matrix = torch.full((2, 3), value, dtype=torch.complex64)
+            assert domain <= T.REAL
+            assert matrix in domain
+            assert matrix in T.REAL
+
     def test_sparse_membership(self) -> None:
         dense, sparse = (
             tensor([[1.0, 2.0], [3.0, 4.0]]),
