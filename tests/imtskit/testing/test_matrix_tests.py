@@ -12,8 +12,10 @@ from imtskit.domains.matrix_tests import (
     is_column_centered,
     is_column_stochastic,
     is_diagonal,
+    is_diagonally_dominant,
     is_doubly_centered,
     is_doubly_stochastic,
+    is_hamiltonian,
     is_identity,
     is_low_rank,
     is_low_rank_skew_symmetric,
@@ -39,6 +41,7 @@ from imtskit.domains.matrix_tests import (
     is_spectrally_normalized,
     is_square,
     is_symmetric,
+    is_symplectic,
     is_tall,
     is_toeplitz,
     is_traceless,
@@ -135,11 +138,14 @@ def test_square_matrix_tests_return_false_for_size_mismatch() -> None:
     "check",
     [
         is_diagonal,
+        is_diagonally_dominant,
+        is_hamiltonian,
         is_normal,
         is_orthogonal,
         is_orthogonal_projection,
         is_skew_symmetric,
         is_symmetric,
+        is_symplectic,
         is_traceless,
         is_tridiagonal,
     ],
@@ -154,15 +160,25 @@ def test_square_checks_reject_non_square(
     assert torch.equal(result, torch.zeros(3, dtype=torch.bool))
 
 
+@pytest.mark.parametrize("check", [is_hamiltonian, is_symplectic])
+def test_even_size_checks_reject_odd_size(check: MatrixTest) -> None:
+    x = torch.stack([torch.zeros(3, 3), torch.eye(3)])
+
+    assert torch.equal(check(x), torch.zeros(2, dtype=torch.bool))
+
+
 @pytest.mark.parametrize("dim", [(-2, -1), (0, 1), (0, 2), (-3, -2)])
 @pytest.mark.parametrize(
     ("check", "valid", "invalid"),
     [
         (is_diagonal, [[1.0, 0.0], [0.0, 2.0]], [[1.0, 1.0], [0.0, 2.0]]),
+        (is_diagonally_dominant, [[2.0, 1.0], [0.0, 1.0]], [[1.0, 2.0], [0.0, 1.0]]),
+        (is_hamiltonian, [[1.0, 2.0], [3.0, -1.0]], [[1.0, 2.0], [3.0, 1.0]]),
         (is_normal, [[0.0, 1.0], [-1.0, 0.0]], [[1.0, 1.0], [0.0, 1.0]]),
         (is_orthogonal, [[0.0, 1.0], [-1.0, 0.0]], [[1.0, 1.0], [0.0, 1.0]]),
         (is_skew_symmetric, [[0.0, 1.0], [-1.0, 0.0]], [[0.0, 1.0], [1.0, 0.0]]),
         (is_symmetric, [[1.0, 2.0], [2.0, 3.0]], [[1.0, 2.0], [0.0, 3.0]]),
+        (is_symplectic, [[1.0, 1.0], [0.0, 1.0]], [[2.0, 0.0], [0.0, 1.0]]),
         (is_traceless, [[1.0, 2.0], [3.0, -1.0]], [[1.0, 2.0], [3.0, 1.0]]),
         (
             is_tridiagonal,

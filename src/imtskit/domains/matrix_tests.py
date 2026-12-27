@@ -1038,13 +1038,13 @@ def is_symplectic(
         return _full_false(x, dim)
 
     x = x.movedim(dim, (-2, -1))
-    dim_x, dim_y = x.shape[-2], x.shape[-1]
-    if dim_x != dim_y or dim_x % 2 != 0:
-        raise ValueError("Expected square matrix of even size, got {x.shape}.")
+    m, n = x.shape[-2:]
+    if m != n or n % 2 != 0:
+        return torch.zeros(x.shape[:-2], dtype=torch.bool, device=x.device)
 
     # create J matrix
     J1 = torch.tensor([[0, 1], [-1, 0]], device=x.device, dtype=x.dtype)
-    eye = torch.eye(dim_x // 2, device=x.device, dtype=x.dtype)
+    eye = torch.eye(n // 2, device=x.device, dtype=x.dtype)
     J = torch.kron(J1, eye)
 
     result = torch.isclose(x.mT @ J @ x, J, rtol=rtol, atol=atol)
@@ -1067,13 +1067,13 @@ def is_hamiltonian(
         return _full_false(x, dim)
 
     x = x.movedim(dim, (-2, -1))
-    dim_x, dim_y = x.shape[-2], x.shape[-1]
-    if dim_x != dim_y or dim_x % 2 != 0:
-        raise ValueError("Expected square matrix of even size, got {x.shape}.")
+    m, n = x.shape[-2:]
+    if m != n or n % 2 != 0:
+        return torch.zeros(x.shape[:-2], dtype=torch.bool, device=x.device)
 
     # create J matrix
     J1 = torch.tensor([[0, 1], [-1, 0]], device=x.device, dtype=x.dtype)
-    eye = torch.eye(dim_x // 2, device=x.device, dtype=x.dtype)
+    eye = torch.eye(n // 2, device=x.device, dtype=x.dtype)
     J = torch.kron(J1, eye)
 
     # check if J @ x is symmetric
@@ -1450,22 +1450,18 @@ def is_diagonally_dominant(
     Note:
         With zero tolerances, `strict=True` also accepts equality, so it does
         not guarantee strict diagonal dominance or invertibility.
-
-    Raises:
-        ValueError: If the selected matrix dimensions are not square and
-            the matrix was not already rejected by the optional `size` check.
     """
     rtol, atol = Tolerance.infer(x, rtol=rtol, atol=atol)
     if size is not None and not _has_size(x, size, dim):
         return _full_false(x, dim)
 
-    m, n = dim
-    if x.shape[m] != x.shape[n]:
-        raise ValueError("Expected square matrix")
+    x = x.movedim(dim, (-2, -1))
+    if x.shape[-2] != x.shape[-1]:
+        return torch.zeros(x.shape[:-2], dtype=torch.bool, device=x.device)
 
     x_abs = x.abs()
-    lhs = 2 * x_abs.diagonal(dim1=m, dim2=n)  # (*BS, n)
-    rhs = x_abs.movedim(dim, (-2, -1)).sum(dim=-1)  # (*BS, n)
+    lhs = 2 * x_abs.diagonal(dim1=-2, dim2=-1)  # (*BS, n)
+    rhs = x_abs.sum(dim=-1)  # (*BS, n)
 
     if strict:
         return (lhs >= ((1 + rtol) * rhs + atol)).all(dim=-1)
