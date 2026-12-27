@@ -24,6 +24,7 @@ from imtskit.domains import (
     is_left_invertible,
     is_right_invertible,
 )
+from imtskit.domains.base import PosetEnum
 from imtskit.domains.matrix_domains import (
     BackwardStable,
     Banded,
@@ -148,6 +149,34 @@ def test_is_domain_rejects_other_objects(value: object) -> None:
 def test_domain_protocols_are_not_runtime_checkable(protocol: type) -> None:
     with pytest.raises(TypeError, match="runtime_checkable"):
         isinstance(M.TALL & M.WIDE, protocol)
+
+
+class TestPosetValidation:
+    def test_rejects_cycle_of_direct_edges(self) -> None:
+        class Poset(PosetEnum):
+            ANY = "any"
+            A = "a"
+            B = "b"
+            EMPTY = "empty"
+
+        Poset.KNOWN_SUPERTYPES = {Poset.A: {Poset.B}, Poset.B: {Poset.A}}
+        with pytest.raises(ValueError, match="Cycle detected"):
+            _ = Poset.A <= Poset.B
+
+    def test_rejects_cycle_through_meet_rule(self) -> None:
+        class Poset(PosetEnum):
+            ANY = "any"
+            A = "a"
+            B = "b"
+            EMPTY = "empty"
+
+        # A ≤ B and A ∧ B ≡ EMPTY imply A ≡ EMPTY
+        Poset.KNOWN_SUPERTYPES = {Poset.A: {Poset.B}}
+        Poset.KNOWN_MEETS = ((Poset.EMPTY, Poset.A & Poset.B),)
+        with pytest.raises(ValueError, match="Cycle detected"):
+            _ = Poset.A <= Poset.B
+        with pytest.raises(ValueError, match="Cycle detected"):
+            _ = Poset.B >= Poset.A & Poset.EMPTY
 
 
 class TestScalarDomains:
@@ -525,6 +554,31 @@ class TestMatrixDomains:
         assert not (M.TALL | M.SQUARE) > M.TALL
         assert not meet < meet
         assert not join > join
+
+    @pytest.mark.parametrize(
+        "domain",
+        [M.SQUARE, M.SYMMETRIC, M.DIAGONAL, M.ZERO, M.NORMAL, M.BOOLEAN, M.TALL],
+    )
+    def test_false_term_decides_despite_undecided_term(self, domain: M) -> None:
+        # Terms are iterated in hash order, which must not affect the result.
+        undecided = M.TALL | M.WIDE
+        meet = Meet({domain, undecided})
+        assert (M.RECTANGULAR <= meet) is False
+        assert (meet >= M.RECTANGULAR) is False
+
+        undecided = M.TALL & (M.SYMMETRIC | M.WIDE)
+        join = Join({domain, undecided})
+        assert (M.IDENTITY >= join) is False
+        assert (join <= M.IDENTITY) is False
+
+    def test_empty_meet_is_top(self) -> None:
+        top: Meet[M] = Meet()
+        assert M.ANY >= top
+        assert M.ANY <= top
+        assert not M.ANY < top
+        assert not M.ANY > top
+        assert M.SQUARE < top
+        assert not M.SQUARE >= top
 
     def test_meet_and_join_sufficient_rules_return_notimplemented(self) -> None:
         meet = M.TALL & M.WIDE

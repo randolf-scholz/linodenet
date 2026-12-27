@@ -129,7 +129,7 @@ class _HasShape[S](DomainLike, Protocol):
     def shape(self) -> S: ...
 
 
-def _meet_element(objs: Iterable, name: str) -> Any:
+def _meet_element(objs: Iterable[object], name: str) -> Any:
     r"""Return the value shared by all factors that specify one, else `None`."""
     vals = {getattr(obj, name) for obj in objs} - {None}
     if len(vals) > 1:
@@ -139,7 +139,7 @@ def _meet_element(objs: Iterable, name: str) -> Any:
     return next(iter(vals), None)
 
 
-def _join_element(objs: Iterable, name: str) -> Any:
+def _join_element(objs: Iterable[object], name: str) -> Any:
     r"""Return the value if all members specify the same one, else `None`."""
     vals = {getattr(obj, name) for obj in objs}
     return vals.pop() if len(vals) == 1 else None
@@ -178,6 +178,25 @@ def _le(a, b, /) -> bool | Indeterminate | NotImplementedType:
     except TypeError:
         return NotImplemented
     assert _is_valid(result)
+    return result
+
+
+def _all_true(
+    results: Iterable[object],
+    /,
+    *,
+    otherwise: Indeterminate,
+) -> bool | Indeterminate:
+    r"""Conjunction in three-valued logic, independent of the order of the results.
+
+    A single `False` decides the conjunction, even if other results are undecided.
+    """
+    result: bool | Indeterminate = True
+    for value in results:
+        if value is False:
+            return False
+        if value is not True:
+            result = otherwise
     return result
 
 
@@ -274,15 +293,10 @@ class Meet[D: DomainLike](Domain):
 
     def __ge__(self, other: object, /) -> bool | Indeterminate:
         # B ≤ (A₁ ∧ … ∧ Aₙ) ⟺ B ≤ A₁ and … and B ≤ Aₙ
-        for factor in self:
-            match _le(other, factor):
-                case False:
-                    return False
-                case True:
-                    continue
-                case _:
-                    return Indeterminate(other, "<=", self)
-        return True
+        return _all_true(
+            (_le(other, factor) for factor in self),
+            otherwise=Indeterminate(other, "<=", self),
+        )
 
     def __gt__(self, other: object, /) -> bool | Indeterminate:
         # NOTE: `!=` is structural, but A ∧ B ≡ A whenever A ≤ B.
@@ -368,15 +382,10 @@ class Join[D: DomainLike](Domain):
 
     def __le__(self, other: object, /) -> bool | Indeterminate:
         # (A₁ ∨ … ∨ Aₙ) ≤ B ⟺ A₁ ≤ B ∧ … ∧ Aₙ ≤ B
-        for member in self:
-            match _le(member, other):
-                case False:
-                    return False
-                case True:
-                    continue
-                case _:
-                    return Indeterminate(self, "<=", other)
-        return True
+        return _all_true(
+            (_le(member, other) for member in self),
+            otherwise=Indeterminate(self, "<=", other),
+        )
 
     def __lt__(self, other: object, /) -> bool | Indeterminate:
         # NOTE: `!=` is structural, but A ∨ B ≡ B whenever A ≤ B.
@@ -673,7 +682,7 @@ class PosetEnum(SymbolicDomain, DomainEnum):
         `KNOWN_MEETS`, and the implicit top/bottom node conventions.
 
         The result still contains only direct supertype edges. Transitive
-        closure is computed separately by `_closure_from`.
+        closure is computed separately by `_saturate`.
         """
         supertypes: dict[Self, set[Self]] = {node: set() for node in cls}
 
@@ -701,13 +710,13 @@ class PosetEnum(SymbolicDomain, DomainEnum):
 
     @classmethod
     @cache
-    def _validated_supertypes(cls) -> Mapping[Self, frozenset[Self]]:
-        r"""Validate compiled supertypes and reject cycles in the order.
+    def _validated_closures(cls) -> Mapping[Self, frozenset[Self]]:
+        r"""Return all supertypes of each node and reject cycles in the order.
 
         After compilation, every referenced node must still be a member of the
-        enum and the resulting direct-supertype graph must be acyclic. The
-        returned mapping is the validated adjacency relation used for closure
-        computation.
+        enum, and no two distinct nodes may be supertypes of each other. The latter
+        is checked on the closures, since cycles can also arise from meet rules: if
+        $A ≤ B$ and $A ∧ B$ is empty, then $A$ is equivalent to the bottom node.
         """
         supertypes = cls._compiled_supertypes()
         members = frozenset(cls)
@@ -719,35 +728,36 @@ class PosetEnum(SymbolicDomain, DomainEnum):
         if bad_targets := {target for target in all_targets if target not in members}:
             raise TypeError(f"Expected {cls.__name__} targets, got {bad_targets!r}.")
 
-        stack: set[Self] = set()
-        visited: set[Self] = set()
+        closures = {node: cls._saturate({node}) for node in cls}
+        for node, closure in closures.items():
+            if equivalent := {
+                other
+                for other in closure
+                if other is not node and node in closures[other]
+            }:
+                raise ValueError(
+                    f"Cycle detected in {cls.__name__} order: {node!r} is equivalent"
+                    f" to {equivalent!r}."
+                )
 
-        def visit(node: Self, /) -> None:
-            if node in stack:
-                raise ValueError(f"Cycle detected in {cls.__name__} order at {node!r}.")
-            if node in visited:
-                return
-
-            stack.add(node)
-            for target in supertypes.get(node, frozenset()):
-                visit(target)
-            stack.remove(node)
-            visited.add(node)
-
-        for node in cls:
-            visit(node)
-
-        return supertypes
+        return closures
 
     @classmethod
     @cache
     def _closure_from(cls, nodes: AbstractSet[Self], /) -> frozenset[Self]:
-        supertypes = cls._validated_supertypes()
-        meets = cls._parse_known_meets()
-        subtype_meets = cls._parse_known_subtype_meets()
+        r"""Return all supertypes of the meet of the given nodes."""
+        cls._validated_closures()
+        return cls._saturate(nodes)
+
+    @classmethod
+    def _saturate(cls, nodes: AbstractSet[Self], /) -> frozenset[Self]:
+        r"""Apply all declared rules to the given nodes until nothing new follows."""
+        supertypes = cls._compiled_supertypes()
+        rules = cls._parse_known_meets() + cls._parse_known_subtype_meets()
 
         closure: set[Self] = set()
-        stack = list(nodes)
+        # the empty meet is the top node
+        stack = [cls["ANY"], *nodes]
 
         while stack:
             current = stack.pop()
@@ -755,21 +765,14 @@ class PosetEnum(SymbolicDomain, DomainEnum):
                 continue
 
             closure.add(current)
-            stack.extend(supertypes.get(current, frozenset()))
-
-            for consequent, factors in meets:
-                if consequent not in closure and factors <= closure:
-                    stack.append(consequent)
-
-            for consequent, factors in subtype_meets:
-                if consequent not in closure and factors <= closure:
-                    stack.append(consequent)
+            stack.extend(supertypes[current])
+            stack.extend(node for node, factors in rules if factors <= closure)
 
         return frozenset(closure)
 
     @property
     def supertypes(self) -> frozenset[Self]:
-        return self._closure_from(frozenset({self}))
+        return self._validated_closures()[self]
 
     @property
     def factorizations(self) -> frozenset[Meet[Self]]:
@@ -781,15 +784,10 @@ class PosetEnum(SymbolicDomain, DomainEnum):
         if isinstance(other, type(self)):
             return other in self.supertypes
         if isinstance(other, Meet):
-            for factor in other:
-                match _le(self, factor):
-                    case False:
-                        return False
-                    case True:
-                        continue
-                    case _:
-                        return Indeterminate(self, "<=", other)
-            return True
+            return _all_true(
+                (_le(self, factor) for factor in other),
+                otherwise=Indeterminate(self, "<=", other),
+            )
         if isinstance(other, Join):
             if any(_le(self, member) is True for member in other):
                 return True
@@ -811,15 +809,10 @@ class PosetEnum(SymbolicDomain, DomainEnum):
                 return True
             return Indeterminate(self, ">=", other)
         if isinstance(other, Join):
-            for member in other:
-                match _le(member, self):
-                    case False:
-                        return False
-                    case True:
-                        continue
-                    case _:
-                        return Indeterminate(self, ">=", other)
-            return True
+            return _all_true(
+                (_le(member, self) for member in other),
+                otherwise=Indeterminate(self, ">=", other),
+            )
         return NotImplemented
 
     def __gt__(self, other: object, /) -> bool | Indeterminate:
