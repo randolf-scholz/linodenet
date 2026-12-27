@@ -2,12 +2,12 @@ r"""Base protocols and ordering utilities for domain definitions."""
 
 __all__ = [
     "Domain",
+    "is_domain",
     "DomainLike",
     "DomainMapping",
     "Indeterminate",
     "Join",
     "Meet",
-    "Inverse",
     "PosetEnum",
     "ScalarDomain",
     "VectorDomain",
@@ -36,9 +36,10 @@ from typing import (
     NamedTuple,
     Protocol,
     Self,
+    TypeIs,
     _ProtocolMeta,
     final,
-    runtime_checkable,
+    get_protocol_members,
 )
 
 import torch
@@ -60,7 +61,6 @@ class Indeterminate:
         raise TypeError(f"Truth of order statement {self!s} could not be determined.")
 
 
-@runtime_checkable
 class DomainLike(Protocol):
     r"""Protocol for domain membership checks and order comparisons."""
 
@@ -85,9 +85,14 @@ class DomainLike(Protocol):
         return NotImplemented
 
 
-@runtime_checkable
 class Domain(DomainLike, Protocol):
     r"""Base protocol for domain definitions."""
+
+    @property
+    @abstractmethod
+    def shape(self) -> tuple[int, ...] | None:
+        r"""Shape of a single element, or `None` if it is not fixed."""
+        raise NotImplementedError
 
     def __and__(self, other: Any, /) -> Domain:
         return Meet({self, other})
@@ -96,26 +101,84 @@ class Domain(DomainLike, Protocol):
         return Join({self, other})
 
 
-@dataclass(frozen=True)
-class Inverse[D: Domain](Domain):
-    r"""Structural complement of a domain."""
+def is_domain(arg: object, /) -> TypeIs[Domain]:
+    r"""Check whether the type of the argument has all members of `Domain`.
 
-    domain: Final[D]
+    Replaces `isinstance(arg, Domain)`, since the domain protocols are not runtime
+    checkable: `isinstance` cannot tell apart, for example, meets of vector domains
+    and meets of matrix domains.
+    """
+    return all(hasattr(type(arg), name) for name in get_protocol_members(Domain))
 
-    def check(self, item: Tensor, /) -> Tensor:
-        return ~self.domain.check(item)
 
-    def __invert__(self) -> D:
-        # (Aᶜ)ᶜ ≡ A
-        return self.domain
+class SymbolicDomain(Domain, Protocol):
+    r"""Base protocol for domains whose meets and joins are formal expressions.
 
-    def __and__(self, other: Any, /) -> Meet[D]:
-        # Aᶜ ∧ B ≡ (Ω-A) ∧ B ≡ (Ω∧B) - (A∧B) ≡ B - (A∧B) ≡ B ∧ (A∧B)ᶜ
-        return other & ~(self.domain & other)
+    Domains that compute them instead, such as `RealDomain`, do not use this protocol.
+    """
 
-    def __or__(self, other: Any, /) -> Join[D]:
-        # Aᶜ ∨ B ≡ (Ω-A) ∨ B ≡ (Ω∨B) - (A∨B) ≡ Ω - (A∨B) ≡ (A∨B)ᶜ
-        return ~(self.domain | other)
+    def __and__[D: DomainLike](self, other: D | Meet[D], /) -> Meet[Self | D]:
+        return Meet({self, other})
+
+    def __or__[D: DomainLike](self, other: D | Join[D], /) -> Join[Self | D]:
+        return Join({self, other})
+
+
+class _HasShape[S](DomainLike, Protocol):
+    @property
+    def shape(self) -> S: ...
+
+
+def _meet_element(objs: Iterable, name: str) -> Any:
+    r"""Return the value shared by all factors that specify one, else `None`."""
+    vals = {getattr(obj, name) for obj in objs} - {None}
+    if len(vals) > 1:
+        raise ValueError(
+            f"Expected all {name!r} values to be the same, but got {vals!r}."
+        )
+    return next(iter(vals), None)
+
+
+def _join_element(objs: Iterable, name: str) -> Any:
+    r"""Return the value if all members specify the same one, else `None`."""
+    vals = {getattr(obj, name) for obj in objs}
+    return vals.pop() if len(vals) == 1 else None
+
+
+def _gt(a, b, /) -> bool | Indeterminate | NotImplementedType:
+    try:
+        result = a > b
+    except TypeError:
+        return NotImplemented
+    assert _is_valid(result)
+    return result
+
+
+def _lt(a, b, /) -> bool | Indeterminate | NotImplementedType:
+    try:
+        result = a < b
+    except TypeError:
+        return NotImplemented
+    assert _is_valid(result)
+    return result
+
+
+def _ge(a, b, /) -> bool | Indeterminate | NotImplementedType:
+    try:
+        result = a >= b
+    except TypeError:
+        return NotImplemented
+    assert _is_valid(result)
+    return result
+
+
+def _le(a, b, /) -> bool | Indeterminate | NotImplementedType:
+    try:
+        result = a <= b
+    except TypeError:
+        return NotImplemented
+    assert _is_valid(result)
+    return result
 
 
 @dataclass(frozen=True)
@@ -142,20 +205,8 @@ class Meet[D: DomainLike](Domain):
         object.__setattr__(self, "factors", frozenset(nodes))
 
     @property
-    def size(self) -> int | None:
-        return _meet_element(self, "size", int)
-
-    @property
-    def rows(self) -> int | None:
-        return _meet_element(self, "rows", int)
-
-    @property
-    def cols(self) -> int | None:
-        return _meet_element(self, "cols", int)
-
-    @property
-    def shape(self) -> tuple[int, ...] | None:
-        return _meet_element(self, "shape", tuple)
+    def shape[S: tuple[int, ...] | None](self: Meet[_HasShape[S]]) -> S:
+        return _meet_element(self, "shape")
 
     def check(self, item: Tensor, /) -> Tensor:
         result = None
@@ -258,6 +309,10 @@ class Join[D: DomainLike](Domain):
 
         object.__setattr__(self, "members", frozenset(nodes))
 
+    @property
+    def shape[S: tuple[int, ...] | None](self: Join[_HasShape[S]]) -> S:
+        return _join_element(self, "shape")
+
     def check(self, item: Tensor, /) -> Tensor:
         result = None
         for member in self:
@@ -329,7 +384,7 @@ class Join[D: DomainLike](Domain):
         # B ≤ (A₁ ∨ … ∨ Aₙ) ⇐ B ≤ Aᵢ for some i (sufficient condition)
         if any(_ge(member, other) is True for member in self):
             return True
-        if isinstance(other, Domain):
+        if is_domain(other):
             return Indeterminate(other, "<=", self)
         return NotImplemented
 
@@ -413,73 +468,6 @@ def _is_valid(result) -> bool:
     )
 
 
-def _gt(a, b, /) -> bool | Indeterminate | NotImplementedType:
-    try:
-        result = a > b
-    except TypeError:
-        return NotImplemented
-    assert _is_valid(result)
-    return result
-
-
-def _lt(a, b, /) -> bool | Indeterminate | NotImplementedType:
-    try:
-        result = a < b
-    except TypeError:
-        return NotImplemented
-    assert _is_valid(result)
-    return result
-
-
-def _ge(a, b, /) -> bool | Indeterminate | NotImplementedType:
-    try:
-        result = a >= b
-    except TypeError:
-        return NotImplemented
-    assert _is_valid(result)
-    return result
-
-
-def _le(a, b, /) -> bool | Indeterminate | NotImplementedType:
-    try:
-        result = a <= b
-    except TypeError:
-        return NotImplemented
-    assert _is_valid(result)
-    return result
-
-
-def _meet_element[T](objs: Iterable, name: str, kind: type[T]) -> T | None:
-    r"""Emulate `__getattr__` on `Meet`."""
-    members = list(objs)
-
-    if not all(hasattr(member, name) for member in members):
-        raise TypeError(
-            f"Expected all meet factors to have a {name!r} attribute, but "
-            f"{[member for member in members if not hasattr(member, name)]!r} do not."
-        )
-    vals = [getattr(member, name, None) for member in members]
-    if not all(val is None or isinstance(val, kind) for val in vals):
-        raise ValueError(
-            f"Expected {name!r} to be int or None, but got "
-            f"{[val for val in vals if val is not None or not isinstance(val, kind)]!r}."
-        )
-
-    candidate: T | None = None
-    for v in vals:
-        if v is None:
-            continue
-        if candidate is None:
-            candidate = v
-        elif candidate == v:
-            continue
-        else:
-            raise ValueError(
-                f"Expected all {name!r} values to be the same, but got {vals!r}."
-            )
-    return candidate
-
-
 class _PosetType(_ProtocolMeta, EnumType):
     # HACK: https://github.com/python/cpython/issues/149828
 
@@ -499,7 +487,7 @@ class DomainEnum(Domain, Enum, metaclass=_PosetType):
         return str(self.value)
 
 
-class PosetEnum(DomainEnum):
+class PosetEnum(SymbolicDomain, DomainEnum):
     r"""Mixin implementing a partial order from immediate-superset edges."""
 
     # TODO: return type should be Collection[Self | Meet[Self] & Self], requiring Intersection
@@ -834,14 +822,7 @@ class PosetEnum(DomainEnum):
             return self >= other and self != other
         return NotImplemented
 
-    def __and__[D: DomainLike](self, other: D | Meet[D], /) -> Meet[Self | D]:
-        return Meet({self, other})
 
-    def __or__[D: DomainLike](self, other: D | Join[D], /) -> Join[Self | D]:
-        return Join({self, other})
-
-
-@runtime_checkable
 class ScalarDomain(Domain, Protocol):
     r"""Base class for scalar domains."""
 
@@ -856,40 +837,23 @@ class ScalarDomain(Domain, Protocol):
         return Join({self, other})
 
 
-@runtime_checkable
-class VectorDomain(Domain, Protocol):
+class VectorDomain(SymbolicDomain, Protocol):
     r"""Base class for vector domains."""
 
     @property
     @abstractmethod
-    def size(self) -> int | None: ...
-
-    @property
-    def shape(self) -> tuple[int] | None:
-        return None if self.size is None else (self.size,)
+    def shape(self) -> tuple[int] | None: ...
 
 
-@runtime_checkable
-class MatrixDomain(Domain, Protocol):
+class MatrixDomain(SymbolicDomain, Protocol):
     r"""Stub base class for matrix domains."""
 
     @property
     @abstractmethod
-    def rows(self) -> int | None: ...
-
-    @property
-    @abstractmethod
-    def cols(self) -> int | None: ...
-
-    @property
-    def shape(self) -> tuple[int, int] | None:
-        if self.rows is None or self.cols is None:
-            return None
-        return self.rows, self.cols
+    def shape(self) -> tuple[int, int] | None: ...
 
 
-@runtime_checkable
-class TensorDomain(Domain, Protocol):
+class TensorDomain(SymbolicDomain, Protocol):
     r"""Base class for tensor domains."""
 
     @property

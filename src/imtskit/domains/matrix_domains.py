@@ -90,6 +90,12 @@ class Matrix(MatrixDomain):
         if (self.rows is None) ^ (self.cols is None):
             raise ValueError("Must specify both rows and cols, or neither.")
 
+    @property
+    def shape(self) -> tuple[int, int] | None:
+        if self.rows is None or self.cols is None:
+            return None
+        return self.rows, self.cols
+
     def check(self, value: Tensor, /) -> Tensor:
         *batch_shape, m, n = value.shape
         if self.shape is None:
@@ -874,12 +880,8 @@ class MatrixDomains(MatrixDomain, PosetEnum):
     DIAGONALIZABLE = Placeholder(name="diagonalizable")
 
     @property
-    def rows(self) -> int | None:
-        return self.value.rows
-
-    @property
-    def cols(self) -> int | None:
-        return self.value.cols
+    def shape(self) -> tuple[int, int] | None:
+        return self.value.shape
 
     def check(self, value: Tensor, /) -> Tensor:
         return self.value.check(value)

@@ -45,6 +45,10 @@ class Vector(VectorDomain):
 
     size: Final[int | None] = None  # pyright: ignore[reportIncompatibleMethodOverride]
 
+    @property
+    def shape(self) -> tuple[int] | None:
+        return None if self.size is None else (self.size,)
+
     def check(self, value: Tensor, /) -> Tensor:
         *batch_shape, n = value.shape
         if self.size is None:
@@ -300,8 +304,8 @@ class VectorDomains(VectorDomain, PosetEnum):
         return None
 
     @property
-    def size(self) -> int | None:
-        return self.value.size
+    def shape(self) -> tuple[int] | None:
+        return self.value.shape
 
     def check(self, value: Tensor, /) -> Tensor:
         return self.value.check(value)

@@ -16,9 +16,9 @@ __all__ = [
     # Protocols
     "Domain",
     "DomainMapping",
-    "Inverse",
     "Join",
     "Meet",
+    "is_domain",
     # Domains
     "Interval",
     "MatrixDomain",
@@ -38,13 +38,13 @@ from . import matrix_tests, tensor_tests, vector_tests
 from .base import (
     Domain,
     DomainMapping,
-    Inverse,
     Join,
     MatrixDomain,
     Meet,
     ScalarDomain,
     TensorDomain,
     VectorDomain,
+    is_domain,
 )
 from .matrix_domains import MatrixDomains
 from .matrix_tests import *

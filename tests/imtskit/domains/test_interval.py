@@ -14,8 +14,9 @@ from imtskit.domains import (
 
 class TestInterval:
     def test_scalar_domain_inheritance(self) -> None:
-        assert isinstance(Interval("[0, 1]"), ScalarDomain)
-        assert isinstance(IntervalUnion("(0,1)"), ScalarDomain)
+        interval: ScalarDomain = Interval("[0, 1]")
+        union: ScalarDomain = IntervalUnion("(0,1)")
+        assert interval.shape == union.shape == ()
 
     def test_init(self) -> None:
         expected = Interval("[0, 1)")

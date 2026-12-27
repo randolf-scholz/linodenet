@@ -11,11 +11,16 @@ from imtskit.domains import (
     Interval,
     IntervalUnion,
     Join,
+    MatrixDomain,
     MatrixDomains as M,
     Meet,
     RealDomains as S,
+    ScalarDomain,
+    TensorDomain,
     TensorDomains as T,
+    VectorDomain,
     VectorDomains as V,
+    is_domain,
     is_left_invertible,
     is_right_invertible,
 )
@@ -94,6 +99,55 @@ def check_meet_join_covariant() -> None:
 
     def _upcast_join(arg: Join[Never]) -> Join[Domain]:
         return arg
+
+
+def check_meet_join_preserve_kind() -> None:
+    _m1: MatrixDomain = M.TALL & M.WIDE
+    _m2: MatrixDomain = M.TALL | M.WIDE
+    _m3: MatrixDomain = Square(3) & Symmetric(3)
+    _m4: MatrixDomain = Square(3) | Symmetric(3)
+    _v1: VectorDomain = V.REAL & V.POSITIVE
+    _v2: VectorDomain = V.REAL | V.POSITIVE
+    _t1: TensorDomain = T.REAL & T.NONZERO
+    _t2: TensorDomain = T.REAL | T.NONZERO
+    # the ignores are needed: mixed kinds and other kinds must be rejected
+    _x1: MatrixDomain = V.REAL & V.POSITIVE  # type: ignore
+    _x2: MatrixDomain = V.REAL | V.POSITIVE  # type: ignore
+    _x3: VectorDomain = M.TALL & M.WIDE  # type: ignore
+    _x4: ScalarDomain = M.TALL & M.WIDE  # type: ignore
+    _x5: MatrixDomain = M.TALL & V.REAL  # type: ignore
+    _x6: MatrixDomain = M.TALL | V.REAL  # type: ignore
+
+
+@pytest.mark.parametrize(
+    "domain",
+    [
+        M.SQUARE,
+        V.REAL,
+        T.REAL,
+        S.REAL_LINE,
+        Square(3),
+        Interval("[0, 1]"),
+        M.TALL & M.WIDE,
+        M.TALL | M.WIDE,
+    ],
+)
+def test_is_domain(domain: Domain) -> None:
+    assert is_domain(domain)
+    assert domain.shape is None or isinstance(domain.shape, tuple)
+
+
+@pytest.mark.parametrize("value", [None, 1, "square", {1, 2}, torch.eye(2), Square, M])
+def test_is_domain_rejects_other_objects(value: object) -> None:
+    assert not is_domain(value)
+
+
+@pytest.mark.parametrize(
+    "protocol", [Domain, ScalarDomain, VectorDomain, MatrixDomain, TensorDomain]
+)
+def test_domain_protocols_are_not_runtime_checkable(protocol: type) -> None:
+    with pytest.raises(TypeError, match="runtime_checkable"):
+        isinstance(M.TALL & M.WIDE, protocol)
 
 
 class TestScalarDomains:
@@ -382,7 +436,7 @@ class TestMatrixDomains:
     def test_meet_of_domains_has_common_shape(self) -> None:
         meet = Square(3) & Symmetric(3)
         assert isinstance(meet, Meet)
-        assert (meet.rows, meet.cols, meet.shape) == (3, 3, (3, 3))
+        assert meet.shape == (3, 3)
         partial = Square(3) & Symmetric()
         assert isinstance(partial, Meet)
         assert partial.shape == (3, 3)
@@ -393,6 +447,13 @@ class TestMatrixDomains:
         assert isinstance(conflicting, Meet)
         with pytest.raises(ValueError, match="to be the same"):
             _ = conflicting.shape
+
+    def test_join_of_domains_has_common_shape(self) -> None:
+        join = Square(3) | Symmetric(3)
+        assert join.shape == (3, 3)
+        assert (Square(3) | Symmetric()).shape is None
+        assert (Square(3) | Symmetric(4)).shape is None
+        assert (M.TALL | M.WIDE).shape is None
 
     def test_poset_join_expression(self) -> None:
         join = M.TALL | M.WIDE | M.SQUARE
