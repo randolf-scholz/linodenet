@@ -865,7 +865,10 @@ class MatrixDomains(MatrixDomain, PosetEnum):
     # tag-like
     MASKED = Masked()  # X⊙M = X for some mask M
     SPARSE = Sparse()  # many 0 entries
-    EFFICIENTLY_INVERTIBLE = Placeholder(name="efficiently-invertible")
+    # Families of m×n matrices for which some minimizer of ‖Ax-b‖₂ can be computed
+    # by a direct method in o(mn⋅min(m,n)), i.e. asymptotically faster than dense QR.
+    # Structural parameters (bandwidth, rank, block size) are fixed as m,n → ∞.
+    EFFICIENTLY_SOLVABLE = Placeholder(name="efficiently-solvable")
     FORWARD_STABLE = ForwardStable()
     BACKWARD_STABLE = BackwardStable()
     DIAGONALIZABLE = Placeholder(name="diagonalizable")
@@ -1015,11 +1018,41 @@ M.KNOWN_SUBTYPES = frozendict({
         M.BLOCK_DIAGONAL, M.JORDAN_BLOCK, M.STANDARD_NILPOTENT,
         M.STANDARD_SYMPLECTIC,
     },
-    M.EFFICIENTLY_INVERTIBLE: {
-        M.ORTHOGONAL,
+    # Costs are for solving min_x ‖Ax-b‖₂ given the entries of the m×n matrix A.
+    M.EFFICIENTLY_SOLVABLE: {
+        # diagonal and banded
+        M.ZERO,                       # x = 0: O(n)
+        M.DIAGONAL,                   # xᵢ = bᵢ/Aᵢᵢ, or 0 if Aᵢᵢ = 0: O(n)
+        M.TRIDIAGONAL,                # banded QR with bandwidth 3: O(n)
+        M.BANDED,                     # banded QR with bandwidth w: O(m + nw²)
+        M.STANDARD_NILPOTENT,         # shift matrix, A⁺ = Aᵀ: O(n)
+        M.JORDAN_BLOCK,               # bidiagonal, banded QR: O(n)
+        M.JORDAN,                     # bidiagonal, banded QR: O(n)
+        M.BLOCK_DIAGONAL,             # dense QR per block of size ≤ s: O(ns²)
+        # A⁺ is known explicitly
+        M.PERMUTATION,                # A⁺ = Aᵀ, reorders b: O(n)
+        M.GIVENS_ROTATION,            # A⁺ = Aᵀ, changes two entries of b: O(n)
+        M.HOUSEHOLDER,                # A⁺ = A = 𝕀-2vvᵀ: O(n) given v, else O(n²)
+        M.CENTERING,                  # A⁺ = A, subtracts the mean of b: O(n)
+        M.COLUMN_ORTHOGONAL,          # A⁺ = Aᵀ: O(mn)
+        M.ROW_ORTHOGONAL,             # A⁺ = Aᵀ: O(mn)
+        M.ORTHOGONAL_PROJECTION,      # A⁺ = A: O(n²)
+        M.HADAMARD,                   # A⁻¹ = Aᵀ/n: O(n²)
+        M.SYMPLECTIC,                 # A⁻¹ = -JAᵀJ: O(n²)
+        # displacement structure
+        M.CIRCULANT,                  # diagonalized by the FFT: O(n⋅log(n))
+        # Transform to Cauchy-like form, then rank-structured QR-type factorization:
+        # O((m+n)⋅log²(m+n)) for m ≥ n, up to a prescribed approximation tolerance.
+        # Xi, Xia, Cauley & Balakrishnan (2014), https://doi.org/10.1137/120895755
+        M.TOEPLITZ,
+        M.HANKEL,                     # Toeplitz after reversing the rows of A and b
+        # other
+        M.RANK_ONE,                   # A = uvᵀ, x = v⟨u,b⟩/(‖u‖²‖v‖²): O(mn)
+        M.LOW_RANK,                   # pivoted QR, stopped at rank r: O(mnr)
+        # Substitution: O(n²). Invertibility is needed, since [0, B; 0, 0] is
+        # triangular for every dense B.
         M.TRIANGULAR & M.INVERTIBLE,
-        M.TRIDIAGONAL & M.INVERTIBLE,
-        M.SPARSE & M.INVERTIBLE,
+        # Not included: SPARSE, because factorization can fill in the zeros.
     },
     # theorem
     M.SQUARE: {M.ROW_STOCHASTIC & M.COLUMN_STOCHASTIC},
@@ -1046,7 +1079,7 @@ M.ALIASES = frozendict({
     "discrete"                   : M.DISCRETE,
     "doubly-centered"            : M.DOUBLY_CENTERED,
     "doubly-stochastic"          : M.DOUBLY_STOCHASTIC,
-    "efficiently-invertible"     : M.EFFICIENTLY_INVERTIBLE,
+    "efficiently-solvable"       : M.EFFICIENTLY_SOLVABLE,
     "empty"                      : M.EMPTY,
     "even-square"                : M.EVEN_SQUARE,
     "eye"                        : M.EYE,

@@ -534,7 +534,7 @@ class TestMatrixDomains:
         assert M.ZERO <= M.TOEPLITZ
         assert M.STANDARD_NILPOTENT <= M.BOOLEAN
         assert M.STANDARD_SYMPLECTIC <= M.ORTHOGONAL
-        assert M.STANDARD_SYMPLECTIC <= M.EFFICIENTLY_INVERTIBLE
+        assert M.STANDARD_SYMPLECTIC <= M.EFFICIENTLY_SOLVABLE
         assert M.NEGATIVE_DEFINITE <= M.HURWITZ
         assert M.HURWITZ <= M.INVERTIBLE
         assert M.ORTHOGONAL <= M.NORMAL
@@ -545,21 +545,42 @@ class TestMatrixDomains:
         assert M.ONE_HOT <= M.RANK_ONE
         assert V.UNIT_L1_SPHERE <= V.UNIT_L1_BALL
 
-    def test_efficiently_invertible_requires_invertible(self) -> None:
-        target = M.EFFICIENTLY_INVERTIBLE
+    def test_efficiently_solvable(self) -> None:
+        target = M.EFFICIENTLY_SOLVABLE
         for domain in (
+            M.ZERO,
             M.IDENTITY,
-            M.PERMUTATION,
-            M.ORTHOGONAL,
+            M.DIAGONAL,
+            M.BANDED,
+            M.TRIDIAGONAL,
+            M.BLOCK_DIAGONAL,
+            M.COLUMN_ORTHOGONAL,
+            M.ROW_ORTHOGONAL,
+            M.ORTHOGONAL_PROJECTION,
+            M.SYMPLECTIC,
+            M.CIRCULANT,
+            M.TOEPLITZ,
+            M.HANKEL,
+            M.ONES,
+            M.LOW_RANK,
             M.LOWER_INVERTIBLE,
             M.UPPER_INVERTIBLE,
-            M.POSITIVE_DIAGONAL,
-            M.NEGATIVE_DIAGONAL,
+            M.CHOLESKY_FACTOR,
         ):
             assert domain <= target
-        for domain in (M.ZERO, M.SPARSE, M.DIAGONAL, M.TRIDIAGONAL, M.TRIANGULAR):
+        for domain in (
+            M.RECTANGULAR,
+            M.SQUARE,
+            M.INVERTIBLE,
+            M.TRIANGULAR,
+            M.SPARSE,
+            M.NORMAL,
+            M.SYMMETRIC,
+            M.POSITIVE_DEFINITE,
+            M.PROJECTION,
+        ):
             assert not domain <= target
-        assert M.DIAGONAL & M.INVERTIBLE <= target
+        assert M.TRIANGULAR & M.INVERTIBLE <= target
 
     def test_banded_and_tridiagonal_need_not_be_toeplitz(self) -> None:
         matrix = tensor([[1.0, 2.0, 0.0], [3.0, 4.0, 5.0], [0.0, 6.0, 7.0]])
