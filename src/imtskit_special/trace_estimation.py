@@ -288,7 +288,7 @@ def _apply_batched_op(
         batched_fn = vmap(
             lambda probe: jvp(op, (x,), (probe,)),
             in_dims=-1,
-            out_dims=(None, -1),  # pyrefly: ignore[bad-argument-type]
+            out_dims=(None, -1),  # type: ignore
             randomness="same",
         )
         y, g, *_ = batched_fn(probes)

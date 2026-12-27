@@ -142,7 +142,7 @@ class CorrelationImputer(nn.Module):
 
     def __init__(self, *, decoder: nn.Module) -> None:
         super().__init__()
-        input_size = int(getattr(decoder, "output_size", -1))
+        input_size = int(getattr(decoder, "output_size", -1))  # type: ignore
         if input_size <= 0:
             raise ValueError(
                 "CorrelationImputer requires decoder.output_size to be a positive integer."

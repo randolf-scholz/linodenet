@@ -442,7 +442,7 @@ class _TracedLinearization:
             vmap(
                 split.setup,
                 in_dims=(None, x_dims),
-                out_dims=(0, split.saved_dims),  # type: ignore[arg-type]
+                out_dims=(0, split.saved_dims),  # type: ignore
                 randomness=self.randomness,
             ),
             vmap(
