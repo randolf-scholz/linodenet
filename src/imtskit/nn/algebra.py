@@ -443,13 +443,13 @@ def series[M: Fn, N: Fn](x: M | Sequence[M], y: N | Sequence[N], /) -> Series[M 
     """
     match x, y:
         case Fn(), Fn():
-            return Series((x, y))  # ty: ignore[invalid-explicit-return]
+            return Series((x, y))  # type: ignore
         case Fn(), [*modules]:
-            return Series((x, *modules))  # ty: ignore[invalid-argument-type]
+            return Series((x, *modules))  # type: ignore
         case [*modules], Fn():
-            return Series((*modules, y))  # ty: ignore[invalid-argument-type]
+            return Series((*modules, y))  # type: ignore
         case [*left_modules], [*right_modules]:
-            return Series((*left_modules, *right_modules))  # ty: ignore[invalid-argument-type]
+            return Series((*left_modules, *right_modules))  # type: ignore
         case _:
             raise TypeError(f"Expected Fn or Sequence[Fn], got {type(x)} and {type(y)}")
 
@@ -545,13 +545,13 @@ def parallel[M: Fn, N: Fn](x: M | Sequence[M], y: N | Sequence[N], /) -> Paralle
     """
     match x, y:
         case Fn(), Fn():
-            return Parallel((x, y))  # ty: ignore[invalid-explicit-return]
+            return Parallel((x, y))  # type: ignore
         case Fn(), [*modules]:
-            return Parallel((x, *modules))  # ty: ignore[invalid-argument-type]
+            return Parallel((x, *modules))  # type: ignore
         case [*modules], Fn():
-            return Parallel((*modules, y))  # ty: ignore[invalid-argument-type]
+            return Parallel((*modules, y))  # type: ignore
         case [*left_modules], [*right_modules]:
-            return Parallel((*left_modules, *right_modules))  # ty: ignore[invalid-argument-type]
+            return Parallel((*left_modules, *right_modules))  # type: ignore
         case _:
             raise TypeError(f"Expected Fn or Sequence[Fn], got {type(x)} and {type(y)}")
 
@@ -672,13 +672,13 @@ def fork[M: Fn, N: Fn](x: M | Sequence[M], y: N | Sequence[N], /) -> Fork[M | N]
     """
     match x, y:
         case Fn(), Fn():
-            return Fork((x, y))  # ty: ignore[invalid-explicit-return]
+            return Fork((x, y))  # type: ignore
         case Fn(), [*modules]:
-            return Fork((x, *modules))  # ty: ignore[invalid-argument-type]
+            return Fork((x, *modules))  # type: ignore
         case [*modules], Fn():
-            return Fork((*modules, y))  # ty: ignore[invalid-argument-type]
+            return Fork((*modules, y))  # type: ignore
         case [*left_modules], [*right_modules]:
-            return Fork((*left_modules, *right_modules))  # ty: ignore[invalid-argument-type]
+            return Fork((*left_modules, *right_modules))  # type: ignore
         case _:
             raise TypeError(f"Expected Fn or Sequence[Fn], got {type(x)} and {type(y)}")
 
