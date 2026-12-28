@@ -71,6 +71,33 @@ class TestRegistration(TestOperatorRegistration):
         )
 
 
+@pytest.mark.filterwarnings("ignore:No convergence")
+@pytest.mark.parametrize("impl", [spectral_norm_cpp, spectral_norm_py])
+@pytest.mark.parametrize(
+    ("maxiter", "iterations"), [(1, 8), (8, 8), (15, 8), (16, 16), (17, 16)]
+)
+def test_maxiter_counts_iterations(
+    impl: Callable[..., Tensor], maxiter: int, iterations: int
+) -> None:
+    r"""`maxiter` counts power iterations, rounded down to a multiple of 8, but at least 8."""
+    A = torch.tensor([[1.0, 0.0], [0.0, 0.99]], dtype=torch.float64)
+    x = A.new_ones(2)
+    # Starting from v=[1, 1], k iterations yield u ∝ [1, 0.99²ᵏ⁻¹] and v ∝ [1, 0.99²ᵏ].
+    u = A.new_tensor([1.0, 0.99 ** (2 * iterations - 1)])
+    v = A.new_tensor([1.0, 0.99 ** (2 * iterations)])
+    expected = u.dot(A.mv(v)) / (u.norm() * v.norm())
+    actual = impl(A, u0=x, v0=x, maxiter=maxiter, atol=1e-12, rtol=1e-12)
+    torch.testing.assert_close(actual, expected, atol=1e-12, rtol=0)
+
+
+@pytest.mark.parametrize("impl", [spectral_norm_cpp, spectral_norm_py])
+@pytest.mark.parametrize("maxiter", [0, -1])
+def test_nonpositive_maxiter_raises(impl: Callable[..., Tensor], maxiter: int) -> None:
+    r"""Without any iterations, the result would depend on the starting vectors."""
+    with pytest.raises((RuntimeError, ValueError), match="maxiter must be a positive"):
+        impl(torch.eye(2), maxiter=maxiter)
+
+
 class TestPythonFallback:
     r"""Check compilation of the Python power iteration loop."""
 

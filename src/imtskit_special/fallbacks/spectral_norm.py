@@ -6,13 +6,16 @@ __all__ = [
     "spectral_norm_native",
 ]
 
-from typing import NamedTuple
+from typing import Final, NamedTuple
 
 import torch
 from torch import Tensor
 from torch.linalg import vector_norm
 
 from imtskit_special.interfaces import DEFAULT_SPECTRAL_NORM_MAXITER
+
+INNER_LOOP_COUNT: Final[int] = 8
+r"""Number of power iterations between two convergence checks."""
 
 
 class State(NamedTuple):
@@ -57,49 +60,13 @@ def _cond_fn(state: State, /) -> Tensor:
 
 def _body_fn(state: State, /) -> State:
     budget, u, v, grad_u, grad_v, A, atol, rtol = state
-    # fmt: off
     # Note: must alternate, computing both grad_u and grad_v simultaneously would be incorrect.
-    # Note: unroll 8 iteration since convergence check is expensive
-    grad_u = A.mv(v)  # gᵤ ← Av
-    u = grad_u / vector_norm(grad_u)  # u ← gᵤ/‖gᵤ‖
-    grad_v = A.mT.mv(u)  # gᵥ ← Aᵀu
-    v = grad_v / vector_norm(grad_v)  # v ← gᵥ/‖gᵥ‖
-
-    grad_u = A.mv(v)  # gᵤ ← Av
-    u = grad_u / vector_norm(grad_u)  # u ← gᵤ/‖gᵤ‖
-    grad_v = A.mT.mv(u)  # gᵥ ← Aᵀu
-    v = grad_v / vector_norm(grad_v)  # v ← gᵥ/‖gᵥ‖
-
-    grad_u = A.mv(v)  # gᵤ ← Av
-    u = grad_u / vector_norm(grad_u)  # u ← gᵤ/‖gᵤ‖
-    grad_v = A.mT.mv(u)  # gᵥ ← Aᵀu
-    v = grad_v / vector_norm(grad_v)  # v ← gᵥ/‖gᵥ‖
-
-    grad_u = A.mv(v)  # gᵤ ← Av
-    u = grad_u / vector_norm(grad_u)  # u ← gᵤ/‖gᵤ‖
-    grad_v = A.mT.mv(u)  # gᵥ ← Aᵀu
-    v = grad_v / vector_norm(grad_v)  # v ← gᵥ/‖gᵥ‖
-
-    grad_u = A.mv(v)  # gᵤ ← Av
-    u = grad_u / vector_norm(grad_u)  # u ← gᵤ/‖gᵤ‖
-    grad_v = A.mT.mv(u)  # gᵥ ← Aᵀu
-    v = grad_v / vector_norm(grad_v)  # v ← gᵥ/‖gᵥ‖
-
-    grad_u = A.mv(v)  # gᵤ ← Av
-    u = grad_u / vector_norm(grad_u)  # u ← gᵤ/‖gᵤ‖
-    grad_v = A.mT.mv(u)  # gᵥ ← Aᵀu
-    v = grad_v / vector_norm(grad_v)  # v ← gᵥ/‖gᵥ‖
-
-    grad_u = A.mv(v)  # gᵤ ← Av
-    u = grad_u / vector_norm(grad_u)  # u ← gᵤ/‖gᵤ‖
-    grad_v = A.mT.mv(u)  # gᵥ ← Aᵀu
-    v = grad_v / vector_norm(grad_v)  # v ← gᵥ/‖gᵥ‖
-
-    grad_u = A.mv(v)  # gᵤ ← Av
-    u = grad_u / vector_norm(grad_u)  # u ← gᵤ/‖gᵤ‖
-    grad_v = A.mT.mv(u)  # gᵥ ← Aᵀu
-    v = grad_v / vector_norm(grad_v)  # v ← gᵥ/‖gᵥ‖
-    # fmt: on
+    # Note: perform multiple iterations, since the convergence check is expensive.
+    for _ in range(INNER_LOOP_COUNT):
+        grad_u = A.mv(v)  # gᵤ ← Av
+        u = grad_u / vector_norm(grad_u)  # u ← gᵤ/‖gᵤ‖
+        grad_v = A.mT.mv(u)  # gᵥ ← Aᵀu
+        v = grad_v / vector_norm(grad_v)  # v ← gᵥ/‖gᵥ‖
 
     return State(
         budget - 1,
@@ -118,18 +85,18 @@ def _spectral_norm_forward_impl(
     A: Tensor,
     u0: Tensor,
     v0: Tensor,
-    maxiter: int,
+    budget: int,
     atol: float,
     rtol: float,
     /,
 ) -> tuple[Tensor, Tensor, Tensor]:
-    budget = torch.as_tensor(maxiter, device=A.device, dtype=torch.int32)
+    budget_t = torch.as_tensor(budget, device=A.device, dtype=torch.int32)
     atol_t = torch.as_tensor(atol, device=A.device, dtype=A.dtype)
     rtol_t = torch.as_tensor(rtol, device=A.device, dtype=A.dtype)
     grad_u = torch.empty_like(u0)
     grad_v = torch.empty_like(v0)
 
-    initial_state = State(budget, u0, v0, grad_u, grad_v, A, atol_t, rtol_t)
+    initial_state = State(budget_t, u0, v0, grad_u, grad_v, A, atol_t, rtol_t)
     final_state = torch.while_loop(_cond_fn, _body_fn, (initial_state,))
 
     _, u, v, _, _, _, _, _ = final_state
@@ -161,6 +128,11 @@ def spectral_norm(
     At repeated largest singular values, this gradient is not unique.
 
     Note:
+        `maxiter` is the maximum number of power iterations. It must be positive and is
+        rounded down to a multiple of `INNER_LOOP_COUNT`, but at least one such block
+        is always allowed, since convergence is only checked once per block.
+
+    Note:
         The iteration runs without gradient tracking. Differentiating $σ = uᵀAv$ with
         $u$ and $v$ held constant yields exactly $uvᵀ$, so no custom backward is needed.
         This matters for `torch.export`, which inlines the forward pass of a
@@ -173,6 +145,8 @@ def spectral_norm(
           <https://openreview.net/forum?id=B1QRgziT->
     """
     maxiter = DEFAULT_SPECTRAL_NORM_MAXITER[A.dtype] if maxiter is None else maxiter
+    if maxiter <= 0:
+        raise ValueError(f"maxiter must be a positive integer, got {maxiter=}")
     u = (
         u0.detach().clone()
         if u0 is not None
@@ -185,7 +159,8 @@ def spectral_norm(
     )
     u = u / vector_norm(u, dim=-1, keepdims=True)
     v = v / vector_norm(v, dim=-1, keepdims=True)
-    _, u, v = _spectral_norm_forward_impl(A.detach(), u, v, maxiter, atol, rtol)
+    budget = max(1, maxiter // INNER_LOOP_COUNT)
+    _, u, v = _spectral_norm_forward_impl(A.detach(), u, v, budget, atol, rtol)
     return torch.einsum("ij, i, j ->", A, u, v)
 
 
