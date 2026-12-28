@@ -1,5 +1,6 @@
 import pytest
 import torch
+from pytest_xfail import xfail
 from torch import Tensor, nn
 from torch.nn.functional import mse_loss
 
@@ -9,7 +10,7 @@ from imtskit.mappings import (
     ResidualContractionFallback,
 )
 from imtskit.nn.rezero import ReZero
-from tests.testing import DEVICES, SEEDS_5, TestSuite, as_seed, pytest_xfail
+from tests.testing import DEVICES, SEEDS_5, TestSuite, as_seed
 from torch_parametrize import update_parametrizations
 
 from .base import TestTransform
@@ -150,11 +151,11 @@ class TestCorrectness(TestTransform):
         torch.float32: (1e-4, 1e-4),
     }
 
-    @pytest_xfail(
-        condition=lambda *_, flow_cls, **__: flow_cls is ResidualContractionFallback,
+    @xfail(
+        lambda *_, flow_cls, **__: flow_cls is ResidualContractionFallback,
         raises=AssertionError,
         reason="fallback is less accurate",
-        strict=False,
+        strict="pass",
     )
     @pytest.mark.parametrize("input_size", [4, 16, 64], ids="input_size={}".format)
     def test_invertibility(
@@ -183,11 +184,11 @@ class TestCorrectness(TestTransform):
         y = torch.randn(self.BATCH_SIZE, input_size, device=device, dtype=dtype)
         self.assert_left_invertible(flow, y, atol=atol, rtol=rtol)
 
-    @pytest_xfail(
-        condition=lambda *_, flow_cls, **__: flow_cls is ResidualContractionFallback,
+    @xfail(
+        lambda *_, flow_cls, **__: flow_cls is ResidualContractionFallback,
         raises=AssertionError,
         reason="fallback is less accurate",
-        strict=False,
+        strict="pass",
     )
     def test_gradients_of_contraction_bias(
         self,
@@ -217,11 +218,11 @@ class TestCorrectness(TestTransform):
             rtol=rtol,
         )
 
-    @pytest_xfail(
-        condition=lambda *_, flow_cls, **__: flow_cls is ResidualContractionFallback,
+    @xfail(
+        lambda *_, flow_cls, **__: flow_cls is ResidualContractionFallback,
         raises=AssertionError,
         reason="fallback is less accurate",
-        strict=False,
+        strict="pass",
     )
     def test_gradients_of_contraction_linear(
         self,

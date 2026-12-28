@@ -4,12 +4,12 @@ from dataclasses import fields
 from typing import Any
 
 import pytest
+from pytest_xfail import xfail
 
 from imtskit.registry import REGISTRY, Registry, RegistryEntry
-from tests.testing import pytest_xfail
 
 
-@pytest_xfail(condition=lambda name: REGISTRY[name].mapping_fn is None)
+@xfail(lambda name: REGISTRY[name].mapping_fn is None)
 @pytest.mark.parametrize("name", sorted(REGISTRY))
 def test_registry_entries_are_complete(name: str) -> None:
     r"""Every registry entry should have all public objects populated."""

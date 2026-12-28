@@ -5,12 +5,13 @@ from typing import Concatenate, NamedTuple
 
 import pytest
 import torch
+from pytest_xfail import xfail
 from torch import Tensor, nn
 from torch.nn import functional as F
 
 from imtskit_special.batched import make_vjp
 from imtskit_special.fallbacks import fixpoint_solve, fixpoint_solve_functional
-from tests.testing import DEVICES, TestSuite, pytest_xfail
+from tests.testing import DEVICES, TestSuite
 
 from .fixtures import Inputs, Operator, TestOperatorRegistration
 
@@ -183,10 +184,10 @@ class TestFixpointSolveFunctional(TestFixpoint):
                 rtol=1e-6,
             )
 
-        with pytest_xfail(
-            "Module parameters receive no gradient; the backward solve"
+        with xfail(
+            module or mode == Mode.COMPILE_BACKWARD,
+            reason="Module parameters receive no gradient; the backward solve"
             " in a Python loop breaks the graph.",
-            condition=module or mode == Mode.COMPILE_BACKWARD,
         ):
             self.run_check(mode, solver, case)
 
@@ -371,9 +372,9 @@ class TestFixpointSolve(TestFixpoint):
                 rtol=1e-6,
             )
 
-        with pytest_xfail(
-            "Without `vjp`, the backward solve runs in a Python loop.",
-            condition=mode == Mode.COMPILE_BACKWARD,
+        with xfail(
+            mode == Mode.COMPILE_BACKWARD,
+            reason="Without `vjp`, the backward solve runs in a Python loop.",
         ):
             self.run_check(mode, solver, case)
 

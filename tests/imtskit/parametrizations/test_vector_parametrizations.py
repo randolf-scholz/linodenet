@@ -2,6 +2,7 @@ r"""Tests for vector parametrizations."""
 
 import pytest
 import torch
+from pytest_xfail import xfail
 from torch import Tensor, nn
 from torch._dynamo import OptimizedModule
 from torch.fx import GraphModule
@@ -11,7 +12,7 @@ from torch.optim import SGD
 from imtskit.domains import VectorDomains, VectorTest
 from imtskit.parametrizations import VECTOR_PARAMETRIZATIONS
 from imtskit.registry import get_registry_entry
-from tests.testing import DEVICES, TestSuite, pytest_xfail
+from tests.testing import DEVICES, TestSuite
 from torch_parametrize import (
     ParametrizationList,
     get_parametrizations,
@@ -93,7 +94,7 @@ class TestParametrization(TestSuite):
         is_stale = getattr(parametrization, "is_stale", None)
         assert is_stale is expected
 
-    @pytest_xfail(raises=NotImplementedError, strict=False)
+    @xfail(raises=NotImplementedError, strict="pass")
     def test_register_parametrization(self, name: str, device: str) -> None:
         self.get_domain(name)
         model, _, _ = self.make_test_case(device=device)
@@ -105,7 +106,7 @@ class TestParametrization(TestSuite):
         self.assert_stale(parametrization, False)
         self.check_parametrization(name, model)
 
-    @pytest_xfail(raises=NotImplementedError, strict=False)
+    @xfail(raises=NotImplementedError, strict="pass")
     def test_forward_uses_cached_parameter(self, name: str, device: str) -> None:
         torch.manual_seed(0)
         self.get_domain(name)
@@ -133,7 +134,7 @@ class TestParametrization(TestSuite):
         assert not torch.allclose(y2, y0)
         self.check_parametrization(name, model)
 
-    @pytest_xfail(raises=NotImplementedError, strict=False)
+    @xfail(raises=NotImplementedError, strict="pass")
     def test_trainable(self, name: str, device: str) -> None:
         torch.manual_seed(0)
         self.get_domain(name)
@@ -159,7 +160,7 @@ class TestParametrization(TestSuite):
         assert not torch.allclose(P.original, original_parameter)
         assert not torch.allclose(model(x), original_output)
 
-    @pytest_xfail(raises=NotImplementedError, strict=False)
+    @xfail(raises=NotImplementedError, strict="pass")
     def test_compile_forward_uses_cached_parameter(
         self, name: str, device: str
     ) -> None:
@@ -185,7 +186,7 @@ class TestParametrization(TestSuite):
         self.assert_close(y1, y0, atol=self.VALUE_ATOL, rtol=self.VALUE_RTOL)
         self.check_parametrization(name, compiled_model)
 
-    @pytest_xfail(raises=NotImplementedError, strict=False)
+    @xfail(raises=NotImplementedError, strict="pass")
     def test_compile_trainable(self, name: str, device: str) -> None:
         torch.manual_seed(0)
         self.get_domain(name)

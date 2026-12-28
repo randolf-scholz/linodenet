@@ -1,9 +1,9 @@
 import pytest
 import torch
+from pytest_xfail import xfail
 from torch import linspace, tensor
 
 from imtskit_special.compiled import RAW_KERNELS
-from tests.testing import pytest_xfail
 
 _bimodal_to_gaussian_cases = {
     "vector": (
@@ -93,6 +93,6 @@ def test_opcheck(name: str) -> None:
     test_cases = EXAMPLE_ARGS[name]
 
     for case, (args, kwargs) in test_cases.items():
-        with pytest_xfail(strict=False):
+        with xfail(strict="pass"):
             torch.library.opcheck(impl, args, kwargs)  # pyrefly: ignore[bad-argument-type]
             print(f"{case}: pass")
