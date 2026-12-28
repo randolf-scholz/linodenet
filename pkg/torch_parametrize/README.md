@@ -10,7 +10,8 @@
 [License](#license)
 
 Cached parametrizations for PyTorch: an alternative to
-[`torch.nn.utils.parametrize`][torch-parametrize] that refreshes each weight once
+[`torch.nn.utils.parametrize`][torch-parametrize] that refreshes each weight
+once
 per optimizer step instead of computing it on every access. Works with
 `torch.compile` and TorchScript.
 
@@ -22,7 +23,8 @@ A parametrization computes a constrained weight, such as a skew-symmetric
 matrix, from an unconstrained parameter. PyTorch's `torch.nn.utils.parametrize`
 does this on every access to the weight, which causes two problems:
 
-- **It is incompatible with `torch.jit.script`.** Running a scripted model raises
+- **It is incompatible with `torch.jit.script`.** Running a scripted model
+  raises
   `RuntimeError: Parametrization is not working with scripting`
   ([pytorch#60971](https://github.com/pytorch/pytorch/issues/60971)).
 - **Its caching does not compose.** By default, the transformation runs on every
@@ -145,36 +147,46 @@ evaluations, both in eager mode and with `torch.compile`.
 |---------------------------------------------------------|----------------------------------------------------------------------------------------------------------|
 | `update_parametrizations(module) -> None`               | refreshes all caches in the module and its submodules                                                    |
 | `register_optimizer_hook(optimizer, *modules) -> None`  | refreshes the modules' caches after every `optimizer.step()`                                             |
+| `register_forward_pre_hook(module) -> RemovableHandle`  | refreshes outdated caches whenever `module(...)` is called                                               |
 | `get_parametrizations(module) -> nn.ModuleDict \| None` | returns the module's own parametrizations by parameter name, or `None` if it has none                    |
 | `Surjection[X, Y]`                                      | protocol for transformations with `__call__(x: X) -> Y` and `right_inverse(y: Y) -> X \| None`           |
 | `Parametrized`                                          | protocol for modules with a `parametrizations: nn.ModuleDict` attribute; `is_parametrized` narrows to it |
 
-See [Refreshing the cache](#refreshing-the-cache) for when to use the first two.
+See [Refreshing the cache](#refreshing-the-cache) for when to use the first
+three.
 
 ### Behavior
 
-|                              | `torch.nn.utils.parametrize`        | `torch_parametrize`                  |
-|------------------------------|-------------------------------------|--------------------------------------|
-| Reading `model.weight`       | recomputes the weight               | reads a buffer                       |
-| After changing the parameter | nothing to do                       | refresh the cache                    |
-| Assigning to `model.weight`  | updates the original parameter      | overwritten by the next refresh      |
-| `right_inverse`              | used on registration and assignment | used on every refresh                |
-| `state_dict`                 | original parameter                  | original parameter and cache buffers |
+|                              | `torch.nn.utils.parametrize`        | `torch_parametrize`             |
+|------------------------------|-------------------------------------|---------------------------------|
+| Reading `model.weight`       | recomputes the weight               | reads a buffer                  |
+| After changing the parameter | nothing to do                       | refresh the cache               |
+| Assigning to `model.weight`  | updates the original parameter      | overwritten by the next refresh |
+| `right_inverse`              | used on registration and assignment | used on every refresh           |
+| `state_dict`                 | original parameter                  | original parameter              |
 
 ## Refreshing the cache
 
 **The cache must be refreshed after every backward pass.** `loss.backward()`
 marks it as stale and fills it with NaN, so a missed refresh gives NaN outputs
-instead of silently using an outdated weight. There are three ways to refresh:
+instead of silently using an outdated weight. There are four ways to refresh:
 
+- `register_forward_pre_hook(model)` refreshes outdated caches when `model(...)` is
+  called. This also covers gradient accumulation and optimizer steps skipped by
+  `torch.amp.GradScaler`. Register it on the outermost module, after
+  `torch.compile`. It does not run for other methods such as
+  `model.encode(...)`,
+  does not detect manual changes to a parameter, and does not support scripted
+  models.
 - `register_optimizer_hook(optimizer, model)` refreshes after each optimizer
-  step.
+  step. If the step is skipped, the cache stays stale.
 - `update_parametrizations(model)` refreshes immediately. Call it after changing
   a parameter by hand, after `model.to(...)`, and between backward passes when
   accumulating gradients.
 - `with cached(model): ...` refreshes when the block ends.
 
-All three include submodules.
+All four include submodules. Loading a `state_dict` and copying a model refresh
+the caches automatically.
 
 ## Writing transformations
 
@@ -203,18 +215,28 @@ parametrized recurrent weight, including the cache refresh:
 - The more often a weight is used per step, the larger the advantage over
   PyTorch's default.
 - A well-placed `parametrize.cached()` is about as fast.
-- If a weight is used only once per step, `torch_parametrize` is 14–23% slower here,
+- If a weight is used only once per step, `torch_parametrize` is 14–23% slower
+  here,
   because of the refresh.
 
 Measured in eager mode with PyTorch 2.16 on one CPU thread, with hidden size 64
-and batch size 32. `tests/test_benchmark.py` contains the orthogonal case with 100
-time steps, in eager mode and with `torch.compile`.
+and batch size 32. `tests/test_benchmark.py` contains the orthogonal case with
+100
+time steps, in eager mode, with `torch.compile`, and with `torch.export`.
 
 ## Limitations
 
 - Training a model exported with `torch.export` is not supported
   ([pytorch#167631](https://github.com/pytorch/pytorch/issues/167631)).
 - Parametrizations cannot be removed once registered.
+- A module cannot combine these parametrizations with ones from
+  `torch.nn.utils.parametrize`.
+- `torch.func.functional_call` ignores replacements for the original parameter,
+  because the forward pass only reads the cache. The output does not change and no
+  gradients reach the replacement. Pass the computed weight instead:
+  `functional_call(model, {"weight": transform(original)}, args)`.
+- Parameters that are frozen during registration are not tracked if they are
+  unfrozen later. Refresh them explicitly.
 
 ## Background
 

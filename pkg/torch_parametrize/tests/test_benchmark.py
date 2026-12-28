@@ -5,7 +5,7 @@ Regular test runs execute each benchmark once as a smoke test. To measure, use
     uv run pytest tests/test_benchmark.py --benchmark-enable
 """
 
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import nullcontext
 from functools import partial
 
@@ -56,6 +56,20 @@ class RNNCell(nn.Module):
         return torch.tanh(self.W_x(x) + self.W_h(h))
 
 
+class RNN(nn.Module):
+    r"""Applies the cell along the first axis and returns the final hidden state."""
+
+    def __init__(self, cell: Callable[[Tensor, Tensor], Tensor]) -> None:
+        super().__init__()
+        self.cell = cell
+
+    def forward(self, inputs: Tensor) -> Tensor:
+        h = torch.zeros(BATCH_SIZE, HIDDEN_SIZE)
+        for x in inputs:
+            h = self.cell(x, h)
+        return h
+
+
 @pytest.fixture(autouse=True)
 def stable_cpu_timings() -> Iterator[None]:
     r"""Avoid threading overhead on small tensors and slow denormal numbers."""
@@ -67,12 +81,15 @@ def stable_cpu_timings() -> Iterator[None]:
     torch.set_num_threads(num_threads)
 
 
-@pytest.mark.parametrize("mode", ["eager", "compiled"])
+@pytest.mark.parametrize("mode", ["eager", "compiled", "exported"])
 @pytest.mark.parametrize("variant", ["unparametrized", "torch-cached", "ours-cached"])
 def test_rnn_training_step(
     benchmark: BenchmarkFixture, variant: str, mode: str
 ) -> None:
     r"""Time a full training step, including the cache refresh."""
+    if variant == "ours-cached" and mode == "exported":
+        pytest.skip("The exported model does not propagate gradients to `original`.")
+
     benchmark.group = f"rnn-training-step/{mode}"
     torch.manual_seed(0)
     torch.compiler.reset()
@@ -94,18 +111,26 @@ def test_rnn_training_step(
                 )
             context = partial(torch_parametrize.cached, cell)
 
-    model = torch.compile(cell) if mode == "compiled" else cell
-    optimizer = SGD(cell.parameters(), lr=0.01)
     inputs = torch.randn(SEQUENCE_LENGTH, BATCH_SIZE, HIDDEN_SIZE)
     target = torch.randn(BATCH_SIZE, HIDDEN_SIZE)
+    model: nn.Module
+    match mode:
+        case "compiled":
+            model = RNN(torch.compile(cell))
+        case "exported":
+            # NOTE: The cache must be active during the export, so that the graph
+            #   evaluates the parametrization once instead of once per time step.
+            with context():
+                model = torch.export.export(RNN(cell), (inputs,)).module()
+            context = nullcontext  # has no effect on the exported graph
+        case _:
+            model = RNN(cell)
+    optimizer = SGD(model.parameters(), lr=0.01)
 
     def training_step() -> Tensor:
         with context():
             optimizer.zero_grad()
-            h = torch.zeros(BATCH_SIZE, HIDDEN_SIZE)
-            for x in inputs:
-                h = model(x, h)
-            loss = mse_loss(h, target)
+            loss = mse_loss(model(inputs), target)
             loss.backward()
             optimizer.step()
         return loss.detach()

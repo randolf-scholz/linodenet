@@ -6,6 +6,7 @@ __all__ = [
     "Parametrized",
     # Functions
     "get_parametrizations",
+    "register_forward_pre_hook",
     "register_optimizer_hook",
     "update_parametrizations",
     # torch.nn.utils.parametrizations replacements
@@ -22,6 +23,7 @@ from .parametrize import (
     cached,
     get_parametrizations,
     is_parametrized,
+    register_forward_pre_hook,
     register_optimizer_hook,
     register_parametrization,
     update_parametrizations,

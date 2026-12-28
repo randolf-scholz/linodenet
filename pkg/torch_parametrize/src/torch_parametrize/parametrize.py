@@ -10,7 +10,11 @@ Call `update_parametrizations` after modifying parameters, or register an
 optimizer post-step hook with `register_optimizer_hook`. The `cached` context
 manager refreshes the supplied modules and their descendants on exit.
 Accumulating gradients in an original parameter marks its cache stale and
-fills it with NaNs until it is refreshed.
+fills it with NaNs until it is refreshed. Alternatively,
+`register_forward_pre_hook` refreshes stale caches on demand.
+
+Caches are excluded from the `state_dict`. Loading a `state_dict`, copying, and
+unpickling rebuild them from the source parameters.
 
 ## API
 
@@ -22,6 +26,7 @@ fills it with NaNs until it is refreshed.
 - `get_parametrizations`: Read a module's own parametrization mapping.
 - `update_parametrizations`: Refresh parametrizations recursively.
 - `register_optimizer_hook`: Refresh caches after each optimizer step.
+- `register_forward_pre_hook`: Refresh outdated caches before each forward pass.
 - `cached`: Context manager and decorator that refreshes caches on exit.
 
 ## Tensor invariants
@@ -42,6 +47,7 @@ __all__ = [
     "Parametrized",
     # Functions
     "get_parametrizations",
+    "register_forward_pre_hook",
     "register_optimizer_hook",
     "update_parametrizations",
     # torch.nn.utils.parametrize replacements
@@ -54,10 +60,11 @@ __all__ = [
     # "type_before_parametrizations",
 ]
 
-
 from abc import abstractmethod
 from collections.abc import Iterable, Iterator
 from contextlib import AbstractContextManager, ContextDecorator
+from copy import deepcopy
+from functools import partial
 from types import TracebackType
 from typing import (
     TYPE_CHECKING,
@@ -72,8 +79,8 @@ from typing import (
 
 import torch
 from torch import Tensor, nn
-from torch.nn.utils.parametrize import ParametrizationList as torch_ParametrizationList
 from torch.optim import Optimizer
+from torch.utils.hooks import RemovableHandle
 from typing_extensions import TypeIs, runtime_checkable
 
 try:
@@ -99,6 +106,7 @@ class Surjection[X, Y](Protocol):
 
     @abstractmethod
     def __call__(self, x: X, /) -> Y: ...
+
     @abstractmethod
     def right_inverse(self, y: Y, /) -> X | None: ...
 
@@ -144,14 +152,15 @@ class ParametrizationList(nn.ModuleList, metaclass=_post_init_hook):
         The output is stored in `cached_parameter`. After an optimizer step or
         another source modification, refresh it with `update_parametrization`.
         Gradient accumulation marks the cache stale and fills it with NaNs.
+        This is only tracked if `original` requires gradients on registration.
     """
 
     original: nn.Parameter
     r"""PARAM: Original parameter from which the cached value is computed."""
     cached_parameter: Tensor
     r"""BUFFER: Holds cached version of the parametrized tensor."""
-    is_stale: Tensor
-    r"""BUFFER: Boolean scalar indicating whether the cached parameter is stale."""
+    is_stale: bool
+    r"""FLAG: Whether the cached parameter is stale."""
     unsafe: Final[bool]
     r"""FLAG: Whether to skip shape and dtype checks."""
 
@@ -174,12 +183,12 @@ class ParametrizationList(nn.ModuleList, metaclass=_post_init_hook):
 
         # get the tensor to parametrizations
         self.register_parameter("original", original)
-        self.register_buffer("cached_parameter", None)
-        self.register_buffer("is_stale", torch.tensor(True), persistent=True)
+        self.register_buffer("cached_parameter", None, persistent=False)
+        self.is_stale = True
         self.unsafe = unsafe
 
         # register the hook that makes the parametrized tensor stale after backward() call
-        self.original.register_post_accumulate_grad_hook(self.set_stale)
+        self._register_stale_hook()
 
         # NOTE: must come last, since add_module evaluates the chain on original.
         self.extend(modules)
@@ -190,6 +199,25 @@ class ParametrizationList(nn.ModuleList, metaclass=_post_init_hook):
 
         # initialize the cache
         self.initialize_cache()
+
+    @override
+    def __setstate__(self, state: dict[str, Any]) -> None:
+        # NOTE: Copies and pickles keep neither tensor hooks nor the autograd graph.
+        super().__setstate__(state)
+        self._register_stale_hook()
+        with torch.enable_grad():
+            self.refresh_cache()
+
+    def _register_stale_hook(self) -> None:
+        if self.original.requires_grad:
+            self.original.register_post_accumulate_grad_hook(self.set_stale)
+
+    def _load_from_state_dict(self, *args: Any, **kwargs: Any) -> None:
+        original = self.original
+        super()._load_from_state_dict(*args, **kwargs)
+        # NOTE: `load_state_dict(..., assign=True)` replaces the parameter.
+        if self.original is not original:
+            self._register_stale_hook()
 
     @overload
     def __getitem__(self, idx: slice) -> nn.ModuleList: ...
@@ -240,14 +268,6 @@ class ParametrizationList(nn.ModuleList, metaclass=_post_init_hook):
         return z
 
     @_jit_export
-    def _has_right_inverse(self) -> bool:
-        # NOTE: JIT does not support generator expressions.
-        for parametrization in self:  # noqa: SIM110
-            if not hasattr(parametrization, "right_inverse"):
-                return False
-        return True
-
-    @_jit_export
     def initialize_cache(self) -> None:
         with torch.no_grad():
             # first, set the buffer, ensuring cached_parameter has
@@ -259,14 +279,27 @@ class ParametrizationList(nn.ModuleList, metaclass=_post_init_hook):
     def set_stale(self, _: Tensor | None = None) -> None:
         # poison the cached tensor
         self.cached_parameter.fill_(torch.nan)
-        self.is_stale.fill_(True)
+        self.is_stale = True
 
     @_jit_export
-    def set_fresh(self) -> None:
-        # check that the tensor is no longer poisoned.
-        if self.cached_parameter.isnan().all():
-            raise ValueError("Parameter is poisoned, update parametrizations first.")
-        self.is_stale.fill_(False)
+    def refresh_cache(self) -> None:
+        r"""Recompute the cache in-place, leaving the original parameter unchanged.
+
+        The cache is only connected to autograd if gradients are enabled.
+        """
+        # NOTE: TorchScript lacks `torch.enable_grad`, so callers must enable gradients.
+        with torch.no_grad():
+            self.cached_parameter.detach_()
+        self.cached_parameter.copy_(self.evaluate())
+        self.is_stale = False
+
+    @_jit_export
+    def _has_right_inverse(self) -> bool:
+        # NOTE: JIT does not support generator expressions.
+        for parametrization in self:  # noqa: SIM110
+            if not hasattr(parametrization, "right_inverse"):
+                return False
+        return True
 
     @_jit_export
     def update_parametrization(self) -> None:
@@ -292,12 +325,7 @@ class ParametrizationList(nn.ModuleList, metaclass=_post_init_hook):
                 if pullback is not None:
                     self.original.copy_(pullback)
 
-            # detach the cached tensors from the autograd engine
-            self.cached_parameter.detach_()
-
-        # re-enable the autograd engine
-        self.cached_parameter.copy_(self.evaluate())
-        self.set_fresh()
+        self.refresh_cache()
 
 
 # TODO: Use intersection type
@@ -352,6 +380,39 @@ def _export_right_inverse(arg: nn.Module | None, /) -> nn.Module | None:
 
 
 # region torch replacements  -----------------------------------------------------------
+@torch.inference_mode(False)
+def _refresh_after_load(module: nn.Module, _incompatible_keys: object, /) -> None:
+    r"""Refresh the module's caches, leaving the loaded parameters unchanged."""
+    parametrizations = get_parametrizations(module)
+    assert parametrizations is not None
+    for tensor_name, parametrization in parametrizations.items():
+        if isinstance(parametrization, ParametrizationList):
+            parametrization.refresh_cache()
+            # NOTE: `Module.to` replaces the module's buffer and the cache separately.
+            setattr(module, tensor_name, parametrization.cached_parameter)
+
+
+def _deepcopy_parametrized(module: nn.Module, memo: dict[int, Any], /) -> nn.Module:
+    r"""Copy a parametrized module, which `deepcopy` rejects due to non-leaf buffers."""
+    parametrizations = get_parametrizations(module)
+    assert parametrizations is not None
+    for tensor_name, parametrization in parametrizations.items():
+        # Substitute detached caches; `ParametrizationList.__setstate__` rebuilds them.
+        # NOTE: `Module.to` replaces the module's buffer and the cache separately.
+        cache = parametrization.cached_parameter
+        assert isinstance(cache, Tensor)
+        memo[id(cache)] = memo[id(getattr(module, tensor_name))] = (
+            cache.detach().clone()
+        )
+
+    new = module.__class__.__new__(module.__class__)
+    memo[id(module)] = new
+    state = {k: v for k, v in module.__dict__.items() if k != "__deepcopy__"}
+    new.__setstate__(deepcopy(state, memo))
+    new.__deepcopy__ = partial(_deepcopy_parametrized, new)  # type: ignore
+    return new
+
+
 def register_parametrization[M: nn.Module](
     module: M,
     tensor_name: str,
@@ -363,13 +424,26 @@ def register_parametrization[M: nn.Module](
 
     Returns:
         The given module, which is modified in-place.
+
+    Raises:
+        NotImplementedError: If the module already has parametrizations from another
+            API, such as `torch.nn.utils.parametrize`.
     """
     match get_parametrizations(module):
         case None:
             parametrizations = nn.ModuleDict()
             module.register_module("parametrizations", parametrizations)
+            module.register_load_state_dict_post_hook(_refresh_after_load)
+            if not hasattr(module, "__deepcopy__"):
+                module.__deepcopy__ = partial(_deepcopy_parametrized, module)  # type: ignore
         case nn.ModuleDict() as parametrizations:
-            pass
+            if not all(
+                isinstance(p, ParametrizationList) for p in parametrizations.values()
+            ):
+                raise NotImplementedError(
+                    "The module already has parametrizations from another API, such as"
+                    " torch.nn.utils.parametrize. Mixing both APIs is not supported."
+                )
         case other:
             raise TypeError(f"Expected a nn.ModuleDict, got {type(other)}")
 
@@ -395,17 +469,15 @@ def register_parametrization[M: nn.Module](
             delattr(module, tensor_name)
 
             # re-register as a buffer
-            module.register_buffer(tensor_name, params_list.cached_parameter)
+            module.register_buffer(
+                tensor_name,
+                params_list.cached_parameter,
+                persistent=False,
+            )
 
         case ParametrizationList() as params_list:
             # The tensor is already parametrized
             original = params_list.original
-
-        case torch_ParametrizationList():
-            raise NotImplementedError(
-                "This tensor appears to already be parametrized with"
-                "torch.nn.utils.parametrize.ParametrizationList"
-            )
 
         case other:
             raise TypeError(
@@ -419,7 +491,8 @@ def register_parametrization[M: nn.Module](
         # append the parametrization to the list
         params_list.append(parametrization)
 
-    params_list.update_parametrization()
+    with torch.enable_grad():
+        params_list.update_parametrization()
 
     # re-set the buffer
     setattr(module, tensor_name, params_list.cached_parameter)
@@ -547,7 +620,6 @@ def _supports_fallback_interface(parametrization: nn.Module, /) -> bool:
         isinstance(parametrization, nn.Module)
         and isinstance(getattr(parametrization, "cached_parameter", None), Tensor)
         and isinstance(getattr(parametrization, "original", None), Tensor)
-        and isinstance(getattr(parametrization, "is_stale", None), Tensor)
     )
 
 
@@ -561,7 +633,6 @@ def _update_fallback(module: nn.Module, tensor_name: str, parametrization: nn.Mo
     # for type checker
     assert isinstance(parametrization.cached_parameter, Tensor)
     assert isinstance(parametrization.original, Tensor)
-    assert isinstance(parametrization.is_stale, Tensor)
 
     with torch.no_grad():
         new_tensor = parametrization(parametrization.original)
@@ -570,12 +641,16 @@ def _update_fallback(module: nn.Module, tensor_name: str, parametrization: nn.Mo
 
     new_tensor = parametrization(parametrization.original)
     parametrization.cached_parameter.copy_(new_tensor)
-    parametrization.is_stale.fill_(False)
     setattr(module, tensor_name, parametrization.cached_parameter)
 
 
+# NOTE: This also enables gradients. `enable_grad` has no effect in inference mode.
+@torch.inference_mode(False)
 def update_parametrizations(module: nn.Module, /) -> None:
-    r"""Refresh parametrizations in a module and all its descendants."""
+    r"""Refresh parametrizations in a module and all its descendants.
+
+    The caches are connected to autograd even if gradients are disabled.
+    """
     for submodule in module.modules():
         if parametrizations := get_parametrizations(submodule):
             for tensor_name, parametrization in parametrizations.items():
@@ -601,6 +676,42 @@ def register_optimizer_hook(optim: Optimizer, /, *modules: nn.Module) -> None:
             update_parametrizations(module)
 
     optim.register_step_post_hook(hook)
+
+
+def _refresh_outdated(module: nn.Module, _args: object, /) -> None:
+    r"""Forward pre-hook that refreshes the caches if any of them is outdated."""
+    if any(
+        p.is_stale
+        or (
+            torch.is_grad_enabled()
+            and p.original.requires_grad
+            and not p.cached_parameter.requires_grad
+        )
+        for p in module.modules()
+        if isinstance(p, ParametrizationList)
+    ):
+        update_parametrizations(module)
+
+
+def register_forward_pre_hook(module: nn.Module, /) -> RemovableHandle:
+    r"""Refresh outdated caches in the module whenever it is called.
+
+    A cache is outdated after a backward pass, or if gradients are needed, but it
+    is not connected to autograd. This supports gradient accumulation and skipped
+    optimizer steps. Reading a weight between the backward pass and the next call
+    still yields NaNs.
+
+    Register the hook on the outermost module, after `torch.compile`. It only runs on
+    `module(...)`, not on other methods or calls to submodules. Direct changes to
+    the original parameters are not detected and need `update_parametrizations`.
+
+    Raises:
+        ValueError: If the module contains no `ParametrizationList`. In particular,
+            scripted and exported modules are not supported.
+    """
+    if not any(isinstance(m, ParametrizationList) for m in module.modules()):
+        raise ValueError("The module contains no ParametrizationList!")
+    return module.register_forward_pre_hook(_refresh_outdated)
 
 
 # endregion functions for parametrization ----------------------------------------------

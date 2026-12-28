@@ -99,6 +99,19 @@ class TestTorchScript:
 
         assert_update_refreshes_parametrized_weight(scripted)
 
+    def test_scripted_refresh_without_grad_keeps_original_trainable(self) -> None:
+        jit = getattr(torch, "jit", None)
+        script = getattr(jit, "script", None)
+        if not callable(script):
+            pytest.skip("torch.jit.script is unavailable in this PyTorch build")
+
+        scripted = script(make_parametrized_model())
+        with torch.no_grad():
+            update_parametrizations(scripted)
+        scripted(torch.randn(3, 5)).sum().backward()
+
+        assert scripted.parametrizations.weight.original.grad is not None
+
     def test_training_deserialized_scripted_model(self) -> None:
         jit = getattr(torch, "jit", None)
         script = getattr(jit, "script", None)
