@@ -351,7 +351,12 @@ def singular_triplet(
     atol: float = 1e-6,
     rtol: float = 1e-6,
 ) -> tuple[Tensor, Tensor, Tensor]:
-    r"""Computes the singular triplet."""
+    r"""Return the leading singular triplet (σ, u, v).
+
+    At the zero matrix the singular vectors are not unique. The kernel returns
+    the normalized starting vectors, assigns zero to their derivatives with
+    respect to A, and uses uvᵀ as the subgradient of σ.
+    """
     assert _singular_triplet is not None, "missing kernel"
     maxiter = DEFAULT_SPECTRAL_NORM_MAXITER[A.dtype] if maxiter is None else maxiter
     return _singular_triplet(A, u0=u0, v0=v0, maxiter=maxiter, atol=atol, rtol=rtol)
