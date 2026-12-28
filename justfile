@@ -22,7 +22,7 @@ pyclean := "uvx pyclean"
 tuna := "uvx tuna"
 
 export TOX_PARALLEL := env("TOX_PARALLEL", "auto")
-export TOX_CPUS_PER_WORKER := env("TOX_CPUS_PER_WORKER", "2")
+export TOX_CPUS_PER_WORKER := env("TOX_CPUS_PER_WORKER", "1")
 
 [doc('List available commands.')]
 help:
@@ -168,10 +168,11 @@ coverage *args:
         --cov-report="html:.reports/coverage" \
         "$@"
 
-[doc("Run tox.")]
+[doc("Run tox in the current directory, or in the directory given as first argument.")]
 [group("test")]
+[no-cd]
 tox *args:
-    {{ tox }} "$@"
+    if [ -d "${1:-}" ]; then cd -- "$1"; shift; fi; {{ tox }} "$@"
 
 [doc("Build wheel and source distributions.")]
 [group("build")]
