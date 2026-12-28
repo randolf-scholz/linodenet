@@ -207,16 +207,23 @@ def _singular_triplet_meta(
 _singular_triplet_dispatch = _exportable(_SingularTriplet, _singular_triplet_meta)
 
 
-def _validate_args(
+def _parse_args(
     A: Tensor,
     /,
     *,
-    u0: Tensor | None = None,
-    v0: Tensor | None = None,
-    maxiter: int | None = None,
-    atol: float = 1e-6,
-    rtol: float = 1e-6,
-) -> None:
+    u0: Tensor | None,
+    v0: Tensor | None,
+    maxiter: int | None,
+    atol: float,
+    rtol: float,
+) -> tuple[Tensor, Tensor, Tensor, int, float, float]:
+    r"""Validate the arguments, fill in defaults and normalize the starting vectors.
+
+    Note:
+        Must be called outside of `_SingularTriplet`, since `torch.export` skips its
+        forward pass, and tracing must record the random number generation.
+    """
+    maxiter = maxiter if maxiter is not None else POWER_MAXITER[A.dtype]
     # Keep these checks and messages in sync with `check_singular_triplet_args` in C++.
     if A.ndim != 2:
         raise TypeError("Input must be a 2D matrix.")
@@ -236,6 +243,19 @@ def _validate_args(
         raise ValueError("atol must be a positive number.")
     if rtol <= 0:
         raise ValueError("rtol must be a positive number.")
+
+    m, n = A.shape
+    u = (
+        u0.detach()
+        if u0 is not None
+        else torch.randn(m, dtype=A.dtype, device=A.device)
+    )
+    v = (
+        v0.detach()
+        if v0 is not None
+        else torch.randn(n, dtype=A.dtype, device=A.device)
+    )
+    return A, u / vector_norm(u), v / vector_norm(v), maxiter, atol, rtol
 
 
 def spectral_norm(
@@ -262,8 +282,8 @@ def spectral_norm(
 
     Note:
         `maxiter` is the maximum number of power iterations. It must be positive and is
-        rounded down to a multiple of `INNER_LOOP_COUNT`, but at least one such block
-        is always allowed, since convergence is only checked once per block.
+        rounded down to a multiple of 8, but at least 8 iterations are always allowed,
+        since convergence is only checked every 8 iterations.
 
     Note:
         The iteration runs without gradient tracking. Differentiating $σ = uᵀAv$ with
@@ -277,21 +297,8 @@ def spectral_norm(
           International Conference on Learning Representations, 2018.
           <https://openreview.net/forum?id=B1QRgziT->
     """
-    maxiter = maxiter if maxiter is not None else POWER_MAXITER[A.dtype]
-    _validate_args(A, u0=u0, v0=v0, maxiter=maxiter, atol=atol, rtol=rtol)
-    u = (
-        u0.detach().clone()
-        if u0 is not None
-        else torch.randn(A.shape[-2], dtype=A.dtype, device=A.device)
-    )
-    v = (
-        v0.detach().clone()
-        if v0 is not None
-        else torch.randn(A.shape[-1], dtype=A.dtype, device=A.device)
-    )
-    u = u / vector_norm(u, dim=-1, keepdims=True)
-    v = v / vector_norm(v, dim=-1, keepdims=True)
-    sigma, _, _ = _power_iter(A, u, v, maxiter, atol, rtol)
+    args = _parse_args(A, u0=u0, v0=v0, maxiter=maxiter, atol=atol, rtol=rtol)
+    sigma, _, _ = _power_iter(*args)
     return sigma
 
 
@@ -309,24 +316,11 @@ def singular_triplet(
 
     Note:
         `maxiter` is the maximum number of power iterations. It must be positive and is
-        rounded down to a multiple of `INNER_LOOP_COUNT`, but at least one such block
-        is always allowed, since convergence is only checked once per block.
+        rounded down to a multiple of 8, but at least 8 iterations are always allowed,
+        since convergence is only checked every 8 iterations.
     """
-    maxiter = maxiter if maxiter is not None else POWER_MAXITER[A.dtype]
-    _validate_args(A, u0=u0, v0=v0, maxiter=maxiter, atol=atol, rtol=rtol)
-    u = (
-        u0.detach().clone()
-        if u0 is not None
-        else torch.randn(A.shape[-2], dtype=A.dtype, device=A.device)
-    )
-    v = (
-        v0.detach().clone()
-        if v0 is not None
-        else torch.randn(A.shape[-1], dtype=A.dtype, device=A.device)
-    )
-    u = u / vector_norm(u, dim=-1, keepdims=True)
-    v = v / vector_norm(v, dim=-1, keepdims=True)
-    return _singular_triplet_dispatch(A, u, v, maxiter, atol, rtol)
+    args = _parse_args(A, u0=u0, v0=v0, maxiter=maxiter, atol=atol, rtol=rtol)
+    return _singular_triplet_dispatch(*args)
 
 
 def spectral_norm_native(
