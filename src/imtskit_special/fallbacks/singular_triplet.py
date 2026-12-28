@@ -150,9 +150,13 @@ def _singular_vectors_vjp(
     k_u = sigma * (torch.eye(m, dtype=A.dtype, device=A.device) + torch.outer(u, u))
     k_v = sigma * (torch.eye(n, dtype=A.dtype, device=A.device) + torch.outer(v, v))
     k_mat = torch.cat(
-        (torch.cat((k_u, -A), dim=1), torch.cat((-A.mT, k_v), dim=1)), dim=0
+        [
+            torch.cat([k_u, -A], dim=1),
+            torch.cat([-A.mT, k_v], dim=1),
+        ],
+        dim=0,
     )
-    c_vec = torch.where(is_zero, 0.0, torch.cat((g_u, g_v), dim=0))
+    c_vec = torch.where(is_zero, 0.0, torch.cat([g_u, g_v], dim=0))
 
     x = torch.linalg.solve_ex(k_mat, c_vec).result
     p = x[:m]
@@ -203,7 +207,7 @@ def _singular_triplet_meta(
 _singular_triplet_dispatch = _exportable(_SingularTriplet, _singular_triplet_meta)
 
 
-def singular_triplet(
+def _validate_args(
     A: Tensor,
     /,
     *,
@@ -212,15 +216,7 @@ def singular_triplet(
     maxiter: int | None = None,
     atol: float = 1e-6,
     rtol: float = 1e-6,
-) -> tuple[Tensor, Tensor, Tensor]:
-    r"""Compute the dominant singular triplet of a matrix.
-
-    Note:
-        `maxiter` is the maximum number of power iterations. It must be positive and is
-        rounded down to a multiple of `INNER_LOOP_COUNT`, but at least one such block
-        is always allowed, since convergence is only checked once per block.
-    """
-    maxiter = maxiter if maxiter is not None else POWER_MAXITER[A.dtype]
+) -> None:
     # Keep these checks and messages in sync with `check_singular_triplet_args` in C++.
     if A.ndim != 2:
         raise TypeError("Input must be a 2D matrix.")
@@ -240,35 +236,6 @@ def singular_triplet(
         raise ValueError("atol must be a positive number.")
     if rtol <= 0:
         raise ValueError("rtol must be a positive number.")
-    u = (
-        u0.detach().clone()
-        if u0 is not None
-        else torch.randn(A.shape[-2], dtype=A.dtype, device=A.device)
-    )
-    v = (
-        v0.detach().clone()
-        if v0 is not None
-        else torch.randn(A.shape[-1], dtype=A.dtype, device=A.device)
-    )
-    u = u / vector_norm(u, dim=-1, keepdims=True)
-    v = v / vector_norm(v, dim=-1, keepdims=True)
-    return _singular_triplet_dispatch(A, u, v, maxiter, atol, rtol)
-
-
-def singular_triplet_native(
-    A: Tensor,
-    /,
-    *,
-    u0: Tensor | None = None,  # ruff: ignore[ARG001]
-    v0: Tensor | None = None,  # ruff: ignore[ARG001]
-    maxiter: int | None = None,  # ruff: ignore[ARG001]
-    atol: float = 1e-6,  # ruff: ignore[ARG001]
-    rtol: float = 1e-6,  # ruff: ignore[ARG001]
-) -> tuple[Tensor, Tensor, Tensor]:
-    r"""Computes the singular triplet."""
-    U, S, Vh = torch.linalg.svd(A)
-    # cols of U = LSV, rows of Vh: RSV
-    return S[0], U[:, 0], Vh[0, :]
 
 
 def spectral_norm(
@@ -311,8 +278,7 @@ def spectral_norm(
           <https://openreview.net/forum?id=B1QRgziT->
     """
     maxiter = maxiter if maxiter is not None else POWER_MAXITER[A.dtype]
-    if maxiter <= 0:
-        raise ValueError(f"maxiter must be a positive integer, got {maxiter=}")
+    _validate_args(A, u0=u0, v0=v0, maxiter=maxiter, atol=atol, rtol=rtol)
     u = (
         u0.detach().clone()
         if u0 is not None
@@ -329,6 +295,40 @@ def spectral_norm(
     return sigma
 
 
+def singular_triplet(
+    A: Tensor,
+    /,
+    *,
+    u0: Tensor | None = None,
+    v0: Tensor | None = None,
+    maxiter: int | None = None,
+    atol: float = 1e-6,
+    rtol: float = 1e-6,
+) -> tuple[Tensor, Tensor, Tensor]:
+    r"""Compute the dominant singular triplet of a matrix.
+
+    Note:
+        `maxiter` is the maximum number of power iterations. It must be positive and is
+        rounded down to a multiple of `INNER_LOOP_COUNT`, but at least one such block
+        is always allowed, since convergence is only checked once per block.
+    """
+    maxiter = maxiter if maxiter is not None else POWER_MAXITER[A.dtype]
+    _validate_args(A, u0=u0, v0=v0, maxiter=maxiter, atol=atol, rtol=rtol)
+    u = (
+        u0.detach().clone()
+        if u0 is not None
+        else torch.randn(A.shape[-2], dtype=A.dtype, device=A.device)
+    )
+    v = (
+        v0.detach().clone()
+        if v0 is not None
+        else torch.randn(A.shape[-1], dtype=A.dtype, device=A.device)
+    )
+    u = u / vector_norm(u, dim=-1, keepdims=True)
+    v = v / vector_norm(v, dim=-1, keepdims=True)
+    return _singular_triplet_dispatch(A, u, v, maxiter, atol, rtol)
+
+
 def spectral_norm_native(
     A: Tensor,
     /,
@@ -341,3 +341,19 @@ def spectral_norm_native(
 ) -> Tensor:
     r"""Computes the spectral norm."""
     return torch.linalg.matrix_norm(A, ord=2)
+
+
+def singular_triplet_native(
+    A: Tensor,
+    /,
+    *,
+    u0: Tensor | None = None,  # ruff: ignore[ARG001]
+    v0: Tensor | None = None,  # ruff: ignore[ARG001]
+    maxiter: int | None = None,  # ruff: ignore[ARG001]
+    atol: float = 1e-6,  # ruff: ignore[ARG001]
+    rtol: float = 1e-6,  # ruff: ignore[ARG001]
+) -> tuple[Tensor, Tensor, Tensor]:
+    r"""Computes the singular triplet."""
+    U, S, Vh = torch.linalg.svd(A)
+    # cols of U = LSV, rows of Vh: RSV
+    return S[0], U[:, 0], Vh[0, :]
