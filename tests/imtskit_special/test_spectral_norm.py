@@ -146,18 +146,17 @@ class TestPythonFallback:
         A = torch.randn(8, 4)
         u = torch.randn(8)
         v = torch.randn(4)
-        grad_u = A.mv(v)
-        grad_v = A.mT.mv(u)
 
         maxiter = 10
         atol = 1e-6
         rtol = 1e-6
         budget = torch.as_tensor(maxiter, device=A.device, dtype=torch.int32)
+        converged = torch.tensor(False, device=A.device)
         atol_t = torch.as_tensor(atol, device=A.device, dtype=A.dtype)
         rtol_t = torch.as_tensor(rtol, device=A.device, dtype=A.dtype)
 
         # test with plain python
-        state = State(budget, u, v, grad_u, grad_v, A, atol_t, rtol_t)
+        state = State(budget, converged, u, v, A, atol_t, rtol_t)
         assert cond_fn(state)
         while cond_fn(state):
             state = body_fn(state)
@@ -166,14 +165,14 @@ class TestPythonFallback:
         # test with torch.compiled cond_fn, body_fn
         compiled_body_fn = torch.compile(body_fn)
         compiled_cond_fn = torch.compile(cond_fn)
-        state = State(budget, u, v, grad_u, grad_v, A, atol_t, rtol_t)
+        state = State(budget, converged, u, v, A, atol_t, rtol_t)
         assert compiled_cond_fn(state)
         while compiled_cond_fn(state):
             state = compiled_body_fn(state)
         assert not compiled_cond_fn(state)
 
         # test with torch.while_loop
-        state = State(budget, u, v, grad_u, grad_v, A, atol_t, rtol_t)
+        state = State(budget, converged, u, v, A, atol_t, rtol_t)
         assert cond_fn(state)
         state = torch.while_loop(
             cond_fn=cond_fn,
@@ -190,7 +189,7 @@ class TestPythonFallback:
                 carried_inputs=(st,),
             )
 
-        state = State(budget, u, v, grad_u, grad_v, A, atol_t, rtol_t)
+        state = State(budget, converged, u, v, A, atol_t, rtol_t)
         assert cond_fn(state)
         state = loop_body(state)
         assert not cond_fn(state)
