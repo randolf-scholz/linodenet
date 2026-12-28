@@ -944,6 +944,9 @@ TORCH_LIBRARY_FRAGMENT(imtskit_special, m) {
         "gaussian_to_mixture_value_and_grad(Tensor _, Tensor weights, Tensor mus, Tensor sigmas, int maxiter) -> (Tensor, Tensor)");
 }
 
+// CompositeExplicitAutograd supplies the device-independent forward kernels.
+// InferenceMode and AutoDispatchBelowAutograd bypass the Autograd wrappers
+// and need these kernels directly. torch.no_grad() only disables recording.
 TORCH_LIBRARY_IMPL(imtskit_special, CompositeExplicitAutograd, m) {
     m.impl("bimodal_to_gaussian", &bimodal_to_gaussian_impl);
     m.impl("gaussian_to_bimodal", &gaussian_to_bimodal_impl);
@@ -955,6 +958,9 @@ TORCH_LIBRARY_IMPL(imtskit_special, CompositeExplicitAutograd, m) {
     m.impl("gaussian_to_mixture_value_and_grad", &gaussian_to_mixture_value_and_grad_impl);
 }
 
+// Autograd selects the Function::apply wrappers during the forward call.
+// They attach our analytical backward formulas when gradients are needed,
+// so inverse maps need no differentiation through the Newton iterations.
 TORCH_LIBRARY_IMPL(imtskit_special, Autograd, m) {
     m.impl("bimodal_to_gaussian", &bimodal_to_gaussian);
     m.impl("gaussian_to_bimodal", &gaussian_to_bimodal);
