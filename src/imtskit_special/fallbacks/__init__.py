@@ -44,5 +44,9 @@ from .hard_bend import hard_bend, hard_contract, hard_expand
 from .inverse_softplus import inverse_softplus
 from .matrix_functions import matrix_log, matrix_sqrt
 from .ndtri_exp import ndtri_exp, ndtri_exp_naive
-from .singular_triplet import singular_triplet, singular_triplet_native
-from .spectral_norm import spectral_norm, spectral_norm_native
+from .singular_triplet import (
+    singular_triplet,
+    singular_triplet_native,
+    spectral_norm,
+    spectral_norm_native,
+)

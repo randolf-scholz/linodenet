@@ -22,7 +22,7 @@ def _exportable(
         meta: The meta kernel. Takes the inputs of `cls.forward` and returns empty
             tensors with the same metadata as its outputs.
     """
-    op = torch.library.custom_op(
+    op: torch.library.CustomOpDef = torch.library.custom_op(
         f"imtskit_special::{cls.__name__}_py", cls.forward, mutates_args=()
     )
     op.register_fake(meta)
