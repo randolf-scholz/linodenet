@@ -19,9 +19,6 @@ from imtskit_special.interfaces import POWER_MAXITER
 
 from ._export import _exportable
 
-INNER_LOOP_COUNT: Final[int] = 8
-r"""Number of power iterations between two convergence checks."""
-
 
 class State(NamedTuple):
     r"""The iteration state of the spectral norm."""
@@ -30,54 +27,6 @@ class State(NamedTuple):
     converged: Tensor
     u: Tensor
     v: Tensor
-    A: Tensor
-    atol: Tensor
-    rtol: Tensor
-
-
-def _cond_fn(state: State, /) -> Tensor:
-    return (state.budget > 0) & ~state.converged
-
-
-def _body_fn(state: State, /) -> State:
-    budget, _, u, v, A, atol, rtol = state
-    # Note: must alternate, computing both grad_u and grad_v simultaneously would be incorrect.
-    # Note: perform multiple iterations, since the convergence check is expensive.
-    for _ in range(INNER_LOOP_COUNT):
-        grad_u = A.mv(v)  # gᵤ ← Av
-        u = grad_u / vector_norm(grad_u)  # u ← gᵤ/‖gᵤ‖
-        grad_v = A.mT.mv(u)  # gᵥ ← Aᵀu
-        v = grad_v / vector_norm(grad_v)  # v ← gᵥ/‖gᵥ‖
-
-    # Note: important to get fresh grad_u and grad_v.
-    #   for the termination check we use the simultaneous gradients.
-    grad_u = A.mv(v)  # gᵤ ← Av
-    grad_v = A.mT.mv(u)  # gᵥ ← Aᵀu
-    tol = rtol * torch.maximum(vector_norm(grad_u), vector_norm(grad_v)) + atol
-
-    sigma_u = torch.dot(grad_u, u)  # σᵤ ← ⟨u∣gᵤ⟩
-    sigma_v = torch.dot(grad_v, v)  # σᵥ ← ⟨v∣gᵥ⟩
-    grad_u = grad_u.addcmul(sigma_u, u, value=-1.0)  # gᵤ ← gᵤ - σᵤu
-    grad_v = grad_v.addcmul(sigma_v, v, value=-1.0)  # gᵥ ← gᵥ - σᵥv
-
-    # note: we must check sigma sign because it is possible u and v are
-    #   initialized such that Av=-σu and Aᵀu=-σv
-    converged = (
-        (vector_norm(grad_u) < tol)
-        & (vector_norm(grad_v) < tol)
-        & (sigma_u >= 0)
-        & (sigma_v >= 0)
-    )
-
-    return State(
-        budget - 1,
-        converged,
-        u,
-        v,
-        A.clone(),
-        atol.clone(),
-        rtol.clone(),
-    )
 
 
 def _power_iter(
@@ -96,10 +45,54 @@ def _power_iter(
     Note:
         Warnings and errors that depend on the result are skipped in compiled code.
     """
+    INNER_LOOP_COUNT: Final[int] = 8
+
+    # Note: `cond_fn` and `body_fn` are closures, since `torch.while_loop` requires copying
+    #   everything that is part of the state, including A, in each call of `body_fn`.
+    def cond_fn(state: State, /) -> Tensor:
+        return (state.budget > 0) & ~state.converged
+
+    def body_fn(state: State, /) -> State:
+        u = state.u
+        v = state.v
+        # Note: must alternate, computing both grad_u and grad_v simultaneously would be incorrect.
+        # Note: perform multiple iterations, since the convergence check is expensive.
+        for _ in range(INNER_LOOP_COUNT):
+            grad_u = A_scaled.mv(v)  # gᵤ ← Av
+            u = grad_u / vector_norm(grad_u)  # u ← gᵤ/‖gᵤ‖
+            grad_v = A_scaled.mT.mv(u)  # gᵥ ← Aᵀu
+            v = grad_v / vector_norm(grad_v)  # v ← gᵥ/‖gᵥ‖
+
+        # Note: important to get fresh grad_u and grad_v.
+        #   for the termination check we use the simultaneous gradients.
+        grad_u = A_scaled.mv(v)  # gᵤ ← Av
+        grad_v = A_scaled.mT.mv(u)  # gᵥ ← Aᵀu
+        scale_uv = torch.maximum(vector_norm(grad_u), vector_norm(grad_v))
+        tol = rtol_t * scale_uv + atol_t
+
+        sigma_u = torch.dot(grad_u, u)  # σᵤ ← ⟨u∣gᵤ⟩
+        sigma_v = torch.dot(grad_v, v)  # σᵥ ← ⟨v∣gᵥ⟩
+        grad_u = grad_u.addcmul(sigma_u, u, value=-1.0)  # gᵤ ← gᵤ - σᵤu
+        grad_v = grad_v.addcmul(sigma_v, v, value=-1.0)  # gᵥ ← gᵥ - σᵥv
+
+        # note: we must check sigma sign because it is possible u and v are
+        #   initialized such that Av=-σu and Aᵀu=-σv
+        converged = (
+            (vector_norm(grad_u) < tol)
+            & (vector_norm(grad_v) < tol)
+            & (sigma_u >= 0)
+            & (sigma_v >= 0)
+        )
+        return State(state.budget - 1, converged, u, v)
+
     with torch.no_grad():
         # Normalize A, so that the tolerances do not depend on its magnitude.
         scale = A.abs().max()
         A_scaled = A / torch.where(scale == 0, 1.0, scale)
+
+        # Note: torch.while_loop cannot capture floats that are symbolic when compiling.
+        atol_t = torch.as_tensor(atol, device=A.device, dtype=A.dtype)
+        rtol_t = torch.as_tensor(rtol, device=A.device, dtype=A.dtype)
 
         # Convergence is only checked once per block of iterations.
         budget = max(1, maxiter // INNER_LOOP_COUNT)
@@ -108,34 +101,28 @@ def _power_iter(
             converged=scale == 0,  # iterating on A = 0 would yield NaNs.
             u=u0,
             v=v0,
-            A=A_scaled,
-            atol=torch.as_tensor(atol, device=A.device, dtype=A.dtype),
-            rtol=torch.as_tensor(rtol, device=A.device, dtype=A.dtype),
         )
-        final_state = torch.while_loop(_cond_fn, _body_fn, (initial_state,))
+        final_state = torch.while_loop(cond_fn, body_fn, (initial_state,))
 
-    u = final_state.u
-    v = final_state.v
     # Use the original A with gradient tracking, so that ∂σ/∂A = uvᵀ.
-    sigma: Tensor = torch.einsum("ij, i, j ->", A, u, v)
+    sigma: Tensor = torch.einsum("ij, i, j ->", A, final_state.u, final_state.v)
 
-    if not torch.compiler.is_compiling() and scale != 0:
-        maxiter = budget * INNER_LOOP_COUNT  # the number of iterations actually allowed
-        shape = list(A.shape)
+    if not torch.compiler.is_compiling():
         if not final_state.converged:
             warnings.warn(
-                f"No convergence in {maxiter} iterations for input of shape {shape}",
+                f"No convergence in {budget * INNER_LOOP_COUNT} iterations"
+                f" for input of shape {list(A.shape)}",
                 stacklevel=2,
             )
-        if not (sigma.isfinite() & (sigma > 0)):
+        if not (sigma.isfinite() & (sigma >= 0)):
             raise RuntimeError(
                 f"Computation resulted in invalid singular value σ={sigma.item():g}"
-                f" for input of shape {shape}."
+                f" for input of shape {list(A.shape)}."
                 " Try increasing the number of iterations or the tolerance."
                 f" Currently {maxiter=}, atol={atol:g}, rtol={rtol:g}."
             )
 
-    return sigma, u, v
+    return sigma, final_state.u, final_state.v
 
 
 def _singular_vectors_vjp(
