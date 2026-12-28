@@ -2,8 +2,8 @@ r"""Public Interfaces."""
 
 __all__ = [
     # Constants
-    "DEFAULT_NEWTON_MAXITER",
-    "DEFAULT_SPECTRAL_NORM_MAXITER",
+    "NEWTON_MAXITER",
+    "POWER_MAXITER",
     # Protocols
     "BimodalToGaussian",
     "BimodalToGaussianValueAndGrad",
@@ -20,9 +20,9 @@ __all__ = [
     # Classes
     "KnownFunctions",
     "Kernels",
-    "Defaults",
 ]
 
+from collections import defaultdict
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Final, Protocol, ReadOnly, TypedDict
@@ -32,36 +32,25 @@ from torch import Tensor
 
 from signatures import signature
 
-
-@dataclass(frozen=True)
-class Defaults[K, V]:
-    r"""Container for default values."""
-
-    data: Final[Mapping[K, V]]
-    fallback: Final[V]
-
-    def __getitem__(self, key: K) -> V:
-        return self.data.get(key, self.fallback)
-
-
-DEFAULT_NEWTON_MAXITER: Final[Defaults[torch.dtype, int]] = Defaults(
+NEWTON_MAXITER: Final[Mapping[torch.dtype, int]] = defaultdict(
+    lambda: 15,
     {
         torch.float16: 10,
         torch.bfloat16: 10,
         torch.float32: 10,
         torch.float64: 15,
     },
-    15,
 )
 
-DEFAULT_SPECTRAL_NORM_MAXITER: Final[Defaults[torch.dtype, int]] = Defaults(
+
+POWER_MAXITER: Final[Mapping[torch.dtype, int]] = defaultdict(
+    lambda: 2048,
     {
-        torch.float16: 256,
-        torch.bfloat16: 256,
-        torch.float32: 256,
-        torch.float64: 256,
+        torch.float16: 2048,
+        torch.bfloat16: 2048,
+        torch.float32: 2048,
+        torch.float64: 2048,
     },
-    256,
 )
 
 

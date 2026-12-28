@@ -33,8 +33,8 @@ import torch
 from torch import Tensor
 
 from .interfaces import (
-    DEFAULT_NEWTON_MAXITER,
-    DEFAULT_SPECTRAL_NORM_MAXITER,
+    NEWTON_MAXITER,
+    POWER_MAXITER,
     KnownFunctions,
 )
 
@@ -201,7 +201,7 @@ def gaussian_to_mixture(
 ) -> Tensor:
     r"""Optimal Transport from $N(0,1)$ to mixture $∑ₖωₖN(μₖ, σₖ²)$."""
     assert _gaussian_to_mixture is not None, "missing kernel"
-    maxiter = DEFAULT_NEWTON_MAXITER[y.dtype] if maxiter is None else maxiter
+    maxiter = maxiter if maxiter is not None else NEWTON_MAXITER[y.dtype]
     return _gaussian_to_mixture(y, weights, mus, sigmas, maxiter=maxiter)
 
 
@@ -216,7 +216,7 @@ def gaussian_to_mixture_value_and_grad(
 ) -> tuple[Tensor, Tensor]:
     r"""Optimal transport from $N(0,1)$ to mixture $∑ₖωₖN(μₖ, σₖ²)$ and its derivative."""
     assert _gaussian_to_mixture_value_and_grad is not None, "missing kernel"
-    maxiter = DEFAULT_NEWTON_MAXITER[y.dtype] if maxiter is None else maxiter
+    maxiter = maxiter if maxiter is not None else NEWTON_MAXITER[y.dtype]
     return _gaussian_to_mixture_value_and_grad(y, weights, mus, sigmas, maxiter=maxiter)
 
 
@@ -248,7 +248,7 @@ def gaussian_to_bimodal(
     assert _gaussian_to_bimodal is not None, "missing kernel"
     mu = torch.as_tensor(mu, dtype=y.dtype, device=y.device)
     sigma = torch.as_tensor(sigma, dtype=y.dtype, device=y.device)
-    maxiter = DEFAULT_NEWTON_MAXITER[y.dtype] if maxiter is None else maxiter
+    maxiter = maxiter if maxiter is not None else NEWTON_MAXITER[y.dtype]
     return _gaussian_to_bimodal(y, mu, sigma, maxiter=maxiter)
 
 
@@ -264,7 +264,7 @@ def gaussian_to_bimodal_value_and_grad(
     assert _gaussian_to_bimodal_value_and_grad is not None, "missing kernel"
     mu = torch.as_tensor(mu, dtype=y.dtype, device=y.device)
     sigma = torch.as_tensor(sigma, dtype=y.dtype, device=y.device)
-    maxiter = DEFAULT_NEWTON_MAXITER[y.dtype] if maxiter is None else maxiter
+    maxiter = maxiter if maxiter is not None else NEWTON_MAXITER[y.dtype]
     return _gaussian_to_bimodal_value_and_grad(y, mu, sigma, maxiter=maxiter)
 
 
@@ -320,9 +320,14 @@ def spectral_norm(
     atol: float = 1e-6,
     rtol: float = 1e-6,
 ) -> Tensor:
-    r"""Computes the spectral norm."""
+    r"""Computes the spectral norm.
+
+    `maxiter` is the maximum number of power iterations. It must be positive and is
+    rounded down to a multiple of 8, but at least 8 iterations are always allowed,
+    since convergence is only checked every 8 iterations.
+    """
     assert _spectral_norm is not None, "missing kernel"
-    maxiter = DEFAULT_SPECTRAL_NORM_MAXITER[A.dtype] if maxiter is None else maxiter
+    maxiter = maxiter if maxiter is not None else POWER_MAXITER[A.dtype]
     return _spectral_norm(A, u0=u0, v0=v0, maxiter=maxiter, atol=atol, rtol=rtol)
 
 
@@ -356,9 +361,13 @@ def singular_triplet(
     At the zero matrix the singular vectors are not unique. The kernel returns
     the normalized starting vectors, assigns zero to their derivatives with
     respect to A, and uses uvᵀ as the subgradient of σ.
+
+    `maxiter` is the maximum number of power iterations. It must be positive and is
+    rounded down to a multiple of 8, but at least 8 iterations are always allowed,
+    since convergence is only checked every 8 iterations.
     """
     assert _singular_triplet is not None, "missing kernel"
-    maxiter = DEFAULT_SPECTRAL_NORM_MAXITER[A.dtype] if maxiter is None else maxiter
+    maxiter = maxiter if maxiter is not None else POWER_MAXITER[A.dtype]
     return _singular_triplet(A, u0=u0, v0=v0, maxiter=maxiter, atol=atol, rtol=rtol)
 
 
@@ -367,18 +376,18 @@ def singular_triplet(
 
 RAW_KERNELS: Final[KnownFunctions] = _compile_lib_imtskit()
 # fmt: off
-_bimodal_to_gaussian                : Fn | None  = RAW_KERNELS.get("bimodal_to_gaussian")
-_bimodal_to_gaussian_value_and_grad : Fn | None  = RAW_KERNELS.get("bimodal_to_gaussian_value_and_grad")
-_gaussian_to_bimodal                : Fn | None  = RAW_KERNELS.get("gaussian_to_bimodal")
-_gaussian_to_bimodal_value_and_grad : Fn | None  = RAW_KERNELS.get("gaussian_to_bimodal_value_and_grad")
-_gaussian_to_mixture                : Fn | None  = RAW_KERNELS.get("gaussian_to_mixture")
-_gaussian_to_mixture_value_and_grad : Fn | None  = RAW_KERNELS.get("gaussian_to_mixture_value_and_grad")
-_mixture_to_gaussian                : Fn | None  = RAW_KERNELS.get("mixture_to_gaussian")
-_mixture_to_gaussian_value_and_grad : Fn | None  = RAW_KERNELS.get("mixture_to_gaussian_value_and_grad")
-_hard_bend                          : Fn | None  = RAW_KERNELS.get("hard_bend")
-_ndtri_exp                          : Fn | None  = RAW_KERNELS.get("ndtri_exp")
-_singular_triplet                   : Fn | None  = RAW_KERNELS.get("singular_triplet")
-_spectral_norm                      : Fn | None  = RAW_KERNELS.get("spectral_norm")
+_bimodal_to_gaussian: Fn | None = RAW_KERNELS.get("bimodal_to_gaussian")
+_bimodal_to_gaussian_value_and_grad: Fn | None = RAW_KERNELS.get("bimodal_to_gaussian_value_and_grad")
+_gaussian_to_bimodal: Fn | None = RAW_KERNELS.get("gaussian_to_bimodal")
+_gaussian_to_bimodal_value_and_grad: Fn | None = RAW_KERNELS.get("gaussian_to_bimodal_value_and_grad")
+_gaussian_to_mixture: Fn | None = RAW_KERNELS.get("gaussian_to_mixture")
+_gaussian_to_mixture_value_and_grad: Fn | None = RAW_KERNELS.get("gaussian_to_mixture_value_and_grad")
+_mixture_to_gaussian: Fn | None = RAW_KERNELS.get("mixture_to_gaussian")
+_mixture_to_gaussian_value_and_grad: Fn | None = RAW_KERNELS.get("mixture_to_gaussian_value_and_grad")
+_hard_bend: Fn | None = RAW_KERNELS.get("hard_bend")
+_ndtri_exp: Fn | None = RAW_KERNELS.get("ndtri_exp")
+_singular_triplet: Fn | None = RAW_KERNELS.get("singular_triplet")
+_spectral_norm: Fn | None = RAW_KERNELS.get("spectral_norm")
 # fmt: on
 
 AVAILABLE_KERNELS: Final[frozenset[str]] = frozenset({

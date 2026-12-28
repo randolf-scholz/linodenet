@@ -12,7 +12,7 @@ import torch
 from torch import Tensor
 from torch.linalg import vector_norm
 
-from imtskit_special.interfaces import DEFAULT_SPECTRAL_NORM_MAXITER
+from imtskit_special.interfaces import POWER_MAXITER
 
 INNER_LOOP_COUNT: Final[int] = 8
 r"""Number of power iterations between two convergence checks."""
@@ -144,7 +144,7 @@ def spectral_norm(
           International Conference on Learning Representations, 2018.
           <https://openreview.net/forum?id=B1QRgziT->
     """
-    maxiter = DEFAULT_SPECTRAL_NORM_MAXITER[A.dtype] if maxiter is None else maxiter
+    maxiter = maxiter if maxiter is not None else POWER_MAXITER[A.dtype]
     if maxiter <= 0:
         raise ValueError(f"maxiter must be a positive integer, got {maxiter=}")
     u = (

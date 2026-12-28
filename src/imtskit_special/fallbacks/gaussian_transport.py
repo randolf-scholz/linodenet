@@ -17,16 +17,16 @@ __all__ = [
     "mixture_to_gaussian_value_and_grad",
 ]
 
-from collections.abc import Callable
-from typing import Any, Final
+from typing import Final
 
 import torch
 from torch import Tensor
 from torch.linalg import vecdot
 from torch.special import log_ndtr
 
-from imtskit_special.interfaces import DEFAULT_NEWTON_MAXITER
+from imtskit_special.interfaces import NEWTON_MAXITER
 
+from ._export import _exportable
 from .hard_bend import hard_bend
 from .ndtri_exp import ndtri_exp
 
@@ -877,32 +877,6 @@ def _gaussian_to_mixture_value_and_grad_meta(
     return torch.empty_like(y), torch.empty_like(y)
 
 
-def _exportable(
-    cls: type[torch.autograd.Function], meta: Callable[..., Any]
-) -> Callable[..., Any]:
-    r"""Return `cls.apply`, but keep the custom backward under `torch.export`.
-
-    `torch.export` inlines the forward pass of a `torch.autograd.Function` and discards
-    its backward, so exporting uses an equivalent custom operator instead. Operators are
-    opaque to `torch.compile`, so all other calls use the `torch.autograd.Function`.
-
-    Args:
-        cls: The function to wrap.
-        meta: The meta kernel. Takes the inputs of `cls.forward` and returns empty
-            tensors with the same metadata as its outputs.
-    """
-    op = torch.library.custom_op(
-        f"imtskit_special::{cls.__name__}_py", cls.forward, mutates_args=()
-    )
-    op.register_fake(meta)
-    op.register_autograd(cls.backward, setup_context=cls.setup_context)
-
-    def apply(*args: Any) -> Any:
-        return op(*args) if torch.compiler.is_exporting() else cls.apply(*args)
-
-    return apply
-
-
 _bimodal_to_gaussian_dispatch = _exportable(
     _BimodalToGaussian, _bimodal_to_gaussian_meta
 )
@@ -1006,7 +980,7 @@ def gaussian_to_bimodal(
     """
     mu = torch.as_tensor(mu, dtype=y.dtype, device=y.device)
     sigma = torch.as_tensor(sigma, dtype=y.dtype, device=y.device)
-    maxiter = DEFAULT_NEWTON_MAXITER[y.dtype] if maxiter is None else maxiter
+    maxiter = maxiter if maxiter is not None else NEWTON_MAXITER[y.dtype]
     return _gaussian_to_bimodal_dispatch(y, mu, sigma, maxiter)
 
 
@@ -1021,7 +995,7 @@ def gaussian_to_bimodal_value_and_grad(
     r"""Map $N(0,1)$ to the symmetric mixture and return $(f(y), ∂f/∂y)$."""
     mu = torch.as_tensor(mu, dtype=y.dtype, device=y.device)
     sigma = torch.as_tensor(sigma, dtype=y.dtype, device=y.device)
-    maxiter = DEFAULT_NEWTON_MAXITER[y.dtype] if maxiter is None else maxiter
+    maxiter = maxiter if maxiter is not None else NEWTON_MAXITER[y.dtype]
     return _gaussian_to_bimodal_value_and_grad_dispatch(y, mu, sigma, maxiter)
 
 
@@ -1047,7 +1021,7 @@ def gaussian_to_mixture(
 
     The returned value is the unique $x$ whose mixture CDF equals $Φ(y)$.
     """
-    maxiter = DEFAULT_NEWTON_MAXITER[y.dtype] if maxiter is None else maxiter
+    maxiter = maxiter if maxiter is not None else NEWTON_MAXITER[y.dtype]
     return _gaussian_to_mixture_dispatch(y, weights, mus, sigmas, maxiter)
 
 
@@ -1061,7 +1035,7 @@ def gaussian_to_mixture_value_and_grad(
     maxiter: int | None = None,
 ) -> tuple[Tensor, Tensor]:
     r"""Map $N(0,1)$ to the mixture and return $(f(y), ∂f/∂y)$."""
-    maxiter = DEFAULT_NEWTON_MAXITER[y.dtype] if maxiter is None else maxiter
+    maxiter = maxiter if maxiter is not None else NEWTON_MAXITER[y.dtype]
     return _gaussian_to_mixture_value_and_grad_dispatch(
         y, weights, mus, sigmas, maxiter
     )
