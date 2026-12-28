@@ -85,26 +85,37 @@ def _body_fn(state: State, /) -> State:
     )
 
 
-@torch.no_grad()
-def _spectral_norm_forward_impl(
+def _power_iter(
     A: Tensor,
     u0: Tensor,
     v0: Tensor,
-    budget: int,
+    maxiter: int,
     atol: float,
     rtol: float,
     /,
 ) -> tuple[Tensor, Tensor, Tensor]:
-    budget_t = torch.as_tensor(budget, device=A.device, dtype=torch.int32)
-    atol_t = torch.as_tensor(atol, device=A.device, dtype=A.dtype)
-    rtol_t = torch.as_tensor(rtol, device=A.device, dtype=A.dtype)
-    grad_u = torch.empty_like(u0)
-    grad_v = torch.empty_like(v0)
+    with torch.no_grad():
+        # Normalize A, so that the tolerances do not depend on its magnitude.
+        scale = A.abs().max()
+        A_scaled = A / torch.where(scale == 0, 1.0, scale)
 
-    initial_state = State(budget_t, u0, v0, grad_u, grad_v, A, atol_t, rtol_t)
-    final_state = torch.while_loop(_cond_fn, _body_fn, (initial_state,))
+        # Convergence is only checked once per block of iterations.
+        budget = max(1, maxiter // INNER_LOOP_COUNT)
+        initial_state = State(
+            budget=torch.as_tensor(budget, device=A.device, dtype=torch.int32),
+            u=u0,
+            v=v0,
+            g_u=torch.empty_like(u0),
+            g_v=torch.empty_like(v0),
+            A=A_scaled,
+            atol=torch.as_tensor(atol, device=A.device, dtype=A.dtype),
+            rtol=torch.as_tensor(rtol, device=A.device, dtype=A.dtype),
+        )
+        final_state = torch.while_loop(_cond_fn, _body_fn, (initial_state,))
 
-    _, u, v, _, _, _, _, _ = final_state
+    u = final_state.u
+    v = final_state.v
+    # Use the original A with gradient tracking, so that ∂σ/∂A = uvᵀ.
     sigma: Tensor = torch.einsum("ij, i, j ->", A, u, v)
 
     return sigma, u, v
@@ -149,24 +160,22 @@ def _singular_vectors_vjp(
 
 
 def _singular_triplet_impl(
-    A: Tensor, u0: Tensor, v0: Tensor, budget: int, atol: float, rtol: float, /
+    A: Tensor, u0: Tensor, v0: Tensor, maxiter: int, atol: float, rtol: float, /
 ) -> tuple[Tensor, Tensor, Tensor]:
     r"""Compute the dominant singular triplet via power iteration.
 
     Note:
         Warnings and errors that depend on the result are skipped in compiled code.
     """
-    # Normalize A, so that the tolerances do not depend on its magnitude.
-    scale = A.abs().max()
-    A = A / torch.where(scale == 0, 1.0, scale)
-    sigma, u, v = _spectral_norm_forward_impl(A, u0, v0, budget, atol, rtol)
-    sigma = scale * sigma
+    sigma, u, v = _power_iter(A, u0, v0, maxiter, atol, rtol)
 
-    if not torch.compiler.is_compiling() and scale != 0:
-        maxiter = budget * INNER_LOOP_COUNT
+    if not torch.compiler.is_compiling() and (scale := A.abs().max()) != 0:
+        # Report the number of iterations that `_power_iter` actually allows.
+        maxiter = max(1, maxiter // INNER_LOOP_COUNT) * INNER_LOOP_COUNT
         shape = list(A.shape)
         tols = (A.new_tensor(atol), A.new_tensor(rtol))
-        if _cond_fn(State(A.new_ones(()), u, v, u, v, A, *tols)):
+        # Check convergence on the normalized matrix, same as `_power_iter`.
+        if _cond_fn(State(A.new_ones(()), u, v, u, v, A / scale, *tols)):
             warnings.warn(
                 f"No convergence in {maxiter} iterations for input of shape {shape}",
                 stacklevel=2,
@@ -188,9 +197,9 @@ class _SingularTriplet(torch.autograd.Function):
     @staticmethod
     @torch.no_grad()
     def forward(
-        A: Tensor, u0: Tensor, v0: Tensor, budget: int, atol: float, rtol: float
+        A: Tensor, u0: Tensor, v0: Tensor, maxiter: int, atol: float, rtol: float
     ) -> tuple[Tensor, Tensor, Tensor]:
-        return _singular_triplet_impl(A, u0, v0, budget, atol, rtol)
+        return _singular_triplet_impl(A, u0, v0, maxiter, atol, rtol)
 
     @staticmethod
     def setup_context(ctx, inputs, output) -> None:
@@ -214,7 +223,7 @@ class _SingularTriplet(torch.autograd.Function):
 
 
 def _singular_triplet_meta(
-    A: Tensor, u0: Tensor, v0: Tensor, _budget: int, _atol: float, _rtol: float
+    A: Tensor, u0: Tensor, v0: Tensor, _maxiter: int, _atol: float, _rtol: float
 ) -> tuple[Tensor, Tensor, Tensor]:
     return A.new_empty(()), torch.empty_like(u0), torch.empty_like(v0)
 
@@ -271,8 +280,7 @@ def singular_triplet(
     )
     u = u / vector_norm(u, dim=-1, keepdims=True)
     v = v / vector_norm(v, dim=-1, keepdims=True)
-    budget = max(1, maxiter // INNER_LOOP_COUNT)
-    return _singular_triplet_dispatch(A, u, v, budget, atol, rtol)
+    return _singular_triplet_dispatch(A, u, v, maxiter, atol, rtol)
 
 
 def singular_triplet_native(
@@ -345,9 +353,8 @@ def spectral_norm(
     )
     u = u / vector_norm(u, dim=-1, keepdims=True)
     v = v / vector_norm(v, dim=-1, keepdims=True)
-    budget = max(1, maxiter // INNER_LOOP_COUNT)
-    _, u, v = _spectral_norm_forward_impl(A.detach(), u, v, budget, atol, rtol)
-    return torch.einsum("ij, i, j ->", A, u, v)
+    sigma, _, _ = _power_iter(A, u, v, maxiter, atol, rtol)
+    return sigma
 
 
 def spectral_norm_native(
