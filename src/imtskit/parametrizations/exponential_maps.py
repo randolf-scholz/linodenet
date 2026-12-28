@@ -32,7 +32,7 @@ from torch.linalg import vecdot, vector_norm
 from torch.nn.functional import normalize
 
 from imtskit.domains import MatrixDomains, VectorDomains
-from imtskit.special import matrix_log, matrix_sqrt
+from imtskit.special import matrix_log
 from signatures import signature
 
 
@@ -239,7 +239,7 @@ class PositiveDefiniteManifold(ManifoldBase):
 
     def _sqrt_and_inv_sqrt(self, x: Tensor, /) -> tuple[Tensor, Tensor]:
         x = self._ensure_positive_definite(x)
-        sqrt_x = matrix_sqrt(x).real.to(dtype=x.dtype)
+        sqrt_x = torch.linalg.matrix_sqrth(x).real.to(dtype=x.dtype)
         eye = torch.eye(x.shape[-1], dtype=x.dtype, device=x.device)
         eye = eye.expand(x.shape[:-2] + eye.shape).clone()
         inv_sqrt_x = torch.linalg.solve(sqrt_x, eye)

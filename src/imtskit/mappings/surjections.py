@@ -22,7 +22,7 @@ from torch.linalg import vecdot
 from torch.nn import functional as F
 
 from imtskit.domains import MatrixDomains, VectorDomains
-from imtskit.special import matrix_log, matrix_sqrt
+from imtskit.special import matrix_log
 from signatures import signature
 
 from .abstract import Surjection
@@ -61,7 +61,7 @@ class PositiveSemiDefinite(nn.Module, Surjection):
 
     @signature("(..., n, n) -> (..., n, n)")
     def right_inverse(self, y: Tensor, /) -> Tensor:
-        return matrix_sqrt(y).real.to(dtype=y.dtype)
+        return torch.linalg.matrix_sqrth(y).real.to(dtype=y.dtype)
 
 
 class PositiveDefinite(nn.Module, Surjection):

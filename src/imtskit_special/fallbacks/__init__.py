@@ -18,7 +18,6 @@ __all__ = [
     "hard_expand",
     "inverse_softplus",
     "matrix_log",
-    "matrix_sqrt",
     "mixture_to_gaussian",
     "mixture_to_gaussian_value_and_grad",
     "ndtri_exp",
@@ -42,7 +41,7 @@ from .gaussian_transport import (
 )
 from .hard_bend import hard_bend, hard_contract, hard_expand
 from .inverse_softplus import inverse_softplus
-from .matrix_functions import matrix_log, matrix_sqrt
+from .matrix_functions import matrix_log
 from .ndtri_exp import ndtri_exp, ndtri_exp_naive
 from .singular_triplet import (
     singular_triplet,

@@ -10,7 +10,6 @@ __all__ = [
     "fixpoint_solve",
     "inverse_softplus",
     "matrix_log",
-    "matrix_sqrt",
     "singular_triplet_native",
     "spectral_norm_native",
 ]
@@ -20,7 +19,6 @@ from .fallbacks import (
     fixpoint_solve,
     inverse_softplus,
     matrix_log,
-    matrix_sqrt,
     singular_triplet_native,
     spectral_norm_native,
 )
