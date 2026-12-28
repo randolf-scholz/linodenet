@@ -36,6 +36,8 @@ from imtskit_special.interfaces import (
 )
 from tests.testing import DEVICES, DTYPES, TestSuite
 
+from .fixtures import Inputs, Operator, TestOperatorRegistration
+
 BIMODAL_TO_GAUSSIAN: dict[str, BimodalToGaussian] = {
     "cpp": bimodal_to_gaussian_cpp,
     "py": bimodal_to_gaussian_py,
@@ -68,6 +70,89 @@ GAUSSIAN_TO_MIXTURE_VALUE_AND_GRAD = {
     "cpp": gaussian_to_mixture_value_and_grad_cpp,
     "py": gaussian_to_mixture_value_and_grad_py,
 }
+
+
+def _bimodal_inputs(device: str) -> tuple[Tensor, Tensor, Tensor]:
+    x = torch.linspace(-2.0, 2.0, steps=9, device=device, requires_grad=True)
+    mu = x.new_tensor(2.0, requires_grad=True)
+    sigma = x.new_tensor(1.0, requires_grad=True)
+    return x, mu, sigma
+
+
+def _mixture_inputs(device: str) -> tuple[Tensor, Tensor, Tensor, Tensor]:
+    x = torch.linspace(-2.0, 2.0, steps=7, device=device, requires_grad=True)
+    weights = x.new_tensor([0.2, 0.3, 0.5], requires_grad=True)
+    mus = x.new_tensor([-2.0, 0.0, 1.5], requires_grad=True)
+    sigmas = x.new_tensor([0.8, 1.0, 1.2], requires_grad=True)
+    return x, weights, mus, sigmas
+
+
+class TestRegistrationBimodalToGaussian(TestOperatorRegistration):
+    @pytest.fixture(
+        params=[
+            torch.ops.imtskit_special.bimodal_to_gaussian.default,
+            bimodal_to_gaussian_py,
+            torch.ops.imtskit_special.bimodal_to_gaussian_value_and_grad.default,
+            bimodal_to_gaussian_value_and_grad_py,
+        ],
+        ids=["cpp", "python", "value_and_grad-cpp", "value_and_grad-python"],
+    )
+    def op(self, request: pytest.FixtureRequest) -> Operator:
+        return request.param
+
+    def make_inputs(self, device: str) -> Inputs:
+        return _bimodal_inputs(device), {}
+
+
+class TestRegistrationGaussianToBimodal(TestOperatorRegistration):
+    @pytest.fixture(
+        params=[
+            torch.ops.imtskit_special.gaussian_to_bimodal.default,
+            gaussian_to_bimodal_py,
+            torch.ops.imtskit_special.gaussian_to_bimodal_value_and_grad.default,
+            gaussian_to_bimodal_value_and_grad_py,
+        ],
+        ids=["cpp", "python", "value_and_grad-cpp", "value_and_grad-python"],
+    )
+    def op(self, request: pytest.FixtureRequest) -> Operator:
+        return request.param
+
+    def make_inputs(self, device: str) -> Inputs:
+        return _bimodal_inputs(device), {"maxiter": 1}
+
+
+class TestRegistrationMixtureToGaussian(TestOperatorRegistration):
+    @pytest.fixture(
+        params=[
+            torch.ops.imtskit_special.mixture_to_gaussian.default,
+            mixture_to_gaussian_py,
+            torch.ops.imtskit_special.mixture_to_gaussian_value_and_grad.default,
+            mixture_to_gaussian_value_and_grad_py,
+        ],
+        ids=["cpp", "python", "value_and_grad-cpp", "value_and_grad-python"],
+    )
+    def op(self, request: pytest.FixtureRequest) -> Operator:
+        return request.param
+
+    def make_inputs(self, device: str) -> Inputs:
+        return _mixture_inputs(device), {}
+
+
+class TestRegistrationGaussianToMixture(TestOperatorRegistration):
+    @pytest.fixture(
+        params=[
+            torch.ops.imtskit_special.gaussian_to_mixture.default,
+            gaussian_to_mixture_py,
+            torch.ops.imtskit_special.gaussian_to_mixture_value_and_grad.default,
+            gaussian_to_mixture_value_and_grad_py,
+        ],
+        ids=["cpp", "python", "value_and_grad-cpp", "value_and_grad-python"],
+    )
+    def op(self, request: pytest.FixtureRequest) -> Operator:
+        return request.param
+
+    def make_inputs(self, device: str) -> Inputs:
+        return _mixture_inputs(device), {"maxiter": 1}
 
 
 class BimodalTest(TestSuite):

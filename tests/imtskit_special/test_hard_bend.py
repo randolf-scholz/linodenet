@@ -11,9 +11,25 @@ from torch import Tensor
 from imtskit_special.fallbacks.hard_bend import hard_bend, hard_contract, hard_expand
 from tests.testing import PROJECT, TestSuite
 
+from .fixtures import Inputs, Operator, TestOperatorRegistration
+
 RESULT_DIR = PROJECT.RESULTS_DIR[__file__]
 X_MIN, X_MAX = -8.0, 8.0
 Y_MIN, Y_MAX = -8.0, 8.0
+
+
+class TestRegistration(TestOperatorRegistration):
+    @pytest.fixture(
+        params=[torch.ops.imtskit_special.hard_bend.default, hard_bend],
+        ids=["cpp", "python"],
+    )
+    def op(self, request: pytest.FixtureRequest) -> Operator:
+        return request.param
+
+    def make_inputs(self, device: str) -> Inputs:
+        x = torch.linspace(-3.0, 3.0, steps=9, device=device, requires_grad=True)
+        params = tuple(x.new_tensor(p, requires_grad=True) for p in (2.0, 2.0, 1.0))
+        return (x, *params), {}
 
 
 @pytest.mark.parametrize(

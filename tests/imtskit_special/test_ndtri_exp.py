@@ -13,12 +13,27 @@ from imtskit_special.fallbacks import ndtri_exp as ndtri_exp_py
 from imtskit_special.fallbacks.ndtri_exp import LOWER_CUTOFF, UPPER_CUTOFF
 from tests.testing import DEVICES, DTYPES, TestSuite
 
+from .fixtures import Inputs, Operator, TestOperatorRegistration
+
 assert ndtri_exp_cpp is not None
 
 IMPLS = {
     "py": ndtri_exp_py,
     "cpp": ndtri_exp_cpp,
 }
+
+
+class TestRegistration(TestOperatorRegistration):
+    @pytest.fixture(
+        params=[torch.ops.imtskit_special.ndtri_exp.default, ndtri_exp_py],
+        ids=["cpp", "python"],
+    )
+    def op(self, request: pytest.FixtureRequest) -> Operator:
+        return request.param
+
+    def make_inputs(self, device: str) -> Inputs:
+        log_p = torch.tensor([-12.0, -1.0, -0.01], device=device, requires_grad=True)
+        return (log_p,), {}
 
 
 def _scipy_ndtri_exp(values: Tensor, /) -> Tensor:

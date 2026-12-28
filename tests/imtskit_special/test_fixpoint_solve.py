@@ -12,6 +12,25 @@ from imtskit_special.batched import make_vjp
 from imtskit_special.fallbacks import fixpoint_solve, fixpoint_solve_functional
 from tests.testing import DEVICES, TestSuite, pytest_xfail
 
+from .fixtures import Inputs, Operator, TestOperatorRegistration
+
+
+def _solve_linear(x0: Tensor, weight: Tensor, bias: Tensor) -> Tensor:
+    r"""Keep the callable static and expose the differentiable parameters to export."""
+    return fixpoint_solve(F.linear, x0, args=(weight, bias))
+
+
+class TestRegistration(TestOperatorRegistration):
+    @pytest.fixture
+    def op(self) -> Operator:
+        return _solve_linear
+
+    def make_inputs(self, device: str) -> Inputs:
+        x0 = torch.zeros(2, 2, device=device)
+        weight = x0.new_tensor([[0.5, 0.125], [0.0, 0.25]], requires_grad=True)
+        bias = x0.new_tensor([1.0, -0.5], requires_grad=True)
+        return (x0, weight, bias), {}
+
 
 class ShiftedHalfMap(nn.Module):
     r"""Simple affine contraction $f(x) = ½x + b$ with learnable bias."""
