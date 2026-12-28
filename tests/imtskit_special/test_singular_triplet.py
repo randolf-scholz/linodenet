@@ -1,4 +1,5 @@
 from collections.abc import Callable
+from functools import partial
 from typing import Any
 
 import numpy as np
@@ -7,6 +8,7 @@ import scipy
 import torch
 from numpy.random import default_rng
 from torch import Tensor, nn
+from torch._dynamo.compiled_autograd import _enable as enable_compiled_autograd
 
 import imtskit_special
 from imtskit_special import singular_triplet, singular_triplet_native
@@ -14,6 +16,114 @@ from imtskit_special.compiled import singular_triplet as singular_triplet_cpp
 from imtskit_special.fallbacks import singular_triplet as singular_triplet_py
 from tests.testing import DEVICES, SEEDS_5, TestSuite, timer
 from tests.testing.examples import ExampleWithKnownSVD
+
+
+class _SingularTriplet(nn.Module):
+    def forward(self, A: Tensor, u: Tensor, v: Tensor) -> tuple[Tensor, Tensor, Tensor]:
+        return singular_triplet_cpp(A, u0=u, v0=v)
+
+
+@pytest.mark.parametrize("device", DEVICES)
+class TestInfrastructure:
+    r"""Check registration, compiled differentiation and export of the C++ operator."""
+
+    @pytest.fixture
+    def inputs(self, device: str) -> tuple[Tensor, Tensor, Tensor]:
+        A = torch.tensor([[5.0, 0.0, 0.0], [0.0, 2.0, 0.0]], device=device)
+        return A, A.new_tensor([1.0, 0.0]), A.new_tensor([1.0, 0.0, 0.0])
+
+    def test_opcheck(self, inputs: tuple[Tensor, Tensor, Tensor]) -> None:
+        A, u, v = inputs
+        torch.library.opcheck(
+            torch.ops.imtskit_special.singular_triplet.default,
+            (A.requires_grad_(), u, v),
+        )
+
+    def test_gradcheck(self, device: str) -> None:
+        r"""Check all three Jacobians away from repeated singular values."""
+        A = torch.tensor(
+            [[3.0, 4.0, 1.0], [1.0, -1.0, 2.0]],
+            dtype=torch.float64,
+            device=device,
+            requires_grad=True,
+        )
+        fn = partial(
+            singular_triplet_cpp,
+            u0=A.new_ones(2),
+            v0=A.new_ones(3),
+            atol=1e-12,
+            rtol=1e-12,
+        )
+        torch.autograd.gradcheck(fn, (A,), nondet_tol=1e-12)
+
+    @pytest.mark.parametrize(
+        "outputs", ["σ", "u", "v", "σuv"], ids=["sigma", "u", "v", "all"]
+    )
+    def test_compiled_backward(
+        self, inputs: tuple[Tensor, Tensor, Tensor], outputs: str
+    ) -> None:
+        r"""Check individual and joint VJPs for singular values 5 and 2.
+
+        For a perturbation H, du₂ = (5H₂₁ + 2H₁₂)/21,
+        dv₂ = (2H₂₁ + 5H₁₂)/21 and dv₃ = H₁₃/5.
+        """
+        A, u, v = inputs
+        A.requires_grad_()
+        grads = (
+            A.new_tensor(2.0),
+            A.new_tensor([1.0, 21.0]),
+            A.new_tensor([1.0, 42.0, 5.0]),
+        )
+        expected = torch.zeros_like(A)
+        if "σ" in outputs:
+            expected[0, 0] = 2
+        if "u" in outputs:
+            expected += A.new_tensor([[0.0, 2.0, 0.0], [5.0, 0.0, 0.0]])
+        if "v" in outputs:
+            expected += A.new_tensor([[0.0, 10.0, 1.0], [4.0, 0.0, 0.0]])
+
+        model = _SingularTriplet()
+        compiled = torch.compile(model, fullgraph=True)
+        indices = ["σuv".index(name) for name in outputs]
+
+        def check(fn: Callable[..., tuple[Tensor, Tensor, Tensor]]) -> None:
+            A.grad = None
+            result = fn(A, u, v)
+            torch.autograd.backward(
+                [result[i] for i in indices], [grads[i] for i in indices]
+            )
+            torch.testing.assert_close(A.grad, expected)
+
+        check(model)
+        check(compiled)
+        with enable_compiled_autograd(torch.compile(fullgraph=True)):
+            check(model)
+            check(compiled)
+
+    @pytest.mark.parametrize("zero_vectors", [True, False])
+    def test_zero_matrix_backward(
+        self, inputs: tuple[Tensor, Tensor, Tensor], zero_vectors: bool
+    ) -> None:
+        r"""At zero, only the σ subgradient contributes, even with explicit vector gradients."""
+        A, u, v = inputs
+        A = torch.zeros_like(A, requires_grad=True)
+        compiled = torch.compile(_SingularTriplet(), fullgraph=True)
+        result = compiled(A, 2 * u, 3 * v)
+        torch.testing.assert_close(result, (A.new_tensor(0.0), u, v))
+        fill = torch.zeros_like if zero_vectors else torch.ones_like
+        torch.autograd.backward(result, (A.new_tensor(2.0), fill(u), fill(v)))
+        torch.testing.assert_close(A.grad, 2 * torch.outer(u, v))
+
+    @pytest.mark.parametrize("strict", [True, False])
+    def test_export(self, inputs: tuple[Tensor, Tensor, Tensor], strict: bool) -> None:
+        A, u, v = inputs
+        exported = torch.export.export(
+            _SingularTriplet(), inputs, strict=strict
+        ).module()
+        torch.testing.assert_close(exported(A, u, v), (A.new_tensor(5.0), u, v))
+        torch.testing.assert_close(
+            exported(torch.zeros_like(A), u, v), (A.new_tensor(0.0), u, v)
+        )
 
 
 def random_rank_one_matrix(m: int, n: int) -> np.ndarray:

@@ -6,6 +6,7 @@ from typing import Any
 import pytest
 import torch
 from torch import Tensor, nn
+from torch._dynamo.compiled_autograd import _enable as enable_compiled_autograd
 
 from imtskit_special import spectral_norm, spectral_norm_native
 from imtskit_special.compiled import spectral_norm as spectral_norm_cpp
@@ -20,68 +21,127 @@ from tests.testing import DEVICES, SEEDS_5, TestSuite, timer
 from tests.testing.examples import ExampleWithKnownSVD
 
 
-def test_compile_torch_while() -> None:
-    A = torch.randn(8, 4)
-    u = torch.randn(8)
-    v = torch.randn(4)
-    grad_u = A.mv(v)
-    grad_v = A.mT.mv(u)
+class _SpectralNorm(nn.Module):
+    def forward(self, A: Tensor, u: Tensor, v: Tensor) -> Tensor:
+        return spectral_norm_cpp(A, u0=u, v0=v)
 
-    maxiter = 10
-    atol = 1e-6
-    rtol = 1e-6
-    budget = torch.as_tensor(maxiter, device=A.device, dtype=torch.int32)
-    atol_t = torch.as_tensor(atol, device=A.device, dtype=A.dtype)
-    rtol_t = torch.as_tensor(rtol, device=A.device, dtype=A.dtype)
 
-    # test with plain python
-    state = State(budget, u, v, grad_u, grad_v, A, atol_t, rtol_t)
-    assert cond_fn(state)
-    while cond_fn(state):
-        state = body_fn(state)
-    assert not cond_fn(state)
+@pytest.mark.parametrize("device", DEVICES)
+class TestInfrastructure:
+    r"""Check the C++ operator's registration, autograd integration and export."""
 
-    # test with torch.compiled cond_fn, body_fn
-    compiled_body_fn = torch.compile(body_fn)
-    compiled_cond_fn = torch.compile(cond_fn)
-    state = State(budget, u, v, grad_u, grad_v, A, atol_t, rtol_t)
-    assert compiled_cond_fn(state)
-    while compiled_cond_fn(state):
-        state = compiled_body_fn(state)
-    assert not compiled_cond_fn(state)
+    @pytest.fixture
+    def inputs(self, device: str) -> tuple[Tensor, Tensor, Tensor]:
+        A = torch.tensor([[3.0, 4.0, 0.0], [0.0, 0.0, 1.0]], device=device)
+        return A, A.new_ones(2), A.new_ones(3)
 
-    # test with torch.while_loop
-    state = State(budget, u, v, grad_u, grad_v, A, atol_t, rtol_t)
-    assert cond_fn(state)
-    state = torch.while_loop(
-        cond_fn=cond_fn,
-        body_fn=body_fn,
-        carried_inputs=(state,),
-    )
-    assert not cond_fn(state)
-
-    @torch.compile
-    def loop_body(st: State) -> State:
-        return torch.while_loop(
-            cond_fn=cond_fn,
-            body_fn=body_fn,
-            carried_inputs=(st,),
+    def test_opcheck(self, inputs: tuple[Tensor, Tensor, Tensor]) -> None:
+        r"""Check registration with autograd enabled and deterministic warm starts."""
+        A, u, v = inputs
+        torch.library.opcheck(
+            torch.ops.imtskit_special.spectral_norm.default,
+            (A.requires_grad_(), u, v),
         )
 
-    state = State(budget, u, v, grad_u, grad_v, A, atol_t, rtol_t)
-    assert cond_fn(state)
-    state = loop_body(state)
-    assert not cond_fn(state)
+    def test_compiled_backward(self, inputs: tuple[Tensor, Tensor, Tensor]) -> None:
+        r"""Exercise both AOTAutograd and direct capture of the C++ autograd node."""
+        A, u, v = inputs
+        A.requires_grad_()
+        expected = A.new_tensor([[1.2, 1.6, 0.0], [0.0, 0.0, 0.0]])
+        model = _SpectralNorm()
+        compiled = torch.compile(model, fullgraph=True)
+        # PyTorch 2.16 CUDA Compiled Autograd fails even for (2 * A.sum()).backward().
+        grad = A.new_tensor(2.0)
+        compiled(A, u, v).backward(grad)
+        torch.testing.assert_close(A.grad, expected)
 
-    # check forward_impl
-    spectral_norm_impl(A, u, v, 10, atol, rtol)
-    compiled_impl = torch.compile(spectral_norm_impl)
-    compiled_impl(A, u, v, 10, atol, rtol)
+        with enable_compiled_autograd(torch.compile(fullgraph=True)):
+            A.grad = None
+            model(A, u, v).backward(grad)
+            torch.testing.assert_close(A.grad, expected)
 
-    # check the entire spectral norm implementation
-    spectral_norm_py(A, maxiter=10)
-    compiled_spectral_norm = torch.compile(spectral_norm_py)
-    compiled_spectral_norm(A, maxiter=10)
+            A.grad = None
+            compiled(A, u, v).backward(grad)
+            torch.testing.assert_close(A.grad, expected)
+
+    @pytest.mark.parametrize("strict", [True, False])
+    def test_export(self, inputs: tuple[Tensor, Tensor, Tensor], strict: bool) -> None:
+        r"""The exported operator must also handle the zero-matrix branch."""
+        A, u, v = inputs
+        exported = torch.export.export(
+            _SpectralNorm(), (A, u, v), strict=strict
+        ).module()
+        torch.testing.assert_close(exported(A, u, v), A.new_tensor(5.0))
+        torch.testing.assert_close(
+            exported(torch.zeros_like(A), u, v), A.new_tensor(0.0)
+        )
+
+
+class TestPythonFallback:
+    r"""Check compilation of the Python power iteration loop."""
+
+    def test_compile_torch_while(self) -> None:
+        A = torch.randn(8, 4)
+        u = torch.randn(8)
+        v = torch.randn(4)
+        grad_u = A.mv(v)
+        grad_v = A.mT.mv(u)
+
+        maxiter = 10
+        atol = 1e-6
+        rtol = 1e-6
+        budget = torch.as_tensor(maxiter, device=A.device, dtype=torch.int32)
+        atol_t = torch.as_tensor(atol, device=A.device, dtype=A.dtype)
+        rtol_t = torch.as_tensor(rtol, device=A.device, dtype=A.dtype)
+
+        # test with plain python
+        state = State(budget, u, v, grad_u, grad_v, A, atol_t, rtol_t)
+        assert cond_fn(state)
+        while cond_fn(state):
+            state = body_fn(state)
+        assert not cond_fn(state)
+
+        # test with torch.compiled cond_fn, body_fn
+        compiled_body_fn = torch.compile(body_fn)
+        compiled_cond_fn = torch.compile(cond_fn)
+        state = State(budget, u, v, grad_u, grad_v, A, atol_t, rtol_t)
+        assert compiled_cond_fn(state)
+        while compiled_cond_fn(state):
+            state = compiled_body_fn(state)
+        assert not compiled_cond_fn(state)
+
+        # test with torch.while_loop
+        state = State(budget, u, v, grad_u, grad_v, A, atol_t, rtol_t)
+        assert cond_fn(state)
+        state = torch.while_loop(
+            cond_fn=cond_fn,
+            body_fn=body_fn,
+            carried_inputs=(state,),
+        )
+        assert not cond_fn(state)
+
+        @torch.compile
+        def loop_body(st: State) -> State:
+            return torch.while_loop(
+                cond_fn=cond_fn,
+                body_fn=body_fn,
+                carried_inputs=(st,),
+            )
+
+        state = State(budget, u, v, grad_u, grad_v, A, atol_t, rtol_t)
+        assert cond_fn(state)
+        state = loop_body(state)
+        assert not cond_fn(state)
+
+        # check forward_impl
+        spectral_norm_impl(A, u, v, 10, atol, rtol)
+        compiled_impl = torch.compile(spectral_norm_impl)
+        compiled_impl(A, u, v, 10, atol, rtol)
+
+        # check the entire spectral norm implementation
+        spectral_norm_py(A, maxiter=10)
+        compiled_spectral_norm = torch.compile(spectral_norm_py)
+        compiled_spectral_norm(A, maxiter=10)
 
 
 def inner(x: Tensor, y: Tensor) -> Tensor:
@@ -161,7 +221,9 @@ SHAPES: list[tuple[int, int]] = [
 ]
 
 
-class TestBasic:
+class TestNativeComparison:
+    r"""Compare values and gradients with the native PyTorch implementation."""
+
     SHAPES = [
         # m > n
         (8, 4),
@@ -256,6 +318,8 @@ class TestBasic:
 @pytest.mark.parametrize("device", DEVICES)
 @pytest.mark.parametrize("method", SPECTRAL_NORM_IMPLS)
 class TestCorrectness(TestSuite):
+    r"""Check each implementation against matrices with known singular values and vectors."""
+
     SPECTRAL_NORMS = SPECTRAL_NORM_IMPLS
     SHAPES = SHAPES
     ATOL = 1e-3
