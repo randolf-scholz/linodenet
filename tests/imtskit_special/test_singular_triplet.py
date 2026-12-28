@@ -14,8 +14,14 @@ from torch import Tensor, nn
 
 import imtskit_special
 from imtskit_special import singular_triplet, singular_triplet_native
-from imtskit_special.compiled import singular_triplet as singular_triplet_cpp
-from imtskit_special.fallbacks import singular_triplet as singular_triplet_py
+from imtskit_special.compiled import (
+    singular_triplet as singular_triplet_cpp,
+    spectral_norm as spectral_norm_cpp,
+)
+from imtskit_special.fallbacks import (
+    singular_triplet as singular_triplet_py,
+    spectral_norm as spectral_norm_py,
+)
 from tests.testing import DEVICES, SEEDS_5, TestSuite, timer
 from tests.testing.examples import ExampleWithKnownSVD
 
@@ -171,6 +177,14 @@ _A = torch.tensor([[3.0, 4.0, 0.0], [0.0, 0.0, 1.0]])
 
 
 @pytest.mark.parametrize(
+    "impls",
+    [
+        (singular_triplet_cpp, singular_triplet_py),
+        (spectral_norm_cpp, spectral_norm_py),
+    ],
+    ids=["singular_triplet", "spectral_norm"],
+)
+@pytest.mark.parametrize(
     ("A", "kwargs", "error"),
     [
         pytest.param(_A[None], {}, TypeError, id="ndim"),
@@ -198,7 +212,10 @@ _A = torch.tensor([[3.0, 4.0, 0.0], [0.0, 0.0, 1.0]])
     ],
 )
 def test_same_errors_and_warnings(
-    A: Tensor, kwargs: dict[str, Any], error: type[Exception] | None
+    impls: tuple[Callable[..., Any], Callable[..., Any]],
+    A: Tensor,
+    kwargs: dict[str, Any],
+    error: type[Exception] | None,
 ) -> None:
     r"""The C++ and Python versions must emit identical errors and warnings."""
     options: dict[str, Any] = {
@@ -207,7 +224,7 @@ def test_same_errors_and_warnings(
         **kwargs,
     }
     messages = []
-    for impl in (singular_triplet_cpp, singular_triplet_py):
+    for impl in impls:
         with warnings.catch_warnings(record=True) as record:
             warnings.simplefilter("always")
             with pytest.raises(error) if error is not None else nullcontext() as exc:
