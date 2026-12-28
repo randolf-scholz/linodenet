@@ -1,4 +1,7 @@
+import math
+import warnings
 from collections.abc import Callable
+from contextlib import nullcontext
 from functools import partial
 from typing import Any
 
@@ -8,7 +11,6 @@ import scipy
 import torch
 from numpy.random import default_rng
 from torch import Tensor, nn
-from torch._dynamo.exc import UserError
 
 import imtskit_special
 from imtskit_special import singular_triplet, singular_triplet_native
@@ -38,7 +40,6 @@ class TestRegistration(TestOperatorRegistration):
         ids=["cpp", "python"],
     )
     def op(self, request: pytest.FixtureRequest) -> Operator:
-        self.is_cpp = request.param is not singular_triplet_py
         return request.param
 
     def make_inputs(self, device: str) -> Inputs:
@@ -109,14 +110,7 @@ class TestRegistration(TestOperatorRegistration):
         For a perturbation H, du₂ = (5H₂₁ + 2H₁₂)/21,
         dv₂ = (2H₂₁ + 5H₁₂)/21 and dv₃ = H₁₃/5.
         """
-        try:
-            super().test_compiled_backward(model, inputs)
-        except UserError as exc:
-            if self.is_cpp or "g_u.any().item()" not in str(exc):
-                raise
-            pytest.xfail(
-                "The Python backward branches on the vector gradients via item()."
-            )
+        super().test_compiled_backward(model, inputs)
         (A,), _ = inputs
         expected = torch.zeros_like(A)
         if "σ" in self.selected:
@@ -142,6 +136,88 @@ class TestRegistration(TestOperatorRegistration):
         fill = torch.zeros_like if zero_vectors else torch.ones_like
         torch.autograd.backward(result, (A.new_tensor(2.0), fill(u), fill(v)))
         torch.testing.assert_close(A.grad, 2 * torch.outer(u, v))
+
+
+@pytest.mark.filterwarnings("ignore:No convergence")
+@pytest.mark.parametrize("impl", [singular_triplet_cpp, singular_triplet_py])
+@pytest.mark.parametrize(
+    ("maxiter", "iterations"), [(1, 8), (8, 8), (15, 8), (16, 16), (17, 16)]
+)
+def test_maxiter_counts_iterations(
+    impl: Callable[..., tuple[Tensor, Tensor, Tensor]], maxiter: int, iterations: int
+) -> None:
+    r"""`maxiter` counts power iterations, rounded down to a multiple of 8, but at least 8."""
+    A = torch.tensor([[1.0, 0.0], [0.0, 0.99]], dtype=torch.float64)
+    x = A.new_ones(2)
+    # Starting from v=[1, 1], k iterations yield u ∝ [1, 0.99²ᵏ⁻¹] and v ∝ [1, 0.99²ᵏ].
+    u = A.new_tensor([1.0, 0.99 ** (2 * iterations - 1)])
+    v = A.new_tensor([1.0, 0.99 ** (2 * iterations)])
+    u, v = u / u.norm(), v / v.norm()
+    actual = impl(A, u0=x, v0=x, maxiter=maxiter, atol=1e-12, rtol=1e-12)
+    torch.testing.assert_close(actual, (u.dot(A.mv(v)), u, v), atol=1e-12, rtol=0)
+
+
+@pytest.mark.parametrize("impl", [singular_triplet_cpp, singular_triplet_py])
+@pytest.mark.parametrize("maxiter", [0, -1])
+def test_nonpositive_maxiter_raises(
+    impl: Callable[..., tuple[Tensor, Tensor, Tensor]], maxiter: int
+) -> None:
+    r"""Without any iterations, the result would depend on the starting vectors."""
+    with pytest.raises(ValueError, match="maxiter must be a positive"):
+        impl(torch.eye(2), maxiter=maxiter)
+
+
+_A = torch.tensor([[3.0, 4.0, 0.0], [0.0, 0.0, 1.0]])
+
+
+@pytest.mark.parametrize(
+    ("A", "kwargs", "error"),
+    [
+        pytest.param(_A[None], {}, TypeError, id="ndim"),
+        pytest.param(_A.long(), {}, TypeError, id="integer"),
+        pytest.param(_A, {"u0": torch.ones(3)}, TypeError, id="u0-shape"),
+        pytest.param(_A, {"u0": torch.ones(2).double()}, TypeError, id="u0-dtype"),
+        pytest.param(_A, {"v0": torch.ones(2)}, TypeError, id="v0-shape"),
+        pytest.param(_A, {"v0": torch.ones(3).double()}, TypeError, id="v0-dtype"),
+        pytest.param(_A, {"maxiter": 0}, ValueError, id="maxiter"),
+        pytest.param(_A, {"atol": 0.0}, ValueError, id="atol"),
+        pytest.param(_A, {"rtol": -1.0}, ValueError, id="rtol"),
+        pytest.param(_A * math.nan, {"maxiter": 20}, RuntimeError, id="nan"),
+        pytest.param(_A * math.inf, {"maxiter": 20}, RuntimeError, id="inf"),
+        pytest.param(
+            torch.diag(torch.tensor([1.0, 0.9999])), {"maxiter": 20}, None, id="slow"
+        ),
+        pytest.param(
+            torch.diag(torch.tensor([1e-8, 0.9999e-8])),
+            {"maxiter": 20},
+            None,
+            id="slow-tiny",
+        ),
+        pytest.param(_A, {}, None, id="converged"),
+        pytest.param(_A * 0, {}, None, id="zero"),
+    ],
+)
+def test_same_errors_and_warnings(
+    A: Tensor, kwargs: dict[str, Any], error: type[Exception] | None
+) -> None:
+    r"""The C++ and Python versions must emit identical errors and warnings."""
+    options: dict[str, Any] = {
+        "u0": A.new_ones(A.shape[0]),
+        "v0": A.new_ones(A.shape[-1]),
+        **kwargs,
+    }
+    messages = []
+    for impl in (singular_triplet_cpp, singular_triplet_py):
+        with warnings.catch_warnings(record=True) as record:
+            warnings.simplefilter("always")
+            with pytest.raises(error) if error is not None else nullcontext() as exc:
+                impl(A, **options)
+        # C++ warnings additionally mention the source location.
+        messages.append((
+            None if exc is None else str(exc.value),
+            [str(w.message).partition(" (Triggered internally")[0] for w in record],
+        ))
+    assert messages[0] == messages[1]
 
 
 def random_rank_one_matrix(m: int, n: int) -> np.ndarray:

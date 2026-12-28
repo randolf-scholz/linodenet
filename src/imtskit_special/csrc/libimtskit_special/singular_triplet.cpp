@@ -3,6 +3,7 @@
 #include <ATen/ATen.h>
 #include <ATen/core/LegacyTypeDispatch.h>
 #include <algorithm> // std::max
+#include <cmath>     // std::isfinite, std::isnan
 #include <vector>
 #include <tuple>
 #include <optional>
@@ -15,8 +16,6 @@ using torch::optional;
 using torch::Tensor;
 using torch::cat;
 using torch::outer;
-using torch::eye;
-using torch::linalg_lstsq;
 using torch::autograd::variable_list;
 using torch::autograd::AutogradContext;
 using torch::autograd::Function;
@@ -200,6 +199,32 @@ namespace imtskit_special {
 namespace {
     using Triplet = std::tuple<Tensor, Tensor, Tensor>;
 
+    // Keep these checks and messages in sync with the Python fallback.
+    void check_singular_triplet_args(
+        const Tensor &A,
+        const optional<Tensor> &u0,
+        const optional<Tensor> &v0,
+        const int64_t maxiter,
+        const double atol,
+        const double rtol
+    ) {
+        TORCH_CHECK_TYPE(A.dim() == 2, "Input must be a 2D matrix.");
+        TORCH_CHECK_TYPE(A.is_floating_point(), "Input must be a floating point tensor.");
+        const auto M = A.sym_size(0);
+        const auto N = A.sym_size(1);
+        if (u0.has_value()) {
+            TORCH_CHECK_TYPE(u0->dim() == 1 && u0->sym_size(0) == M, "u0 must have shape (M,).");
+            TORCH_CHECK_TYPE(u0.value().dtype() == A.dtype(), "u0 must have the same dtype as A.");
+        }
+        if (v0.has_value()) {
+            TORCH_CHECK_TYPE(v0->dim() == 1 && v0->sym_size(0) == N, "v0 must have shape (N,).");
+            TORCH_CHECK_TYPE(v0.value().dtype() == A.dtype(), "v0 must have the same dtype as A.");
+        }
+        TORCH_CHECK_VALUE(maxiter > 0, "maxiter must be a positive integer, got maxiter=", maxiter);
+        TORCH_CHECK_VALUE(atol > 0.0, "atol must be a positive number.");
+        TORCH_CHECK_VALUE(rtol > 0.0, "rtol must be a positive number.");
+    }
+
     // Numerical kernel: `maxiter` is rounded down to a multiple of INLINE_LOOP_COUNT.
     auto singular_triplet_impl(
         const Tensor &A_in,
@@ -209,7 +234,7 @@ namespace {
         const double atol,
         const double rtol
     ) -> Triplet {
-        TORCH_CHECK_VALUE(maxiter > 0, "maxiter must be a positive integer.");
+        check_singular_triplet_args(A_in, u0, v0, maxiter, atol, rtol);
 
         // Number of power iterations between two convergence checks.
         // TODO: fine tune this parameter.
@@ -280,9 +305,11 @@ namespace {
         const Tensor sigma = scale * A.mv(v).dot(u);
 
         // check for NaNs, infinities and non-positive values
+        const auto value = sigma.item<double>();
         TORCH_CHECK(
-            (sigma.isfinite() & (sigma > 0)).all().item<bool>(),
-            "Computation resulted in invalid singular value σ=", sigma,
+            std::isfinite(value) && value > 0,
+            "Computation resulted in invalid singular value σ=",
+            std::isnan(value) ? "nan" : c10::str(value), // the sign of NaN is arbitrary
             " for input of shape ", A.sizes(), ". ",
             "Try increasing the number of iterations or the tolerance. ",
             "Currently maxiter=", budget * INLINE_LOOP_COUNT, ", atol=", atol, ", rtol=", rtol, "."
@@ -291,52 +318,40 @@ namespace {
         return {sigma, u, v};
     }
 
-    // The vector VJP needs a least-squares solve with data-dependent intermediate shapes.
-    // No public operator computes it, so it is registered privately to keep it opaque to tracing.
-    auto singular_triplet_backward(
-        const Tensor &A_in, const Tensor &sigma_in, const Tensor &u,
+    /** @brief Compute the VJP of the singular vectors with respect to A.
+     *
+     * Solves the linear system
+     *
+     *     [ σ(𝕀ₘ + uuᵀ) | -A          ] ⋅ [p] = [ϕ]
+     *     [ -Aᵀ         | σ(𝕀ₙ + vvᵀ) ]   [q]   [ψ]
+     *
+     * The rank one terms make it regular if σ is a simple singular value. They only
+     * affect the components of p along u and q along v, which are projected out.
+     *
+     * @note For repeated largest singular values the derivative does not exist, and the
+     *     result may be non-finite. At A = 0 the derivative is defined as zero.
+     * @note Uses symbolic sizes and no host sync, so that it can be traced.
+     */
+    auto singular_vectors_vjp(
+        const Tensor &A, const Tensor &sigma_in, const Tensor &u,
         const Tensor &v, const Tensor &phi, const Tensor &psi
     ) -> Tensor {
-        // At A = 0 the vectors are normalized warm starts. Use a full-rank
-        // surrogate system with zero RHS to give them zero VJP without a host sync.
-        const Tensor scale = A_in.abs().max();
-        const Tensor is_zero = scale == 0;
-        const Tensor safe_scale = torch::where(is_zero, 1.0, scale);
-        const Tensor A = A_in / safe_scale;
-        const Tensor sigma = torch::where(is_zero, 1.0, sigma_in / safe_scale);
-        const Tensor zero_u = torch::zeros_like(u);
-        const Tensor zero_v = torch::zeros_like(v);
-        const int64_t M = A.size(0);
-        const int64_t N = A.size(1);
-        const auto OPTIONS = A.options();
-
-        // construct the K matrix
-        // [ σ𝕀ₘ | -A  | u | 0 ] ⋅ [p, q, μ, ν] = [ϕ]
-        // [ -Aᵀ | σ𝕀ₙ | 0 | v ]                  [ψ]
-        const Tensor K = cat({
-            cat({sigma * eye(M, OPTIONS), -A, u.unsqueeze(-1), zero_u.unsqueeze(-1)}, 1),
-            cat({-A.t(), sigma * eye(N, OPTIONS), zero_v.unsqueeze(-1), v.unsqueeze(-1)}, 1)
-        }, 0);
+        const auto M = A.sym_size(0);
+        const auto N = A.sym_size(1);
+        const Tensor is_zero = sigma_in == 0;
+        const Tensor sigma = torch::where(is_zero, 1.0, sigma_in);
+        const Tensor K_u = sigma * (at::eye_symint(M, A.options()) + outer(u, u));
+        const Tensor K_v = sigma * (at::eye_symint(N, A.options()) + outer(v, v));
+        const Tensor K = cat({cat({K_u, -A}, 1), cat({-A.mT(), K_v}, 1)}, 0);
         const Tensor c = torch::where(is_zero, 0.0, cat({phi, psi}, 0));
 
-        // solve the underdetermined system
-        const Tensor x = std::get<0>(linalg_lstsq(K, c, std::nullopt, std::nullopt));
+        const Tensor x = std::get<0>(at::linalg_solve_ex(K, c));
+        const Tensor p = x.slice_symint(0, 0, M);
+        const Tensor q = x.slice_symint(0, M);
 
-        // extract the solution, reverse pre-conditioning
-        const Tensor p = x.slice(0, 0, M) / safe_scale;
-        const Tensor q = x.slice(0, M, M + N) / safe_scale;
-
-        // compute the VJP
         const Tensor g_u = outer(p - at::linalg_vecdot(u, p) * u, v);
         const Tensor g_v = outer(u, q - at::linalg_vecdot(v, q) * v);
         return g_u + g_v;
-    }
-
-    auto singular_triplet_backward_meta(
-        const Tensor &A, const Tensor &, const Tensor &,
-        const Tensor &, const Tensor &, const Tensor &
-    ) -> Tensor {
-        return A.new_empty_symint(A.sym_sizes());
     }
 
     // Redispatch below Autograd to keep the data-dependent stopping criteria opaque to tracing.
@@ -380,28 +395,22 @@ namespace {
          * Φᵀ(∂u/∂A) = (𝕀ₘ-uuᵀ)Φ'vᵀ
          * Ψᵀ(∂v/∂A) = uΨ'(𝕀ₙ-vvᵀ)
          *
-         * Here, p and q are obtained from the augmented linear system
-         * K ⋅ [p,q,μ,ν] = [Φ, Ψ]
-         * K = [ σ𝕀ₘ, -A  , u, 0 ]
-         *     [ -Aᵀ , σ𝕀ₙ, 0, v ]
+         * Here, Φ' and Ψ' are the solutions p and q of the linear system in singular_vectors_vjp.
          */
         static auto backward(
             const AutogradContext *ctx,
             const variable_list &grad_output
         ) -> variable_list {
-            static const auto op = c10::Dispatcher::singleton()
-                .findSchemaOrThrow("imtskit_special::_singular_triplet_backward", "")
-                .typed<decltype(singular_triplet_backward)>();
             const auto saved = ctx->get_saved_variables();
             const auto &u = saved[1];
             const auto &v = saved[2];
             const auto &phi = grad_output[1];
             const auto &psi = grad_output[2];
 
-            // For a loss depending only on σ, the VJP is entirely traceable.
+            // For a loss depending only on σ, skip the linear solve.
             Tensor grad;
             if (phi.defined() || psi.defined()) {
-                grad = op.call(
+                grad = singular_vectors_vjp(
                     saved[3], saved[0], u, v,
                     phi.defined() ? phi : torch::zeros_like(u),
                     psi.defined() ? psi : torch::zeros_like(v)
@@ -415,35 +424,21 @@ namespace {
         }
     };
 
-auto singular_triplet_meta(
-    const Tensor &A,
-    const optional<Tensor> &u0,
-    const optional<Tensor> &v0,
-    const int64_t maxiter,
-    const double atol,
-    const double rtol
-) -> std::tuple<Tensor, Tensor, Tensor> {
-    TORCH_CHECK_TYPE(A.dim() == 2, "Input must be a 2D matrix.");
-    TORCH_CHECK_TYPE(A.is_floating_point(), "Input must be a floating point tensor.");
-    const auto M = A.sym_size(0);
-    const auto N = A.sym_size(1);
-    if (u0.has_value()) {
-        TORCH_CHECK_TYPE(u0->dim() == 1 && u0->sym_size(0) == M, "u0 must have shape (M,).");
-        TORCH_CHECK_TYPE(u0.value().dtype() == A.dtype(), "u0 must have the same dtype as A.");
+    auto singular_triplet_meta(
+        const Tensor &A,
+        const optional<Tensor> &u0,
+        const optional<Tensor> &v0,
+        const int64_t maxiter,
+        const double atol,
+        const double rtol
+    ) -> std::tuple<Tensor, Tensor, Tensor> {
+        check_singular_triplet_args(A, u0, v0, maxiter, atol, rtol);
+        return {
+            A.new_empty({}),                     // sigma
+            A.new_empty_symint({A.sym_size(0)}), // u
+            A.new_empty_symint({A.sym_size(1)})  // v
+        };
     }
-    if (v0.has_value()) {
-        TORCH_CHECK_TYPE(v0->dim() == 1 && v0->sym_size(0) == N, "v0 must have shape (N,).");
-        TORCH_CHECK_TYPE(v0.value().dtype() == A.dtype(), "v0 must have the same dtype as A.");
-    }
-    TORCH_CHECK_VALUE(maxiter > 0, "maxiter must be a positive integer.");
-    TORCH_CHECK_VALUE(atol > 0.0, "atol must be a positive number.");
-    TORCH_CHECK_VALUE(rtol > 0.0, "rtol must be a positive number.");
-    return {
-        A.new_empty({}),         // sigma
-        A.new_empty_symint({M}), // u
-        A.new_empty_symint({N})  // v
-    };
-}
 } // namespace
 
 auto singular_triplet(
@@ -454,6 +449,7 @@ auto singular_triplet(
     const double atol,
     const double rtol
 ) -> std::tuple<Tensor, Tensor, Tensor> {
+    check_singular_triplet_args(A, u0, v0, maxiter, atol, rtol);
     // Sample outside the opaque kernel, so that tracing records the random number generation.
     const Tensor u = u0.has_value() ? u0->detach() : torch::randn({A.size(0)}, A.options());
     const Tensor v = v0.has_value() ? v0->detach() : torch::randn({A.size(1)}, A.options());
@@ -462,8 +458,6 @@ auto singular_triplet(
 }
 
 TORCH_LIBRARY_FRAGMENT(imtskit_special, m) {
-    m.def("_singular_triplet_backward(Tensor A, Tensor sigma, Tensor u, Tensor v,"
-          " Tensor phi, Tensor psi) -> Tensor");
     m.def(
         "singular_triplet("
         "Tensor A,"
@@ -477,7 +471,6 @@ TORCH_LIBRARY_FRAGMENT(imtskit_special, m) {
 }
 
 TORCH_LIBRARY_IMPL(imtskit_special, CompositeExplicitAutograd, m) {
-    m.impl("_singular_triplet_backward", &singular_triplet_backward);
     m.impl("singular_triplet", &singular_triplet_impl);
 }
 
@@ -486,7 +479,6 @@ TORCH_LIBRARY_IMPL(imtskit_special, Autograd, m) {
 }
 
 TORCH_LIBRARY_IMPL(imtskit_special, Meta, m) {
-    m.impl("_singular_triplet_backward", &singular_triplet_backward_meta);
     m.impl("singular_triplet", &singular_triplet_meta);
 }
 } // namespace imtskit_special
