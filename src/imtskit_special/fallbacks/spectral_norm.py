@@ -138,8 +138,17 @@ def _spectral_norm_forward_impl(
     return sigma, u, v
 
 
-class _SpectralNormImpl(torch.autograd.Function):
-    r"""Compute the spectral norm by power iteration and differentiate it.
+def spectral_norm(
+    A: Tensor,
+    /,
+    *,
+    u0: Tensor | None = None,
+    v0: Tensor | None = None,
+    maxiter: int | None = None,
+    atol: float = 1e-6,
+    rtol: float = 1e-6,
+) -> Tensor:
+    r"""Compute the spectral norm of a matrix by power iteration.
 
     The spectral norm $‖A‖₂ ≔ \sup_{x ≠ 0} ‖Ax‖₂ / ‖x‖₂$ is equal to
     $σₘₐₓ(A) = √(λₘₐₓ(AᵀA))$, the largest singular value of $A$.
@@ -151,55 +160,18 @@ class _SpectralNormImpl(torch.autograd.Function):
     where $u$ and $v$ are the corresponding unit left and right singular vectors.
     At repeated largest singular values, this gradient is not unique.
 
+    Note:
+        The iteration runs without gradient tracking. Differentiating $σ = uᵀAv$ with
+        $u$ and $v$ held constant yields exactly $uvᵀ$, so no custom backward is needed.
+        This matters for `torch.export`, which inlines the forward pass of a
+        `torch.autograd.Function` and discards its custom backward.
+
     References:
         - Spectral Normalization for Generative Adversarial Networks
           Takeru Miyato, Toshiki Kataoka, Masanori Koyama, and Yuichi Yoshida.
           International Conference on Learning Representations, 2018.
           <https://openreview.net/forum?id=B1QRgziT->
     """
-
-    @staticmethod
-    @torch.no_grad()
-    def forward(
-        ctx,
-        A: Tensor,
-        u0: Tensor,
-        v0: Tensor,
-        maxiter: int,
-        atol: float,
-        rtol: float,
-        /,
-    ) -> Tensor:
-        sigma, u, v = _spectral_norm_forward_impl(A, u0, v0, maxiter, atol, rtol)
-        ctx.save_for_backward(u, v)
-        return sigma
-
-    @staticmethod
-    def backward(
-        ctx, *grad_outputs: Tensor
-    ) -> tuple[Tensor, Tensor, Tensor, None, None, None]:
-        u, v = ctx.saved_tensors
-        return (
-            grad_outputs[0] * torch.outer(u, v),
-            torch.zeros_like(u),
-            torch.zeros_like(v),
-            None,
-            None,
-            None,
-        )
-
-
-def spectral_norm(
-    A: Tensor,
-    /,
-    *,
-    u0: Tensor | None = None,
-    v0: Tensor | None = None,
-    maxiter: int | None = None,
-    atol: float = 1e-6,
-    rtol: float = 1e-6,
-) -> Tensor:
-    r"""Compute the spectral norm of a matrix."""
     maxiter = DEFAULT_SPECTRAL_NORM_MAXITER[A.dtype] if maxiter is None else maxiter
     u = (
         u0.detach().clone()
@@ -213,7 +185,8 @@ def spectral_norm(
     )
     u = u / vector_norm(u, dim=-1, keepdims=True)
     v = v / vector_norm(v, dim=-1, keepdims=True)
-    return _SpectralNormImpl.apply(A, u, v, maxiter, atol, rtol)
+    _, u, v = _spectral_norm_forward_impl(A.detach(), u, v, maxiter, atol, rtol)
+    return torch.einsum("ij, i, j ->", A, u, v)
 
 
 def spectral_norm_native(
