@@ -17,7 +17,8 @@ __all__ = [
     "mixture_to_gaussian_value_and_grad",
 ]
 
-from typing import Final
+from collections.abc import Callable
+from typing import Any, Final
 
 import torch
 from torch import Tensor
@@ -45,7 +46,7 @@ def _bimodal_value_and_stats(
     return y.clamp(z_minus, z_plus), z_plus, z_minus
 
 
-def _bimodal_to_gaussian_value_and_grad(
+def _bimodal_to_gaussian_value_and_grad_impl(
     x: Tensor, mu: Tensor, sigma: Tensor, /
 ) -> tuple[Tensor, Tensor]:
     r"""Evaluate the bimodal transport and its $x$-derivative in one pass."""
@@ -173,7 +174,7 @@ def _gaussian_to_bimodal_guess(x: Tensor, mu: Tensor, sigma: Tensor, /) -> Tenso
     return hard_bend(x, λ, mu, 1 / sigma)
 
 
-def _gaussian_to_bimodal_value_and_grad(
+def _gaussian_to_bimodal_value_and_grad_impl(
     y: Tensor, mu: Tensor, sigma: Tensor, maxiter: int, /
 ) -> tuple[Tensor, Tensor]:
     r"""Solve the inverse bimodal transport by safeguarded Newton iteration."""
@@ -182,7 +183,7 @@ def _gaussian_to_bimodal_value_and_grad(
     upper = sigma * y + m
     x = _gaussian_to_bimodal_guess(y, mu, sigma)
     x = x.clamp(lower, upper)  # unnecessary.
-    fx, d_fx = _bimodal_to_gaussian_value_and_grad(x, mu, sigma)
+    fx, d_fx = _bimodal_to_gaussian_value_and_grad_impl(x, mu, sigma)
     r = fx - y
 
     for _ in range(maxiter):  # consider adding tol / using torch.while_loop.
@@ -195,7 +196,7 @@ def _gaussian_to_bimodal_value_and_grad(
             x_newton,
             x_bisect,
         ).clamp(lower, upper)
-        fx, d_fx = _bimodal_to_gaussian_value_and_grad(x, mu, sigma)
+        fx, d_fx = _bimodal_to_gaussian_value_and_grad_impl(x, mu, sigma)
         r = fx - y
 
     return x, d_fx.reciprocal()
@@ -216,7 +217,7 @@ def _mixture_value_and_stats(
     return y.clamp(z.amin(dim=-1), z.amax(dim=-1)), z, log_w
 
 
-def _mixture_to_gaussian_value_and_grad(
+def _mixture_to_gaussian_value_and_grad_impl(
     x: Tensor, weights: Tensor, mus: Tensor, sigmas: Tensor, /
 ) -> tuple[Tensor, Tensor]:
     r"""Evaluate the mixture transport and its $x$-derivative in one pass."""
@@ -334,7 +335,7 @@ def _mixture_to_gaussian_derivatives2(
     return d_x, d_weights, d_mus, d_sigmas, d2_x, d2_weights, d2_mus, d2_sigmas
 
 
-def _gaussian_to_mixture_value_and_grad(
+def _gaussian_to_mixture_value_and_grad_impl(
     y: Tensor, weights: Tensor, mus: Tensor, sigmas: Tensor, maxiter: int, /
 ) -> tuple[Tensor, Tensor]:
     r"""Solve the inverse mixture transport by safeguarded Newton iteration."""
@@ -348,7 +349,7 @@ def _gaussian_to_mixture_value_and_grad(
     upper = lines.amax(dim=-1)
     x = vecdot(weights, lines, dim=-1)
     x = x.clamp(lower, upper)
-    y_star, d_fx = _mixture_to_gaussian_value_and_grad(x, weights, mus, sigmas)
+    y_star, d_fx = _mixture_to_gaussian_value_and_grad_impl(x, weights, mus, sigmas)
     r = y_star - y
 
     for _ in range(maxiter):
@@ -361,10 +362,36 @@ def _gaussian_to_mixture_value_and_grad(
             x_newton,
             x_bisect,
         ).clamp(lower, upper)
-        y_star, d_fx = _mixture_to_gaussian_value_and_grad(x, weights, mus, sigmas)
+        y_star, d_fx = _mixture_to_gaussian_value_and_grad_impl(x, weights, mus, sigmas)
         r = y_star - y
 
     return x, d_fx.reciprocal()
+
+
+def _bimodal_to_gaussian_impl(x: Tensor, mu: Tensor, sigma: Tensor, /) -> Tensor:
+    r"""Evaluate the bimodal transport."""
+    return _bimodal_value_and_stats(x, mu, sigma)[0]
+
+
+def _gaussian_to_bimodal_impl(
+    y: Tensor, mu: Tensor, sigma: Tensor, maxiter: int, /
+) -> Tensor:
+    r"""Solve the inverse bimodal transport."""
+    return _gaussian_to_bimodal_value_and_grad_impl(y, mu, sigma, maxiter)[0]
+
+
+def _mixture_to_gaussian_impl(
+    x: Tensor, weights: Tensor, mus: Tensor, sigmas: Tensor, /
+) -> Tensor:
+    r"""Evaluate the mixture transport."""
+    return _mixture_value_and_stats(x, weights, mus, sigmas)[0]
+
+
+def _gaussian_to_mixture_impl(
+    y: Tensor, weights: Tensor, mus: Tensor, sigmas: Tensor, maxiter: int, /
+) -> Tensor:
+    r"""Solve the inverse mixture transport."""
+    return _gaussian_to_mixture_value_and_grad_impl(y, weights, mus, sigmas, maxiter)[0]
 
 
 class _BimodalToGaussian(torch.autograd.Function):
@@ -433,8 +460,8 @@ class _BimodalToGaussian(torch.autograd.Function):
 
     @staticmethod
     @torch.no_grad()
-    def forward(x: Tensor, mu: Tensor, sigma: Tensor, /) -> Tensor:
-        return _bimodal_value_and_stats(x, mu, sigma)[0]
+    def forward(x: Tensor, mu: Tensor, sigma: Tensor) -> Tensor:
+        return _bimodal_to_gaussian_impl(x, mu, sigma)
 
     @staticmethod
     def setup_context(ctx, inputs, output) -> None:
@@ -453,8 +480,8 @@ class _BimodalToGaussianValueAndGrad(torch.autograd.Function):
 
     @staticmethod
     @torch.no_grad()
-    def forward(x: Tensor, mu: Tensor, sigma: Tensor, /) -> tuple[Tensor, Tensor]:
-        return _bimodal_to_gaussian_value_and_grad(x, mu, sigma)
+    def forward(x: Tensor, mu: Tensor, sigma: Tensor) -> tuple[Tensor, Tensor]:
+        return _bimodal_to_gaussian_value_and_grad_impl(x, mu, sigma)
 
     @staticmethod
     def setup_context(ctx, inputs, output) -> None:
@@ -479,7 +506,7 @@ class _GaussianToBimodal(torch.autograd.Function):
 
     @staticmethod
     @torch.no_grad()
-    def forward(y: Tensor, mu: Tensor, sigma: Tensor, maxiter: int, /) -> Tensor:
+    def forward(y: Tensor, mu: Tensor, sigma: Tensor, maxiter: int) -> Tensor:
         r"""Solve $y = T(x, μ, σ)$ for $x$ using Newton's method.
 
         Here $T$ is the transport from the symmetric bimodal mixture to $N(0,1)$.
@@ -491,7 +518,7 @@ class _GaussianToBimodal(torch.autograd.Function):
         $T(x, μ, σ) ≈ σ⁻¹(x-\sign(x)|μ|)$, so
         $T⁻¹(y, μ, σ) ≈ σy + \sign(y)|μ|$.
         """
-        return _gaussian_to_bimodal_value_and_grad(y, mu, sigma, maxiter)[0]
+        return _gaussian_to_bimodal_impl(y, mu, sigma, maxiter)
 
     @staticmethod
     def setup_context(ctx, inputs, output) -> None:
@@ -545,9 +572,9 @@ class _GaussianToBimodalValueAndGrad(torch.autograd.Function):
     @staticmethod
     @torch.no_grad()
     def forward(
-        y: Tensor, mu: Tensor, sigma: Tensor, maxiter, /
+        y: Tensor, mu: Tensor, sigma: Tensor, maxiter: int
     ) -> tuple[Tensor, Tensor]:
-        return _gaussian_to_bimodal_value_and_grad(y, mu, sigma, maxiter)
+        return _gaussian_to_bimodal_value_and_grad_impl(y, mu, sigma, maxiter)
 
     @staticmethod
     def setup_context(ctx, inputs, output) -> None:
@@ -631,8 +658,8 @@ class _MixtureToGaussian(torch.autograd.Function):
 
     @staticmethod
     @torch.no_grad()
-    def forward(x: Tensor, weights: Tensor, mus: Tensor, sigmas: Tensor, /) -> Tensor:
-        return _mixture_value_and_stats(x, weights, mus, sigmas)[0]
+    def forward(x: Tensor, weights: Tensor, mus: Tensor, sigmas: Tensor) -> Tensor:
+        return _mixture_to_gaussian_impl(x, weights, mus, sigmas)
 
     @staticmethod
     def setup_context(ctx, inputs, output) -> None:
@@ -659,9 +686,9 @@ class _MixtureToGaussianValueAndGrad(torch.autograd.Function):
     @staticmethod
     @torch.no_grad()
     def forward(
-        x: Tensor, weights: Tensor, mus: Tensor, sigmas: Tensor, /
+        x: Tensor, weights: Tensor, mus: Tensor, sigmas: Tensor
     ) -> tuple[Tensor, Tensor]:
-        return _mixture_to_gaussian_value_and_grad(x, weights, mus, sigmas)
+        return _mixture_to_gaussian_value_and_grad_impl(x, weights, mus, sigmas)
 
     @staticmethod
     def setup_context(ctx, inputs, output) -> None:
@@ -691,10 +718,10 @@ class _GaussianToMixture(torch.autograd.Function):
     @staticmethod
     @torch.no_grad()
     def forward(
-        y: Tensor, weights: Tensor, mus: Tensor, sigmas: Tensor, maxiter: int, /
+        y: Tensor, weights: Tensor, mus: Tensor, sigmas: Tensor, maxiter: int
     ) -> Tensor:
         r"""Solve $T(x, ω, μ, σ)=y$ by safeguarded Newton iteration."""
-        return _gaussian_to_mixture_value_and_grad(y, weights, mus, sigmas, maxiter)[0]
+        return _gaussian_to_mixture_impl(y, weights, mus, sigmas, maxiter)
 
     @staticmethod
     def setup_context(ctx, inputs, output) -> None:
@@ -758,9 +785,11 @@ class _GaussianToMixtureValueAndGrad(torch.autograd.Function):
     @staticmethod
     @torch.no_grad()
     def forward(
-        y: Tensor, weights: Tensor, mus: Tensor, sigmas: Tensor, maxiter: int, /
+        y: Tensor, weights: Tensor, mus: Tensor, sigmas: Tensor, maxiter: int
     ) -> tuple[Tensor, Tensor]:
-        return _gaussian_to_mixture_value_and_grad(y, weights, mus, sigmas, maxiter)
+        return _gaussian_to_mixture_value_and_grad_impl(
+            y, weights, mus, sigmas, maxiter
+        )
 
     @staticmethod
     def setup_context(ctx, inputs, output) -> None:
@@ -800,6 +829,116 @@ class _GaussianToMixtureValueAndGrad(torch.autograd.Function):
         )
 
 
+def _bimodal_to_gaussian_meta(x: Tensor, mu: Tensor, sigma: Tensor) -> Tensor:
+    return torch.empty_like(torch.broadcast_tensors(x, mu, sigma)[0])
+
+
+def _bimodal_to_gaussian_value_and_grad_meta(
+    x: Tensor, mu: Tensor, sigma: Tensor
+) -> tuple[Tensor, Tensor]:
+    y, _, _ = torch.broadcast_tensors(x, mu, sigma)
+    return torch.empty_like(y), torch.empty_like(y)
+
+
+def _gaussian_to_bimodal_meta(
+    y: Tensor, mu: Tensor, sigma: Tensor, _maxiter: int
+) -> Tensor:
+    return torch.empty_like(torch.broadcast_tensors(y, mu, sigma)[0])
+
+
+def _gaussian_to_bimodal_value_and_grad_meta(
+    y: Tensor, mu: Tensor, sigma: Tensor, _maxiter: int
+) -> tuple[Tensor, Tensor]:
+    x, _, _ = torch.broadcast_tensors(y, mu, sigma)
+    return torch.empty_like(x), torch.empty_like(x)
+
+
+def _mixture_to_gaussian_meta(
+    x: Tensor, _weights: Tensor, _mus: Tensor, _sigmas: Tensor
+) -> Tensor:
+    return torch.empty_like(x)
+
+
+def _mixture_to_gaussian_value_and_grad_meta(
+    x: Tensor, _weights: Tensor, _mus: Tensor, _sigmas: Tensor
+) -> tuple[Tensor, Tensor]:
+    return torch.empty_like(x), torch.empty_like(x)
+
+
+def _gaussian_to_mixture_meta(
+    y: Tensor, _weights: Tensor, _mus: Tensor, _sigmas: Tensor, _maxiter: int
+) -> Tensor:
+    return torch.empty_like(y)
+
+
+def _gaussian_to_mixture_value_and_grad_meta(
+    y: Tensor, _weights: Tensor, _mus: Tensor, _sigmas: Tensor, _maxiter: int
+) -> tuple[Tensor, Tensor]:
+    return torch.empty_like(y), torch.empty_like(y)
+
+
+def _exportable(
+    cls: type[torch.autograd.Function], meta: Callable[..., Any]
+) -> Callable[..., Any]:
+    r"""Return `cls.apply`, but keep the custom backward under `torch.export`.
+
+    `torch.export` inlines the forward pass of a `torch.autograd.Function` and discards
+    its backward, so exporting uses an equivalent custom operator instead. Operators are
+    opaque to `torch.compile`, so all other calls use the `torch.autograd.Function`.
+
+    Args:
+        cls: The function to wrap.
+        meta: The meta kernel. Takes the inputs of `cls.forward` and returns empty
+            tensors with the same metadata as its outputs.
+    """
+    op = torch.library.custom_op(
+        f"imtskit_special::{cls.__name__}_py", cls.forward, mutates_args=()
+    )
+    op.register_fake(meta)
+    op.register_autograd(cls.backward, setup_context=cls.setup_context)
+
+    def apply(*args: Any) -> Any:
+        return op(*args) if torch.compiler.is_exporting() else cls.apply(*args)
+
+    return apply
+
+
+_bimodal_to_gaussian_dispatch = _exportable(
+    _BimodalToGaussian, _bimodal_to_gaussian_meta
+)
+
+_bimodal_to_gaussian_value_and_grad_dispatch = _exportable(
+    _BimodalToGaussianValueAndGrad, _bimodal_to_gaussian_value_and_grad_meta
+)
+
+_gaussian_to_bimodal_dispatch = _exportable(
+    _GaussianToBimodal, _gaussian_to_bimodal_meta
+)
+
+_gaussian_to_bimodal_value_and_grad_dispatch = _exportable(
+    _GaussianToBimodalValueAndGrad, _gaussian_to_bimodal_value_and_grad_meta
+)
+
+
+_mixture_to_gaussian_dispatch = _exportable(
+    _MixtureToGaussian, _mixture_to_gaussian_meta
+)
+
+
+_mixture_to_gaussian_value_and_grad_dispatch = _exportable(
+    _MixtureToGaussianValueAndGrad, _mixture_to_gaussian_value_and_grad_meta
+)
+
+_gaussian_to_mixture_dispatch = _exportable(
+    _GaussianToMixture, _gaussian_to_mixture_meta
+)
+
+
+_gaussian_to_mixture_value_and_grad_dispatch = _exportable(
+    _GaussianToMixtureValueAndGrad, _gaussian_to_mixture_value_and_grad_meta
+)
+
+
 def bimodal_to_gaussian(
     x: Tensor, /, mu: Tensor | float = 2.0, sigma: Tensor | float = 1.0
 ) -> Tensor:
@@ -812,7 +951,7 @@ def bimodal_to_gaussian(
     """
     mu = torch.as_tensor(mu, dtype=x.dtype, device=x.device)
     sigma = torch.as_tensor(sigma, dtype=x.dtype, device=x.device)
-    return _BimodalToGaussian.apply(x, mu, sigma)
+    return _bimodal_to_gaussian_dispatch(x, mu, sigma)
 
 
 def bimodal_to_gaussian_value_and_grad(
@@ -821,7 +960,7 @@ def bimodal_to_gaussian_value_and_grad(
     r"""Map the symmetric mixture to $N(0,1)$ and return $(f(x), ∂f/∂x)$."""
     mu = torch.as_tensor(mu, dtype=x.dtype, device=x.device)
     sigma = torch.as_tensor(sigma, dtype=x.dtype, device=x.device)
-    return _BimodalToGaussianValueAndGrad.apply(x, mu, sigma)
+    return _bimodal_to_gaussian_value_and_grad_dispatch(x, mu, sigma)
 
 
 def mixture_to_gaussian(
@@ -834,14 +973,14 @@ def mixture_to_gaussian(
     The transport is evaluated with numerically stable lower-tail and upper-tail
     formulas based on `log_ndtr` and `ndtri_exp`.
     """
-    return _MixtureToGaussian.apply(x, weights, mus, sigmas)
+    return _mixture_to_gaussian_dispatch(x, weights, mus, sigmas)
 
 
 def mixture_to_gaussian_value_and_grad(
     x: Tensor, /, weights: Tensor, mus: Tensor, sigmas: Tensor
 ) -> tuple[Tensor, Tensor]:
     r"""Map the mixture to $N(0,1)$ and return $(f(x), ∂f/∂x)$."""
-    return _MixtureToGaussianValueAndGrad.apply(x, weights, mus, sigmas)
+    return _mixture_to_gaussian_value_and_grad_dispatch(x, weights, mus, sigmas)
 
 
 def gaussian_to_bimodal(
@@ -868,7 +1007,7 @@ def gaussian_to_bimodal(
     mu = torch.as_tensor(mu, dtype=y.dtype, device=y.device)
     sigma = torch.as_tensor(sigma, dtype=y.dtype, device=y.device)
     maxiter = DEFAULT_NEWTON_MAXITER[y.dtype] if maxiter is None else maxiter
-    return _GaussianToBimodal.apply(y, mu, sigma, maxiter)
+    return _gaussian_to_bimodal_dispatch(y, mu, sigma, maxiter)
 
 
 def gaussian_to_bimodal_value_and_grad(
@@ -883,7 +1022,7 @@ def gaussian_to_bimodal_value_and_grad(
     mu = torch.as_tensor(mu, dtype=y.dtype, device=y.device)
     sigma = torch.as_tensor(sigma, dtype=y.dtype, device=y.device)
     maxiter = DEFAULT_NEWTON_MAXITER[y.dtype] if maxiter is None else maxiter
-    return _GaussianToBimodalValueAndGrad.apply(y, mu, sigma, maxiter)
+    return _gaussian_to_bimodal_value_and_grad_dispatch(y, mu, sigma, maxiter)
 
 
 def gaussian_to_mixture(
@@ -909,7 +1048,7 @@ def gaussian_to_mixture(
     The returned value is the unique $x$ whose mixture CDF equals $Φ(y)$.
     """
     maxiter = DEFAULT_NEWTON_MAXITER[y.dtype] if maxiter is None else maxiter
-    return _GaussianToMixture.apply(y, weights, mus, sigmas, maxiter)
+    return _gaussian_to_mixture_dispatch(y, weights, mus, sigmas, maxiter)
 
 
 def gaussian_to_mixture_value_and_grad(
@@ -923,4 +1062,6 @@ def gaussian_to_mixture_value_and_grad(
 ) -> tuple[Tensor, Tensor]:
     r"""Map $N(0,1)$ to the mixture and return $(f(y), ∂f/∂y)$."""
     maxiter = DEFAULT_NEWTON_MAXITER[y.dtype] if maxiter is None else maxiter
-    return _GaussianToMixtureValueAndGrad.apply(y, weights, mus, sigmas, maxiter)
+    return _gaussian_to_mixture_value_and_grad_dispatch(
+        y, weights, mus, sigmas, maxiter
+    )
