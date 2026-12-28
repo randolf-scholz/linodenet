@@ -323,12 +323,11 @@ auto mixture_to_gaussian_value_and_grad_impl(
     return {fx, d_fx};
 }
 
-// For y = T(x), the forward solve saves the final Newton iterate x for backward.
-// Compiling the individual steps can change x by a few ulps on CUDA. Even when
-// the forward outputs agree within tolerance, differentiating the Jacobian
-// output uses -T″(x) / T′(x)³, which can amplify that rounding error.
-// Dispatch the solve as one opaque op so eager and compiled execution use
-// the same forward kernel while autograd can still trace the backward pass.
+// Redispatch below Autograd to keep the Newton solve opaque during tracing.
+// Calling the numerical implementation directly would let the compiler
+// decompose the iteration and change the final iterate by a few ulps on CUDA.
+// The inverse map's second derivative, -T″(x) / T′(x)³, can amplify these
+// rounding errors, causing eager and compiled gradients to disagree.
 auto gaussian_to_mixture_value_and_grad(
     const Tensor &y,
     const Tensor &weights,
@@ -339,7 +338,6 @@ auto gaussian_to_mixture_value_and_grad(
     static const auto op = c10::Dispatcher::singleton()
         .findSchemaOrThrow("imtskit_special::gaussian_to_mixture_value_and_grad", "")
         .typed<decltype(gaussian_to_mixture_value_and_grad)>();
-    // Redispatch to the numerical kernel without re-entering the autograd wrapper.
     const at::AutoDispatchBelowAutograd guard;
     return op.call(y, weights, mus, sigmas, maxiter);
 }
@@ -410,7 +408,6 @@ struct BimodalToGaussian : Function<BimodalToGaussian> {
 
     [[maybe_unused]] static auto forward(AutogradContext *ctx, const Tensor &x, const Tensor &mu,
         const Tensor &sigma) -> Tensor {
-        torch::NoGradGuard const guard;
         const Tensor y = bimodal_to_gaussian_impl(x, mu, sigma);
         ctx->save_for_backward({x, mu, sigma, y});
         return y;
@@ -446,7 +443,6 @@ struct BimodalToGaussianValueAndGrad : Function<BimodalToGaussianValueAndGrad> {
         const Tensor &mu,
         const Tensor &sigma
     ) -> variable_list {
-        torch::NoGradGuard const guard;
         const auto [y, d_x] = bimodal_to_gaussian_value_and_grad_impl(x, mu, sigma);
         ctx->save_for_backward({x, mu, sigma, y});
         return {y, d_x};
@@ -490,7 +486,6 @@ struct GaussianToBimodal : Function<GaussianToBimodal> {
         const Tensor &sigma,
         const int64_t maxiter
     ) -> Tensor {
-        torch::NoGradGuard const guard;
         const Tensor x = gaussian_to_bimodal_impl(y, mu, sigma, maxiter);
         ctx->save_for_backward({x, mu, sigma, y});
         return x;
@@ -535,7 +530,6 @@ struct GaussianToBimodalValueAndGrad : Function<GaussianToBimodalValueAndGrad> {
         const Tensor &sigma,
         const int64_t maxiter
     ) -> variable_list {
-        torch::NoGradGuard const guard;
         const auto [x, d_fx] = gaussian_to_bimodal_value_and_grad_impl(y, mu, sigma, maxiter);
         ctx->save_for_backward({x, mu, sigma, y});
         return {x, d_fx};
@@ -594,7 +588,6 @@ struct MixtureToGaussian : Function<MixtureToGaussian> {
         const Tensor &mus,
         const Tensor &sigmas
     ) -> Tensor {
-        torch::NoGradGuard const guard;
         const Tensor y = mixture_to_gaussian_impl(x, weights, mus, sigmas);
         ctx->save_for_backward({x, weights, mus, sigmas, y});
         return y;
@@ -636,7 +629,6 @@ struct MixtureToGaussianValueAndGrad : Function<MixtureToGaussianValueAndGrad> {
         const Tensor &mus,
         const Tensor &sigmas
     ) -> variable_list {
-        torch::NoGradGuard const guard;
         const auto [y, d_x] = mixture_to_gaussian_value_and_grad_impl(x, weights, mus, sigmas);
         ctx->save_for_backward({x, weights, mus, sigmas, y});
         return {y, d_x};
@@ -682,7 +674,6 @@ struct GaussianToMixture : Function<GaussianToMixture> {
         const Tensor &sigmas,
         const int64_t maxiter
     ) -> Tensor {
-        torch::NoGradGuard const guard;
         const auto [x, _] = gaussian_to_mixture_value_and_grad(y, weights, mus, sigmas, maxiter);
         ctx->save_for_backward({x, weights, mus, sigmas, y});
         return x;
@@ -730,7 +721,6 @@ struct GaussianToMixtureValueAndGrad : Function<GaussianToMixtureValueAndGrad> {
         const Tensor &sigmas,
         const int64_t maxiter
     ) -> variable_list {
-        torch::NoGradGuard const guard;
         const auto [x, d_fx] = gaussian_to_mixture_value_and_grad(y, weights, mus, sigmas, maxiter);
         ctx->save_for_backward({x, weights, mus, sigmas, y});
         return {x, d_fx};
