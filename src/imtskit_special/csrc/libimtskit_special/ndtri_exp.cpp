@@ -87,8 +87,13 @@ namespace {
                 }
             );
     }
-} // namespace
 
+// Standalone LibTorch lacks the Python Meta registration for aten::isnan.
+auto ndtri_exp_meta(const Tensor &log_p) -> Tensor {
+    TORCH_CHECK_TYPE(log_p.is_floating_point(), "ndtri_exp: log_p must be a floating point tensor.");
+    return torch::empty_like(log_p);
+}
+} // namespace
 
 auto ndtri_exp(const Tensor &log_p) -> Tensor {
     const Tensor invalid_mask = log_p.isnan() | (log_p > 0.0);
@@ -131,5 +136,9 @@ TORCH_LIBRARY_FRAGMENT(imtskit_special, m) {
 
 TORCH_LIBRARY_IMPL(imtskit_special, CompositeImplicitAutograd, m) {
     m.impl("ndtri_exp", &ndtri_exp);
+}
+
+TORCH_LIBRARY_IMPL(imtskit_special, Meta, m) {
+    m.impl("ndtri_exp", &ndtri_exp_meta);
 }
 } // namespace imtskit_special

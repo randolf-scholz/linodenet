@@ -3,6 +3,19 @@
 #include <ATen/ATen.h>
 
 namespace imtskit_special {
+namespace {
+// Standalone LibTorch lacks the Python Meta registration for aten::abs.out.
+auto hard_bend_meta(const Tensor &x, const Tensor &a, const Tensor &c, const Tensor &m) -> Tensor {
+    TORCH_CHECK_TYPE(x.is_floating_point(), "hard_bend: x must be a floating point tensor.");
+    TORCH_CHECK_TYPE(a.is_floating_point(), "hard_bend: a must be a floating point tensor.");
+    TORCH_CHECK_TYPE(c.is_floating_point(), "hard_bend: c must be a floating point tensor.");
+    TORCH_CHECK_TYPE(m.is_floating_point(), "hard_bend: m must be a floating point tensor.");
+
+    const auto broadcasted = torch::broadcast_tensors({x, a, c, m});
+    return torch::empty_like(broadcasted[0]);
+}
+} // namespace
+
 /**
  * Piecewise linear function (3 regions), close the origin: a*x, outside: mx±c.
  *
@@ -29,16 +42,6 @@ auto hard_bend(const Tensor &x, const Tensor &a, const Tensor &c, const Tensor &
         a * x,
         at::addcmul(m_signed * x, z.sign(), c_abs)
     );
-}
-
-auto hard_bend_meta(const Tensor &x, const Tensor &a, const Tensor &c, const Tensor &m) -> Tensor {
-    TORCH_CHECK(x.is_floating_point(), "hard_bend: x must be a floating point tensor.");
-    TORCH_CHECK(a.is_floating_point(), "hard_bend: a must be a floating point tensor.");
-    TORCH_CHECK(c.is_floating_point(), "hard_bend: c must be a floating point tensor.");
-    TORCH_CHECK(m.is_floating_point(), "hard_bend: m must be a floating point tensor.");
-
-    const auto broadcasted = torch::broadcast_tensors({x, a, c, m});
-    return torch::empty_like(broadcasted[0]);
 }
 
 TORCH_LIBRARY_FRAGMENT(imtskit_special, m) {
