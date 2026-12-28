@@ -130,10 +130,7 @@ class TestParametrization(TestSuite):
 
     def assert_stale(self, parametrization: nn.Module, expected: bool) -> None:
         is_stale = getattr(parametrization, "is_stale", None)
-        assert is_stale is not None
-        assert isinstance(is_stale, Tensor)
-        assert is_stale.dtype == torch.bool
-        assert bool(is_stale) is expected
+        assert is_stale is expected
 
     @pytest_xfail(raises=NotImplementedError, strict=False)
     def test_register_parametrization(self, name: str, device: str) -> None:
