@@ -924,20 +924,20 @@ typing = [
 requires-dist = [
     { name = "numpy", specifier = ">=2.5.5" },
     { name = "torch", specifier = ">=2.16.0" },
-    { name = "torchode", specifier = ">=1.2.0" },
+    { name = "torchode", specifier = ">=1.2.1" },
 ]
 
 [package.metadata.requires-dev]
 build = [
     { name = "clang-tidy", specifier = ">=23.1.8" },
-    { name = "cmake", specifier = ">=4.5.1" },
+    { name = "cmake", specifier = ">=4.5.2" },
     { name = "ninja", specifier = ">=1.13.2" },
     { name = "scikit-build-core", specifier = ">=1.2.1" },
 ]
 dev = [
     { name = "clang-tidy", specifier = ">=23.1.8" },
-    { name = "cmake", specifier = ">=4.5.1" },
-    { name = "coverage", specifier = ">=7.18.0" },
+    { name = "cmake", specifier = ">=4.5.2" },
+    { name = "coverage", specifier = ">=7.18.1" },
     { name = "ipympl", specifier = ">=0.10.0" },
     { name = "ipywidgets", specifier = ">=8.1.9" },
     { name = "jupyterlab", specifier = ">=4.7.0" },
@@ -972,15 +972,15 @@ dev = [
     { name = "ty", specifier = ">=1.5.0" },
     { name = "types-colorama", specifier = ">=0.4.15.20261216" },
     { name = "types-greenlet", specifier = ">=3.5.0.20260518" },
-    { name = "types-grpcio", specifier = ">=1.86.1.20261217" },
-    { name = "types-networkx", specifier = ">=3.7.0.20261221" },
-    { name = "types-protobuf", specifier = ">=7.37.0.20261223" },
+    { name = "types-grpcio", specifier = ">=1.86.1.20261226" },
+    { name = "types-networkx", specifier = ">=3.7.0.20261227" },
+    { name = "types-protobuf", specifier = ">=7.37.0.20261227" },
     { name = "types-psutil", specifier = ">=7.2.2.20261223" },
     { name = "types-pygments", specifier = ">=2.21.0.20261216" },
     { name = "types-python-dateutil", specifier = ">=2.9.0.20261223" },
-    { name = "types-pyyaml", specifier = ">=6.0.12.20261223" },
+    { name = "types-pyyaml", specifier = ">=6.0.12.20261226" },
     { name = "types-setuptools", specifier = ">=84.2.0.20261204" },
-    { name = "types-tqdm", specifier = ">=4.70.0.20261217" },
+    { name = "types-tqdm", specifier = ">=4.70.0.20261227" },
     { name = "typing-extensions", specifier = ">=4.16.0" },
     { name = "zensical", specifier = ">=0.1.8" },
 ]
@@ -1004,7 +1004,7 @@ misc = [
     { name = "psutil", specifier = ">=7.2.2" },
 ]
 test = [
-    { name = "coverage", specifier = ">=7.18.0" },
+    { name = "coverage", specifier = ">=7.18.1" },
     { name = "matplotlib", specifier = ">=3.11.2" },
     { name = "optuna", specifier = ">=5.1.0" },
     { name = "psutil", specifier = ">=7.2.2" },
@@ -1028,15 +1028,15 @@ typing = [
     { name = "ty", specifier = ">=1.5.0" },
     { name = "types-colorama", specifier = ">=0.4.15.20261216" },
     { name = "types-greenlet", specifier = ">=3.5.0.20260518" },
-    { name = "types-grpcio", specifier = ">=1.86.1.20261217" },
-    { name = "types-networkx", specifier = ">=3.7.0.20261221" },
-    { name = "types-protobuf", specifier = ">=7.37.0.20261223" },
+    { name = "types-grpcio", specifier = ">=1.86.1.20261226" },
+    { name = "types-networkx", specifier = ">=3.7.0.20261227" },
+    { name = "types-protobuf", specifier = ">=7.37.0.20261227" },
     { name = "types-psutil", specifier = ">=7.2.2.20261223" },
     { name = "types-pygments", specifier = ">=2.21.0.20261216" },
     { name = "types-python-dateutil", specifier = ">=2.9.0.20261223" },
-    { name = "types-pyyaml", specifier = ">=6.0.12.20261223" },
+    { name = "types-pyyaml", specifier = ">=6.0.12.20261226" },
     { name = "types-setuptools", specifier = ">=84.2.0.20261204" },
-    { name = "types-tqdm", specifier = ">=4.70.0.20261217" },
+    { name = "types-tqdm", specifier = ">=4.70.0.20261227" },
     { name = "typing-extensions", specifier = ">=4.16.0" },
 ]
 
