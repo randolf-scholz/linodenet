@@ -1,6 +1,9 @@
 r"""Test the spectral norm implementation."""
 
+import math
+import warnings
 from collections.abc import Callable
+from contextlib import nullcontext
 from typing import Any
 
 import pytest
@@ -14,7 +17,7 @@ from imtskit_special.fallbacks.singular_triplet import (
     State,
     _body_fn as body_fn,
     _cond_fn as cond_fn,
-    _spectral_norm_forward_impl as spectral_norm_impl,
+    _power_iter as spectral_norm_impl,
 )
 from tests.testing import DEVICES, SEEDS_5, TestSuite, timer
 from tests.testing.examples import ExampleWithKnownSVD
@@ -96,6 +99,44 @@ def test_nonpositive_maxiter_raises(impl: Callable[..., Tensor], maxiter: int) -
     r"""Without any iterations, the result would depend on the starting vectors."""
     with pytest.raises((RuntimeError, ValueError), match="maxiter must be a positive"):
         impl(torch.eye(2), maxiter=maxiter)
+
+
+@pytest.mark.parametrize("impl", [spectral_norm_cpp, spectral_norm_py])
+@pytest.mark.parametrize("scale", [1e-12, 1.0, 1e12])
+def test_scale_invariance(impl: Callable[..., Tensor], scale: float) -> None:
+    r"""The accuracy must not depend on the magnitude of the input."""
+    A = scale * torch.tensor([[3.0, 0.0], [0.0, 1.0]], dtype=torch.float64)
+    x = A.new_ones(2)
+    actual = impl(A, u0=x, v0=x)
+    torch.testing.assert_close(actual, A[0, 0], atol=0, rtol=1e-9)
+
+
+@pytest.mark.parametrize(
+    ("A", "error"),
+    [
+        pytest.param(torch.eye(2) * math.nan, RuntimeError, id="nan"),
+        pytest.param(torch.eye(2) * math.inf, RuntimeError, id="inf"),
+        pytest.param(torch.diag(torch.tensor([1.0, 0.9999])), None, id="slow"),
+        pytest.param(torch.diag(torch.tensor([1e-8, 0.9999e-8])), None, id="slow-tiny"),
+        pytest.param(torch.eye(2), None, id="converged"),
+        pytest.param(torch.zeros(2, 2), None, id="zero"),
+    ],
+)
+def test_same_errors_and_warnings(A: Tensor, error: type[Exception] | None) -> None:
+    r"""The C++ and Python versions must emit identical errors and warnings."""
+    x = A.new_ones(2)
+    messages = []
+    for impl in (spectral_norm_cpp, spectral_norm_py):
+        with warnings.catch_warnings(record=True) as record:
+            warnings.simplefilter("always")
+            with pytest.raises(error) if error is not None else nullcontext() as exc:
+                impl(A, u0=x, v0=x, maxiter=20)
+        # C++ warnings additionally mention the source location.
+        messages.append((
+            None if exc is None else str(exc.value),
+            [str(w.message).partition(" (Triggered internally")[0] for w in record],
+        ))
+    assert messages[0] == messages[1]
 
 
 class TestPythonFallback:
