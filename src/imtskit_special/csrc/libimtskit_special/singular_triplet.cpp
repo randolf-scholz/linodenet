@@ -1,7 +1,8 @@
 #include "singular_triplet.h"
 
 #include <ATen/ATen.h>
-#include <ATen/core/LegacyTypeDispatch.h>
+#include <ATen/core/LegacyTypeDispatch.h>  // at::AutoDispatchBelowAutograd
+#include <ATen/core/dispatch/Dispatcher.h> // c10::Dispatcher
 #include <algorithm> // std::max
 #include <cmath>     // std::isfinite, std::isnan
 #include <vector>
@@ -57,6 +58,28 @@ using torch::autograd::Function;
 
 
 namespace imtskit_special {
+/*
+ * NOTE: discontinuity of singular vectors.
+ *
+ * A = [[1, 0], [0, 1+ε]]
+ * Then σ₁ = 1, σ₂ = 1+ε;
+ * right singular vectors are [1, 0] and [0, 1]
+ * left singular vectors are [1, 0] and [0, 1]
+ * singular dyads are [1, 0]⊗[1, 0]= [[1,0],[0,0]] and [0, 1]⊗[0, 1]= [[0,0],[0,1]]
+ *
+ * B = [[1, ε],[ε,1]]
+ * Then σ₁ = 1+ε, σ₂ = 1-ε;
+ * right singular vectors are [1, 1] and [1, -1] (un-normalized)
+ * left singular vectors are [1, 1] and [1, -1] (un-normalized)
+ * singular dyads are [1, 1]⊗[1, 1]= [[1,1],[1,1]] and [1, -1]⊗[1, -1]= [[1,-1],[-1,1]]
+ *
+ * Therefore, the singular dyads are discontinuous in the matrix entries.
+ * This happens when singular values are repeated.
+ * Since every path from A to B requires a singular value to be repeated, this is a general problem.
+ * However, there should be "good" paths, that, in a path connected sense deform the singular dyads.
+ * Case in point: when A is the identity matrix, then **every** vector is a singular vector.
+ **/
+
 /** @brief Compute the singular triplet of a matrix.
  *
  * @details Formalizing as an optimization problem:
@@ -134,6 +157,19 @@ namespace imtskit_special {
  *     This suggests that one should normalize at the start of the for loop, as well as after
  *     the final iteration. In particular, this ensures that the prediction yields normalized
  *     vectors even when MAXITER is set to 0, and the loop is not executed at all.
+ *
+ * @note (Alt. stopping criterion):
+ *     Plugging in the definition of ũ and σ, and dividing by ‖ũ‖ yields, using u'=  ũ/‖ũ‖
+ *
+ *     ‖u'-⟨u∣u'⟩u‖ ≤ α/‖ũ‖ + β ⟨u∣u'⟩
+ *
+ *     close to convergence, ⟨u∣u'⟩ ≈ 1, giving the stopping criterion
+ *
+ *     ‖u'-u‖ ≤ α/‖ũ‖ + β
+ *
+ *     Assuming ‖ũ‖>1, we can drop the first term. Squaring gives the final criterion:
+ *
+ *     ‖u'-u‖² ≤ β²
  *
  * @note (PL-condition):
  *      The PL-condition is ½‖∇²f(x)‖² ≥ C (f(x) - f⁎),
@@ -225,7 +261,8 @@ namespace {
         TORCH_CHECK_VALUE(rtol > 0.0, "rtol must be a positive number.");
     }
 
-    // Numerical kernel: `maxiter` is rounded down to a multiple of INLINE_LOOP_COUNT.
+    // Numerical kernel, the counterpart of `_power_iter` in the Python fallback.
+    // `maxiter` is rounded down to a multiple of INLINE_LOOP_COUNT.
     auto singular_triplet_impl(
         const Tensor &A_in,
         const optional<Tensor> &u0,
@@ -312,7 +349,7 @@ namespace {
             std::isnan(value) ? "nan" : c10::str(value), // the sign of NaN is arbitrary
             " for input of shape ", A.sizes(), ". ",
             "Try increasing the number of iterations or the tolerance. ",
-            "Currently maxiter=", budget * INLINE_LOOP_COUNT, ", atol=", atol, ", rtol=", rtol, "."
+            "Currently maxiter=", maxiter, ", atol=", atol, ", rtol=", rtol, "."
         );
 
         return {sigma, u, v};
@@ -457,6 +494,23 @@ auto singular_triplet(
     return {output[0], output[1], output[2]};
 }
 
+// The spectral norm is the σ of the dominant singular triplet. If only σ is used,
+// the VJP of singular_triplet reduces to ξ ↦ ξ⋅uvᵀ and skips the least-squares solve.
+// NOTE: singular_triplet saves A, so A must not be modified in-place before backward.
+auto spectral_norm(
+    const Tensor &A,
+    const optional<Tensor> &u0,
+    const optional<Tensor> &v0,
+    const int64_t maxiter,
+    const double atol,
+    const double rtol
+) -> Tensor {
+    static const auto op = c10::Dispatcher::singleton()
+        .findSchemaOrThrow("imtskit_special::singular_triplet", "")
+        .typed<decltype(singular_triplet)>();
+    return std::get<0>(op.call(A, u0, v0, maxiter, atol, rtol));
+}
+
 TORCH_LIBRARY_FRAGMENT(imtskit_special, m) {
     m.def(
         "singular_triplet("
@@ -467,6 +521,16 @@ TORCH_LIBRARY_FRAGMENT(imtskit_special, m) {
         "float atol=1e-6,"
         "float rtol=1e-6"
         ") -> (Tensor, Tensor, Tensor)"
+    );
+    m.def(
+        "spectral_norm("
+        "Tensor A,"
+        "Tensor? u0=None,"
+        "Tensor? v0=None,"
+        "int maxiter=2048,"
+        "float atol=1e-6,"
+        "float rtol=1e-6"
+        ") -> Tensor"
     );
 }
 
@@ -480,5 +544,10 @@ TORCH_LIBRARY_IMPL(imtskit_special, Autograd, m) {
 
 TORCH_LIBRARY_IMPL(imtskit_special, Meta, m) {
     m.impl("singular_triplet", &singular_triplet_meta);
+}
+
+// Autograd, inference and Meta behavior all follow from singular_triplet.
+TORCH_LIBRARY_IMPL(imtskit_special, CompositeImplicitAutograd, m) {
+    m.impl("spectral_norm", &spectral_norm);
 }
 } // namespace imtskit_special

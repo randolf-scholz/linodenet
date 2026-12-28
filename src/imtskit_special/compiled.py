@@ -51,7 +51,7 @@ _COMPILE_ENV_VAR: Final[str] = "IMTSKIT_SPECIAL_COMPILE"
 r"""Environment variable that enables JIT compilation as a development fallback."""
 _OPERATOR_SOURCE_FILES: Final[dict[str, str]] = {
     "singular_triplet": "singular_triplet.cpp",
-    "spectral_norm": "spectral_norm.cpp",
+    "spectral_norm": "singular_triplet.cpp",
     "ndtri_exp": "ndtri_exp.cpp",
     "hard_bend": "hard_bend.cpp",
     "bimodal_to_gaussian": "gaussian_transport.cpp",
@@ -97,13 +97,15 @@ def _compile_fns() -> KnownFunctions:
     for name in (fn_names := sorted(KnownFunctions.__required_keys__)):
         try:
             print(f"Compiling {name}...", flush=True)
-            cpp_extension.load(
-                name=name,
-                sources=[str(_SOURCE_DIR / _OPERATOR_SOURCE_FILES[name])],
-                extra_cflags=["-O3"],  # "-DPy_LIMITED_API=0x030E0000"],
-                is_python_module=False,
-                verbose=False,
-            )
+            # A translation unit can register several operators, but only once.
+            if not hasattr(_LIB, name):
+                cpp_extension.load(
+                    name=name,
+                    sources=[str(_SOURCE_DIR / _OPERATOR_SOURCE_FILES[name])],
+                    extra_cflags=["-O3"],  # "-DPy_LIMITED_API=0x030E0000"],
+                    is_python_module=False,
+                    verbose=False,
+                )
         except Exception as exc:
             exc.add_note(f"Could not compile {name}!")
             exceptions[name] = exc
