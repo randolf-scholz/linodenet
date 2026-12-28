@@ -26,6 +26,7 @@ cipra
 classmethod
 coeffs
 contractive
+copysign
 cout
 covariate
 covariates
