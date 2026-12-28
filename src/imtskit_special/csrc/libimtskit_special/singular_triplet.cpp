@@ -382,21 +382,21 @@ auto singular_triplet_meta(
     const double atol,
     const double rtol
 ) -> std::tuple<Tensor, Tensor, Tensor> {
-    TORCH_CHECK(A.dim() == 2, "Input must be a 2D matrix.");
-    TORCH_CHECK(A.is_floating_point(), "Input must be a floating point tensor.");
+    TORCH_CHECK_TYPE(A.dim() == 2, "Input must be a 2D matrix.");
+    TORCH_CHECK_TYPE(A.is_floating_point(), "Input must be a floating point tensor.");
     const auto M = A.size(0);
     const auto N = A.size(1);
     if (u0.has_value()) {
-        TORCH_CHECK(u0.value().sizes() == torch::IntArrayRef({M}), "u0 must have shape (M,).");
-        TORCH_CHECK(u0.value().dtype() == A.dtype(), "u0 must have the same dtype as A.");
+        TORCH_CHECK_TYPE(u0.value().sizes() == torch::IntArrayRef({M}), "u0 must have shape (M,).");
+        TORCH_CHECK_TYPE(u0.value().dtype() == A.dtype(), "u0 must have the same dtype as A.");
     }
     if (v0.has_value()) {
-        TORCH_CHECK(v0.value().sizes() == torch::IntArrayRef({N}), "v0 must have shape (N,).");
-        TORCH_CHECK(v0.value().dtype() == A.dtype(), "v0 must have the same dtype as A.");
+        TORCH_CHECK_TYPE(v0.value().sizes() == torch::IntArrayRef({N}), "v0 must have shape (N,).");
+        TORCH_CHECK_TYPE(v0.value().dtype() == A.dtype(), "v0 must have the same dtype as A.");
     }
-    TORCH_CHECK(maxiter > 0, "maxiter must be a positive integer.");
-    TORCH_CHECK(atol > 0.0, "atol must be a positive number.");
-    TORCH_CHECK(rtol > 0.0, "rtol must be a positive number.");
+    TORCH_CHECK_VALUE(maxiter > 0, "maxiter must be a positive integer.");
+    TORCH_CHECK_VALUE(atol > 0.0, "atol must be a positive number.");
+    TORCH_CHECK_VALUE(rtol > 0.0, "rtol must be a positive number.");
     return {
         A.new_empty({}),  // sigma
         A.new_empty({M}), // u
