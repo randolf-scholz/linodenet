@@ -1,7 +1,6 @@
 #include "spectral_norm.h"
 
-#include <ATen/ATen.h>
-#include <ATen/core/LegacyTypeDispatch.h>
+#include <ATen/core/dispatch/Dispatcher.h>
 #include <cstdint>   // int64_t
 #include <tuple>     // std::tuple
 
@@ -11,10 +10,6 @@
 // from someLib import func  ⟶  using someLib::func;
 // from someLib import *     ⟶  using namespace someLib;
 using torch::Tensor;
-using torch::outer;
-using torch::autograd::variable_list;
-using torch::autograd::AutogradContext;
-using torch::autograd::Function;
 
 namespace imtskit_special {
 /*
@@ -120,98 +115,9 @@ namespace imtskit_special {
  * The disadvantage here is that if σ is that ‖v‖ = 𝓞(σ²).
  *
  **/
-namespace {
-    // The spectral norm is the σ of the dominant singular triplet, and its VJP needs u and v.
-    // Redispatch below Autograd to keep the data-dependent stopping criteria opaque to tracing.
-    auto redispatch_singular_triplet(
-        const Tensor &A,
-        const optional<Tensor> &u0,
-        const optional<Tensor> &v0,
-        const int64_t maxiter,
-        const double atol,
-        const double rtol
-    ) -> std::tuple<Tensor, Tensor, Tensor> {
-        static const auto op = c10::Dispatcher::singleton()
-            .findSchemaOrThrow("imtskit_special::singular_triplet", "")
-            .typed<decltype(singular_triplet)>();
-        const at::AutoDispatchBelowAutograd guard;
-        return op.call(A, u0, v0, maxiter, atol, rtol);
-    }
-
-    auto spectral_norm_impl(
-        const Tensor &A,
-        const optional<Tensor> &u0,
-        const optional<Tensor> &v0,
-        const int64_t maxiter,
-        const double atol,
-        const double rtol
-    ) -> Tensor {
-        return std::get<0>(redispatch_singular_triplet(A, u0, v0, maxiter, atol, rtol));
-    }
-
-    struct SpectralNorm : Function<SpectralNorm> {
-        static constexpr bool is_traceable = true;
-
-        static auto forward(
-            AutogradContext *ctx,
-            const Tensor &A,
-            const Tensor &u,
-            const Tensor &v,
-            int64_t maxiter,
-            double atol,
-            double rtol
-        ) -> Tensor {
-            const auto [sigma, left, right] = redispatch_singular_triplet(A, u, v, maxiter, atol, rtol);
-            ctx->save_for_backward({left, right});
-            return sigma;
-        }
-
-        /** @brief Backward Pass.
-         *
-         * Analytically, the VJP is ξ ↦ ξ⋅uvᵀ
-         *
-         * @param ctx: context object
-         * @param grad_output: outer gradients
-         * @returns g: gradient with respect to inputs
-         */
-        static auto backward(
-            const AutogradContext *ctx,
-            const variable_list &grad_output
-        ) -> variable_list {
-            const auto saved = ctx->get_saved_variables();
-            const Tensor &u = saved[0];
-            const Tensor &v = saved[1];
-            return {grad_output[0] * outer(u, v), Tensor(), Tensor(), Tensor(), Tensor(), Tensor()};
-        }
-    };
-
-auto spectral_norm_meta(
-    const Tensor &A,
-    const optional<Tensor> &u0,
-    const optional<Tensor> &v0,
-    const int64_t maxiter,
-    const double atol,
-    const double rtol
-) -> Tensor {
-    TORCH_CHECK_TYPE(A.dim() == 2, "Input must be a 2D matrix.");
-    TORCH_CHECK_TYPE(A.is_floating_point(), "Input must be a floating point tensor.");
-    const auto M = A.sym_size(0);
-    const auto N = A.sym_size(1);
-    if (u0.has_value()) {
-        TORCH_CHECK_TYPE(u0->dim() == 1 && u0->sym_size(0) == M, "u0 must have shape (M,).");
-        TORCH_CHECK_TYPE(u0.value().dtype() == A.dtype(), "u0 must have the same dtype as A.");
-    }
-    if (v0.has_value()) {
-        TORCH_CHECK_TYPE(v0->dim() == 1 && v0->sym_size(0) == N, "v0 must have shape (N,).");
-        TORCH_CHECK_TYPE(v0.value().dtype() == A.dtype(), "v0 must have the same dtype as A.");
-    }
-    TORCH_CHECK_VALUE(maxiter > 0, "maxiter must be a positive integer.");
-    TORCH_CHECK_VALUE(atol > 0.0, "atol must be a positive number.");
-    TORCH_CHECK_VALUE(rtol > 0.0, "rtol must be a positive number.");
-    return A.new_empty({});
-}
-} // namespace
-
+// The spectral norm is the σ of the dominant singular triplet. If only σ is used,
+// the VJP of singular_triplet reduces to ξ ↦ ξ⋅uvᵀ and skips the least-squares solve.
+// NOTE: singular_triplet saves A, so A must not be modified in-place before backward.
 auto spectral_norm(
     const Tensor &A,
     const optional<Tensor> &u0,
@@ -220,10 +126,10 @@ auto spectral_norm(
     const double atol,
     const double rtol
 ) -> Tensor {
-    // Sample outside the opaque kernel, so that tracing records the random number generation.
-    const Tensor u = u0.has_value() ? u0->detach() : torch::randn({A.size(0)}, A.options());
-    const Tensor v = v0.has_value() ? v0->detach() : torch::randn({A.size(1)}, A.options());
-    return SpectralNorm::apply(A, u, v, maxiter, atol, rtol);
+    static const auto op = c10::Dispatcher::singleton()
+        .findSchemaOrThrow("imtskit_special::singular_triplet", "")
+        .typed<decltype(singular_triplet)>();
+    return std::get<0>(op.call(A, u0, v0, maxiter, atol, rtol));
 }
 
 TORCH_LIBRARY_FRAGMENT(imtskit_special, m) {
@@ -239,15 +145,8 @@ TORCH_LIBRARY_FRAGMENT(imtskit_special, m) {
     );
 }
 
-TORCH_LIBRARY_IMPL(imtskit_special, CompositeExplicitAutograd, m) {
-    m.impl("spectral_norm", &spectral_norm_impl);
-}
-
-TORCH_LIBRARY_IMPL(imtskit_special, Autograd, m) {
+// Autograd, inference and Meta behavior all follow from singular_triplet.
+TORCH_LIBRARY_IMPL(imtskit_special, CompositeImplicitAutograd, m) {
     m.impl("spectral_norm", &spectral_norm);
-}
-
-TORCH_LIBRARY_IMPL(imtskit_special, Meta, m) {
-    m.impl("spectral_norm", &spectral_norm_meta);
 }
 } // namespace imtskit_special
