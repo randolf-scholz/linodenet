@@ -1,4 +1,7 @@
-r"""Fallback implementations of singular triplet and spectral norm routines."""
+r"""Fallback implementations of singular triplet and spectral norm routines.
+
+The math behind this module is explained in `imtskit_special/singular_triplet.md`.
+"""
 
 __all__ = [
     "State",
@@ -21,12 +24,16 @@ from ._export import _exportable
 
 
 class State(NamedTuple):
-    r"""The iteration state of the spectral norm."""
+    r"""The loop state of `_power_iter`."""
 
     budget: Tensor
+    r"""The number of remaining blocks of iterations."""
     converged: Tensor
+    r"""Whether the last block of iterations reached the tolerance."""
     u: Tensor
+    r"""The current estimate of the left singular vector."""
     v: Tensor
+    r"""The current estimate of the right singular vector."""
 
 
 def _power_iter(
@@ -40,7 +47,15 @@ def _power_iter(
 ) -> tuple[Tensor, Tensor, Tensor]:
     r"""Compute the dominant singular triplet via power iteration.
 
+    Alternates $u ← Av/‖Av‖$ and $v ← Aᵀu/‖Aᵀu‖$ until both residuals are small:
+
+    $$ \max(‖Av - σu‖, ‖Aᵀu - σv‖) < α + β⋅\max(‖Av‖, ‖Aᵀu‖) $$
+
+    where $α$ is `atol`, $β$ is `rtol` and $A$ is normalized by its largest absolute entry.
     Only $σ$ is differentiable, $u$ and $v$ are treated as constants.
+
+    Note:
+        The starting vectors `u0` and `v0` must be normalized.
 
     Note:
         Warnings and errors that depend on the result are skipped in compiled code.
@@ -55,16 +70,16 @@ def _power_iter(
     def body_fn(state: State, /) -> State:
         u = state.u
         v = state.v
-        # Note: must alternate, computing both grad_u and grad_v simultaneously would be incorrect.
-        # Note: perform multiple iterations, since the convergence check is expensive.
+        # Note: The updates must alternate. Simultaneous updates would yield two independent
+        #   sequences for u and v, whose signs need not match.
+        # Note: Perform multiple iterations, since the convergence check is expensive.
         for _ in range(INNER_LOOP_COUNT):
             grad_u = A_scaled.mv(v)  # gᵤ ← Av
             u = grad_u / vector_norm(grad_u)  # u ← gᵤ/‖gᵤ‖
             grad_v = A_scaled.mT.mv(u)  # gᵥ ← Aᵀu
             v = grad_v / vector_norm(grad_v)  # v ← gᵥ/‖gᵥ‖
 
-        # Note: important to get fresh grad_u and grad_v.
-        #   for the termination check we use the simultaneous gradients.
+        # Note: The convergence check needs both gradients at the current u and v.
         grad_u = A_scaled.mv(v)  # gᵤ ← Av
         grad_v = A_scaled.mT.mv(u)  # gᵥ ← Aᵀu
         scale_uv = torch.maximum(vector_norm(grad_u), vector_norm(grad_v))
@@ -75,8 +90,8 @@ def _power_iter(
         grad_u = grad_u.addcmul(sigma_u, u, value=-1.0)  # gᵤ ← gᵤ - σᵤu
         grad_v = grad_v.addcmul(sigma_v, v, value=-1.0)  # gᵥ ← gᵥ - σᵥv
 
-        # note: we must check sigma sign because it is possible u and v are
-        #   initialized such that Av=-σu and Aᵀu=-σv
+        # Note: After a full iteration, σ = ⟨u∣Av⟩ = ‖Aᵀu‖ ≥ 0 up to rounding errors, so the
+        #   sign checks are only a safeguard.
         converged = (
             (vector_norm(grad_u) < tol)
             & (vector_norm(grad_v) < tol)
@@ -90,7 +105,7 @@ def _power_iter(
         scale = A.abs().max()
         A_scaled = A / torch.where(scale == 0, 1.0, scale)
 
-        # Note: torch.while_loop cannot capture floats that are symbolic when compiling.
+        # Note: `torch.while_loop` cannot capture floats that are symbolic when compiling.
         atol_t = torch.as_tensor(atol, device=A.device, dtype=A.dtype)
         rtol_t = torch.as_tensor(rtol, device=A.device, dtype=A.dtype)
 
@@ -143,6 +158,9 @@ def _singular_vectors_vjp(
     Note:
         For repeated largest singular values the derivative does not exist, and the
         result may be non-finite. At $A = 0$ the derivative is defined as zero.
+
+    Note:
+        See `imtskit_special/singular_triplet.md` for a formulation with a smaller system.
     """
     m, n = A.shape
     is_zero = sigma == 0
@@ -278,18 +296,33 @@ def spectral_norm(
     $$ ∂‖A‖₂/∂A = uvᵀ $$
 
     where $u$ and $v$ are the corresponding unit left and right singular vectors.
-    At repeated largest singular values, this gradient is not unique.
+    If the largest singular value is repeated or zero, then $uvᵀ$ is one of several
+    subgradients.
+
+    Args:
+        A: The input matrix of shape `(m, n)`.
+        u0: The initial left vector of shape `(m,)`. Only used if $A = 0$, since the first
+            step overwrites it. If `None`, it is sampled randomly.
+        v0: The initial right vector of shape `(n,)`. Must not be orthogonal to the dominant
+            right singular vector, otherwise the iteration may silently converge to another
+            singular triplet. If `None`, it is sampled randomly.
+        maxiter: The maximum number of power iterations. It is rounded down to a multiple
+            of 8, but at least 8 iterations are always allowed, since convergence is only
+            checked every 8 iterations. If `None`, a default based on the dtype is used.
+        atol: The absolute tolerance, relative to the largest absolute entry of $A$.
+        rtol: The relative tolerance.
+
+    Returns:
+        The spectral norm of $A$ as a scalar tensor.
+
+    Raises:
+        TypeError: If the shape or dtype of `A`, `u0` or `v0` is invalid.
+        ValueError: If `maxiter`, `atol` or `rtol` is not positive.
+        RuntimeError: If the result is not finite. Skipped in compiled code, like the
+            warning if the iteration does not converge.
 
     Note:
-        `maxiter` is the maximum number of power iterations. It must be positive and is
-        rounded down to a multiple of 8, but at least 8 iterations are always allowed,
-        since convergence is only checked every 8 iterations.
-
-    Note:
-        The iteration runs without gradient tracking. Differentiating $σ = uᵀAv$ with
-        $u$ and $v$ held constant yields exactly $uvᵀ$, so no custom backward is needed.
-        This matters for `torch.export`, which inlines the forward pass of a
-        `torch.autograd.Function` and discards its custom backward.
+        The iteration converges slowly if the two largest singular values are close.
 
     References:
         - Spectral Normalization for Generative Adversarial Networks
@@ -298,6 +331,8 @@ def spectral_norm(
           <https://openreview.net/forum?id=B1QRgziT->
     """
     args = _parse_args(A, u0=u0, v0=v0, maxiter=maxiter, atol=atol, rtol=rtol)
+    # Differentiating σ = uᵀAv with constant u and v yields exactly uvᵀ, so there is no need
+    # for a custom backward, which `torch.export` would discard.
     sigma, _, _ = _power_iter(*args)
     return sigma
 
@@ -312,12 +347,48 @@ def singular_triplet(
     atol: float = 1e-6,
     rtol: float = 1e-6,
 ) -> tuple[Tensor, Tensor, Tensor]:
-    r"""Compute the dominant singular triplet of a matrix.
+    r"""Compute the dominant singular triplet of a matrix by power iteration.
+
+    The dominant singular triplet $(σ, u, v)$ consists of the largest singular value of $A$
+    and the corresponding unit left and right singular vectors:
+
+    $$ Av = σu \qquad Aᵀu = σv $$
+
+    Args:
+        A: The input matrix of shape `(m, n)`.
+        u0: The initial left vector of shape `(m,)`. Only used if $A = 0$, since the first
+            step overwrites it. If `None`, it is sampled randomly.
+        v0: The initial right vector of shape `(n,)`. Must not be orthogonal to the dominant
+            right singular vector, otherwise the iteration may silently converge to another
+            singular triplet. If `None`, it is sampled randomly.
+        maxiter: The maximum number of power iterations. It is rounded down to a multiple
+            of 8, but at least 8 iterations are always allowed, since convergence is only
+            checked every 8 iterations. If `None`, a default based on the dtype is used.
+        atol: The absolute tolerance, relative to the largest absolute entry of $A$.
+        rtol: The relative tolerance.
+
+    Returns:
+        The tuple $(σ, u, v)$, with shapes `()`, `(m,)` and `(n,)`.
+
+    Raises:
+        TypeError: If the shape or dtype of `A`, `u0` or `v0` is invalid.
+        ValueError: If `maxiter`, `atol` or `rtol` is not positive.
+        RuntimeError: If the result is not finite. Skipped in compiled code, like the
+            warning if the iteration does not converge.
 
     Note:
-        `maxiter` is the maximum number of power iterations. It must be positive and is
-        rounded down to a multiple of 8, but at least 8 iterations are always allowed,
-        since convergence is only checked every 8 iterations.
+        The vectors are only unique up to a common sign, since $(σ, -u, -v)$ is a singular
+        triplet as well. Loss functions should be invariant under this change of sign.
+
+    Note:
+        The iteration converges slowly if the two largest singular values are close. If they
+        are equal, then $u$ and $v$ are neither unique nor differentiable, and their
+        gradients may be non-finite.
+
+    Note:
+        At $A = 0$, the function returns zero and the normalized starting vectors. The
+        derivatives of $u$ and $v$ are defined as zero, and $uvᵀ$ is used as the subgradient
+        of $σ$.
     """
     args = _parse_args(A, u0=u0, v0=v0, maxiter=maxiter, atol=atol, rtol=rtol)
     return _singular_triplet_dispatch(*args)
