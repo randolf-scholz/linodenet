@@ -13,12 +13,7 @@ from torch import Tensor, nn
 from imtskit_special import spectral_norm, spectral_norm_native
 from imtskit_special.compiled import spectral_norm as spectral_norm_cpp
 from imtskit_special.fallbacks import spectral_norm as spectral_norm_py
-from imtskit_special.fallbacks.singular_triplet import (
-    State,
-    _body_fn as body_fn,
-    _cond_fn as cond_fn,
-    _power_iter as spectral_norm_impl,
-)
+from imtskit_special.fallbacks.singular_triplet import _power_iter
 from tests.testing import DEVICES, SEEDS_5, TestSuite, timer
 from tests.testing.examples import ExampleWithKnownSVD
 
@@ -142,67 +137,21 @@ def test_same_errors_and_warnings(A: Tensor, error: type[Exception] | None) -> N
 class TestPythonFallback:
     r"""Check compilation of the Python power iteration loop."""
 
+    @pytest.mark.filterwarnings("ignore:No convergence")
     def test_compile_torch_while(self) -> None:
-        A = torch.randn(8, 4)
-        u = torch.randn(8)
-        v = torch.randn(4)
+        A = torch.randn(8, 4, dtype=torch.float64)
+        u = torch.randn(8, dtype=torch.float64)
+        v = torch.randn(4, dtype=torch.float64)
 
-        maxiter = 10
-        atol = 1e-6
-        rtol = 1e-6
-        budget = torch.as_tensor(maxiter, device=A.device, dtype=torch.int32)
-        converged = torch.tensor(False, device=A.device)
-        atol_t = torch.as_tensor(atol, device=A.device, dtype=A.dtype)
-        rtol_t = torch.as_tensor(rtol, device=A.device, dtype=A.dtype)
-
-        # test with plain python
-        state = State(budget, converged, u, v, A, atol_t, rtol_t)
-        assert cond_fn(state)
-        while cond_fn(state):
-            state = body_fn(state)
-        assert not cond_fn(state)
-
-        # test with torch.compiled cond_fn, body_fn
-        compiled_body_fn = torch.compile(body_fn)
-        compiled_cond_fn = torch.compile(cond_fn)
-        state = State(budget, converged, u, v, A, atol_t, rtol_t)
-        assert compiled_cond_fn(state)
-        while compiled_cond_fn(state):
-            state = compiled_body_fn(state)
-        assert not compiled_cond_fn(state)
-
-        # test with torch.while_loop
-        state = State(budget, converged, u, v, A, atol_t, rtol_t)
-        assert cond_fn(state)
-        state = torch.while_loop(
-            cond_fn=cond_fn,
-            body_fn=body_fn,
-            carried_inputs=(state,),
-        )
-        assert not cond_fn(state)
-
-        @torch.compile
-        def loop_body(st: State) -> State:
-            return torch.while_loop(
-                cond_fn=cond_fn,
-                body_fn=body_fn,
-                carried_inputs=(st,),
-            )
-
-        state = State(budget, converged, u, v, A, atol_t, rtol_t)
-        assert cond_fn(state)
-        state = loop_body(state)
-        assert not cond_fn(state)
-
-        # check forward_impl
-        spectral_norm_impl(A, u, v, 10, atol, rtol)
-        compiled_impl = torch.compile(spectral_norm_impl)
-        compiled_impl(A, u, v, 10, atol, rtol)
+        # check the power iteration
+        expected = _power_iter(A, u, v, 80, 1e-6, 1e-6)
+        actual = torch.compile(_power_iter)(A, u, v, 80, 1e-6, 1e-6)
+        torch.testing.assert_close(actual, expected)
 
         # check the entire spectral norm implementation
-        spectral_norm_py(A, maxiter=10)
-        compiled_spectral_norm = torch.compile(spectral_norm_py)
-        compiled_spectral_norm(A, maxiter=10)
+        sigma = spectral_norm_py(A, u0=u, v0=v, maxiter=80)
+        compiled_sigma = torch.compile(spectral_norm_py)(A, u0=u, v0=v, maxiter=80)
+        torch.testing.assert_close(compiled_sigma, sigma)
 
 
 def inner(x: Tensor, y: Tensor) -> Tensor:
