@@ -1,4 +1,5 @@
 import math
+from unittest.mock import patch
 
 import numpy as np
 import pytest
@@ -10,7 +11,11 @@ from torch.special import log_ndtr
 
 from imtskit_special.compiled import ndtri_exp as ndtri_exp_cpp
 from imtskit_special.fallbacks import ndtri_exp as ndtri_exp_py
-from imtskit_special.fallbacks.ndtri_exp import LOWER_CUTOFF, UPPER_CUTOFF
+from imtskit_special.fallbacks.ndtri_exp import (
+    _COEFFICIENT_CACHE,
+    LOWER_CUTOFF,
+    UPPER_CUTOFF,
+)
 from tests.testing import DEVICES, DTYPES, TestSuite
 
 from .fixtures import Inputs, Operator, TestOperatorRegistration
@@ -34,6 +39,16 @@ class TestRegistration(TestOperatorRegistration):
     def make_inputs(self, device: str) -> Inputs:
         log_p = torch.tensor([-12.0, -1.0, -0.01], device=device, requires_grad=True)
         return (log_p,), {}
+
+    def test_backward_after_inference(self, inputs: Inputs) -> None:
+        r"""Coefficients cached on the first inference call must support later training."""
+        (log_p,), _ = inputs
+        with patch.dict(_COEFFICIENT_CACHE, clear=True):
+            with torch.inference_mode():
+                ndtri_exp_py(log_p)
+            ndtri_exp_py(log_p).sum().backward()
+        assert log_p.grad is not None
+        assert torch.isfinite(log_p.grad).all()
 
 
 def _scipy_ndtri_exp(values: Tensor, /) -> Tensor:
