@@ -145,41 +145,48 @@ def _singular_vectors_vjp(
 ) -> Tensor:
     r"""Compute the VJP of the singular vectors with respect to $A$.
 
-    Solves the linear system
+    The result is $pvᵀ + uqᵀ$, where $p ⟂ u$ and $q ⟂ v$ solve the linear system
 
     $$\begin{aligned}
-        σ(𝕀ₘ + uuᵀ)p - Aq  &= gᵤ \\
-        σ(𝕀ₙ + vvᵀ)q - Aᵀp &= gᵥ
+        σp - Aq  &= (𝕀ₘ - uuᵀ)gᵤ \\
+        σq - Aᵀp &= (𝕀ₙ - vvᵀ)gᵥ
     \end{aligned}$$
 
-    The rank one terms make it regular if $σ$ is a simple singular value. They only
-    affect the components of $p$ along $u$ and $q$ along $v$, which are projected out.
+    Eliminating one of the unknowns leaves a single system of size $\min(m, n)$.
 
     Note:
         For repeated largest singular values the derivative does not exist, and the
         result may be non-finite. At $A = 0$ the derivative is defined as zero.
-
-    Note:
-        See `imtskit_special/singular_triplet.md` for a formulation with a smaller system.
     """
     m, n = A.shape
     is_zero = sigma == 0
     sigma = torch.where(is_zero, 1.0, sigma)
-    k_u = sigma * (torch.eye(m, dtype=A.dtype, device=A.device) + torch.outer(u, u))
-    k_v = sigma * (torch.eye(n, dtype=A.dtype, device=A.device) + torch.outer(v, v))
-    k_mat = torch.cat(
-        [
-            torch.cat([k_u, -A], dim=1),
-            torch.cat([-A.mT, k_v], dim=1),
-        ],
-        dim=0,
-    )
-    c_vec = torch.where(is_zero, 0.0, torch.cat([g_u, g_v], dim=0))
+    # Divide the system by σ. With B = A/σ, ϕ = (𝕀ₘ-uuᵀ)gᵤ/σ and ψ = (𝕀ₙ-vvᵀ)gᵥ/σ, it becomes
+    #   p - Bq = ϕ  and  q - Bᵀp = ψ
+    # This avoids σ², which can overflow or underflow.
+    B = A / sigma
+    phi = torch.where(is_zero, 0.0, (g_u - vecdot(u, g_u) * u) / sigma)
+    psi = torch.where(is_zero, 0.0, (g_v - vecdot(v, g_v) * v) / sigma)
 
-    x = torch.linalg.solve_ex(k_mat, c_vec).result
-    p = x[:m]
-    q = x[m:]
+    # Eliminate the larger unknown. The remaining matrix is singular, since BBᵀu = u and
+    #   BᵀBv = v. Adding uuᵀ or vvᵀ makes it regular if σ is a simple singular value, and
+    #   does not change the solution, since p ⟂ u and q ⟂ v.
+    if m < n:
+        # Insert q = Bᵀp + ψ into the first equation: (𝕀ₘ - BBᵀ)p = ϕ + Bψ
+        k_mat = (
+            torch.eye(m, dtype=A.dtype, device=A.device) + torch.outer(u, u) - B @ B.mT
+        )
+        p = torch.linalg.solve_ex(k_mat, phi + B.mv(psi)).result
+        q = B.mT.mv(p) + psi
+    else:
+        # Insert p = Bq + ϕ into the second equation: (𝕀ₙ - BᵀB)q = ψ + Bᵀϕ
+        k_mat = (
+            torch.eye(n, dtype=A.dtype, device=A.device) + torch.outer(v, v) - B.mT @ B
+        )
+        q = torch.linalg.solve_ex(k_mat, psi + B.mT.mv(phi)).result
+        p = B.mv(q) + phi
 
+    # Project again, since u and v are only accurate up to the tolerance.
     g_u_out = torch.outer(p - vecdot(u, p) * u, v)
     g_v_out = torch.outer(u, q - vecdot(v, q) * v)
     return g_u_out + g_v_out

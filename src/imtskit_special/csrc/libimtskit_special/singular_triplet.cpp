@@ -12,7 +12,6 @@
 
 using torch::optional;
 using torch::Tensor;
-using torch::cat;
 using torch::outer;
 using torch::autograd::variable_list;
 using torch::autograd::AutogradContext;
@@ -144,13 +143,12 @@ namespace {
 
     /** @brief Compute the VJP of the singular vectors with respect to A.
      *
-     * Solves the linear system
+     * The result is pvᵀ + uqᵀ, where p ⟂ u and q ⟂ v solve the linear system
      *
-     *     [ σ(𝕀ₘ + uuᵀ) | -A          ] ⋅ [p] = [ϕ]
-     *     [ -Aᵀ         | σ(𝕀ₙ + vvᵀ) ]   [q]   [ψ]
+     *     σp - Aq  = (𝕀ₘ - uuᵀ)g_u
+     *     σq - Aᵀp = (𝕀ₙ - vvᵀ)g_v
      *
-     * The rank one terms make it regular if σ is a simple singular value. They only
-     * affect the components of p along u and q along v, which are projected out.
+     * Eliminating one of the unknowns leaves a single system of size min(M, N).
      *
      * @note For repeated largest singular values the derivative does not exist, and the
      *     result may be non-finite. At A = 0 the derivative is defined as zero.
@@ -158,24 +156,40 @@ namespace {
      */
     auto singular_vectors_vjp(
         const Tensor &A, const Tensor &sigma_in, const Tensor &u,
-        const Tensor &v, const Tensor &phi, const Tensor &psi
+        const Tensor &v, const Tensor &g_u, const Tensor &g_v
     ) -> Tensor {
         const auto M = A.sym_size(0);
         const auto N = A.sym_size(1);
         const Tensor is_zero = sigma_in == 0;
         const Tensor sigma = torch::where(is_zero, 1.0, sigma_in);
-        const Tensor K_u = sigma * (at::eye_symint(M, A.options()) + outer(u, u));
-        const Tensor K_v = sigma * (at::eye_symint(N, A.options()) + outer(v, v));
-        const Tensor K = cat({cat({K_u, -A}, 1), cat({-A.mT(), K_v}, 1)}, 0);
-        const Tensor c = torch::where(is_zero, 0.0, cat({phi, psi}, 0));
+        // Divide the system by σ. With B = A/σ, ϕ = (𝕀ₘ-uuᵀ)g_u/σ and ψ = (𝕀ₙ-vvᵀ)g_v/σ, it becomes
+        //   p - Bq = ϕ  and  q - Bᵀp = ψ
+        // This avoids σ², which can overflow or underflow.
+        const Tensor B = A / sigma;
+        const Tensor B_t = B.mT();
+        const Tensor phi = torch::where(is_zero, 0.0, (g_u - at::linalg_vecdot(u, g_u) * u) / sigma);
+        const Tensor psi = torch::where(is_zero, 0.0, (g_v - at::linalg_vecdot(v, g_v) * v) / sigma);
 
-        const Tensor x = std::get<0>(at::linalg_solve_ex(K, c));
-        const Tensor p = x.slice_symint(0, 0, M);
-        const Tensor q = x.slice_symint(0, M);
+        // Eliminate the larger unknown. The remaining matrix is singular, since BBᵀu = u and
+        //   BᵀBv = v. Adding uuᵀ or vvᵀ makes it regular if σ is a simple singular value, and
+        //   does not change the solution, since p ⟂ u and q ⟂ v.
+        Tensor p;
+        Tensor q;
+        if (M < N) {
+            // Insert q = Bᵀp + ψ into the first equation: (𝕀ₘ - BBᵀ)p = ϕ + Bψ
+            const Tensor K = at::eye_symint(M, A.options()) + outer(u, u) - B.mm(B_t);
+            p = std::get<0>(at::linalg_solve_ex(K, phi + B.mv(psi)));
+            q = B_t.mv(p) + psi;
+        } else {
+            // Insert p = Bq + ϕ into the second equation: (𝕀ₙ - BᵀB)q = ψ + Bᵀϕ
+            const Tensor K = at::eye_symint(N, A.options()) + outer(v, v) - B_t.mm(B);
+            q = std::get<0>(at::linalg_solve_ex(K, psi + B_t.mv(phi)));
+            p = B.mv(q) + phi;
+        }
 
-        const Tensor g_u = outer(p - at::linalg_vecdot(u, p) * u, v);
-        const Tensor g_v = outer(u, q - at::linalg_vecdot(v, q) * v);
-        return g_u + g_v;
+        // Project again, since u and v are only accurate up to the tolerance.
+        return outer(p - at::linalg_vecdot(u, p) * u, v)
+            + outer(u, q - at::linalg_vecdot(v, q) * v);
     }
 
     // Call the numerical kernel through the dispatcher, which keeps its data-dependent
@@ -213,7 +227,7 @@ namespace {
         /** @brief Compute the VJP for the outer gradients ξ, ϕ and ψ of σ, u and v.
          *
          *     ξᵀ(∂σ/∂A)             = ξ⋅uvᵀ
-         *     ϕᵀ(∂u/∂A) + ψᵀ(∂v/∂A) = (𝕀ₘ-uuᵀ)pvᵀ + uqᵀ(𝕀ₙ-vvᵀ)
+         *     ϕᵀ(∂u/∂A) + ψᵀ(∂v/∂A) = pvᵀ + uqᵀ
          *
          * where p and q are the solutions of the linear system in singular_vectors_vjp.
          */

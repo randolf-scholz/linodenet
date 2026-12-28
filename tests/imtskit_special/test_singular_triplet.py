@@ -80,22 +80,36 @@ class TestRegistration(TestOperatorRegistration):
             (A.new_tensor(0.0), kwargs["u0"], kwargs["v0"]),
         )
 
-    def test_gradcheck(self, device: str) -> None:
+    @pytest.mark.parametrize("impl", [singular_triplet_cpp, singular_triplet_py])
+    @pytest.mark.parametrize("transpose", [False, True])
+    def test_gradcheck(
+        self, impl: Callable[..., Any], device: str, *, transpose: bool
+    ) -> None:
         r"""Check all three Jacobians away from repeated singular values."""
         A = torch.tensor(
-            [[3.0, 4.0, 1.0], [1.0, -1.0, 2.0]],
-            dtype=torch.float64,
-            device=device,
-            requires_grad=True,
+            [[3.0, 4.0, 1.0], [1.0, -1.0, 2.0]], dtype=torch.float64, device=device
         )
-        fn = partial(
-            singular_triplet_cpp,
-            u0=A.new_ones(2),
-            v0=A.new_ones(3),
-            atol=1e-12,
-            rtol=1e-12,
-        )
+        A = (A.mT if transpose else A).contiguous().requires_grad_()
+        m, n = A.shape
+        fn = partial(impl, u0=A.new_ones(m), v0=A.new_ones(n), atol=1e-12, rtol=1e-12)
         torch.autograd.gradcheck(fn, (A,), nondet_tol=1e-12)
+
+    @pytest.mark.parametrize("impl", [singular_triplet_cpp, singular_triplet_py])
+    @pytest.mark.parametrize("scale", [1e-30, 1e30])
+    def test_backward_extreme_scale(
+        self, impl: Callable[..., Any], device: str, scale: float
+    ) -> None:
+        r"""The VJP must not overflow or underflow, even if σ² does."""
+        A = torch.tensor([[5.0, 0.0, 0.0], [0.0, 2.0, 0.0]], device=device)
+        A = (scale * A).requires_grad_()
+        # Start at the solution, so that the result is exact up to rounding errors.
+        u0, v0 = A.new_tensor([1.0, 0.0]), A.new_tensor([1.0, 0.0, 0.0])
+        _, u, v = impl(A, u0=u0, v0=v0)
+        # The derivatives of u and v are inversely proportional to the scale of A.
+        g_u, g_v = A.new_tensor([1.0, 21.0]), A.new_tensor([1.0, 42.0, 5.0])
+        (grad,) = torch.autograd.grad((u, v), A, (g_u, g_v))
+        expected = A.new_tensor([[0.0, 12.0, 1.0], [9.0, 0.0, 0.0]])
+        torch.testing.assert_close(scale * grad, expected)
 
     @pytest.fixture(params=["σ", "u", "v", "σuv"], ids=["sigma", "u", "v", "all"])
     def selected_outputs(self, request: pytest.FixtureRequest) -> None:
