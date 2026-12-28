@@ -22,11 +22,11 @@ constexpr double LOG_HALF = -std::numbers::ln2;
 constexpr double LOG_2PI = 1.8378770664093453;
 
 void check_bimodal_args(const Tensor &x, const Tensor &mu, const Tensor &sigma) {
-    TORCH_CHECK(x.is_floating_point(), "x must be a floating point tensor.");
-    TORCH_CHECK(mu.is_floating_point(), "mu must be a floating point tensor.");
-    TORCH_CHECK(sigma.is_floating_point(), "sigma must be a floating point tensor.");
-    TORCH_CHECK(x.dtype() == mu.dtype(), "x and mu must have the same dtype.");
-    TORCH_CHECK(x.dtype() == sigma.dtype(), "x and sigma must have the same dtype.");
+    TORCH_CHECK_TYPE(x.is_floating_point(), "x must be a floating point tensor.");
+    TORCH_CHECK_TYPE(mu.is_floating_point(), "mu must be a floating point tensor.");
+    TORCH_CHECK_TYPE(sigma.is_floating_point(), "sigma must be a floating point tensor.");
+    TORCH_CHECK_TYPE(x.dtype() == mu.dtype(), "x and mu must have the same dtype.");
+    TORCH_CHECK_TYPE(x.dtype() == sigma.dtype(), "x and sigma must have the same dtype.");
 }
 
 void check_mixture_args(
@@ -35,17 +35,17 @@ void check_mixture_args(
     const Tensor &mus,
     const Tensor &sigmas
 ) {
-    TORCH_CHECK(x.is_floating_point(), "x must be a floating point tensor.");
-    TORCH_CHECK(weights.is_floating_point(), "weights must be a floating point tensor.");
-    TORCH_CHECK(mus.is_floating_point(), "mus must be a floating point tensor.");
-    TORCH_CHECK(sigmas.is_floating_point(), "sigmas must be a floating point tensor.");
-    TORCH_CHECK(weights.dtype() == x.dtype(), "weights must have the same dtype as x.");
-    TORCH_CHECK(mus.dtype() == x.dtype(), "mus must have the same dtype as x.");
-    TORCH_CHECK(sigmas.dtype() == x.dtype(), "sigmas must have the same dtype as x.");
-    TORCH_CHECK(weights.dim() == 1, "weights must be 1D.");
-    TORCH_CHECK(mus.dim() == 1, "mus must be 1D.");
-    TORCH_CHECK(sigmas.dim() == 1, "sigmas must be 1D.");
-    TORCH_CHECK(
+    TORCH_CHECK_TYPE(x.is_floating_point(), "x must be a floating point tensor.");
+    TORCH_CHECK_TYPE(weights.is_floating_point(), "weights must be a floating point tensor.");
+    TORCH_CHECK_TYPE(mus.is_floating_point(), "mus must be a floating point tensor.");
+    TORCH_CHECK_TYPE(sigmas.is_floating_point(), "sigmas must be a floating point tensor.");
+    TORCH_CHECK_TYPE(weights.dtype() == x.dtype(), "weights must have the same dtype as x.");
+    TORCH_CHECK_TYPE(mus.dtype() == x.dtype(), "mus must have the same dtype as x.");
+    TORCH_CHECK_TYPE(sigmas.dtype() == x.dtype(), "sigmas must have the same dtype as x.");
+    TORCH_CHECK_TYPE(weights.dim() == 1, "weights must be 1D.");
+    TORCH_CHECK_TYPE(mus.dim() == 1, "mus must be 1D.");
+    TORCH_CHECK_TYPE(sigmas.dim() == 1, "sigmas must be 1D.");
+    TORCH_CHECK_TYPE(
         weights.size(0) == mus.size(0) && weights.size(0) == sigmas.size(0),
         "weights, mus, and sigmas must have the same number of components."
     );
@@ -797,7 +797,7 @@ auto gaussian_to_bimodal_meta(
     const int64_t maxiter
 ) -> Tensor {
     check_bimodal_args(y, mu, sigma);
-    TORCH_CHECK(maxiter >= 0, "maxiter must be a non-negative integer.");
+    TORCH_CHECK_VALUE(maxiter >= 0, "maxiter must be a non-negative integer.");
     const auto tensors = torch::broadcast_tensors({y, mu, sigma});
     return torch::empty_like(tensors[0]);
 }
@@ -840,7 +840,7 @@ auto gaussian_to_mixture_meta(
     const int64_t maxiter
 ) -> Tensor {
     check_mixture_args(y, weights, mus, sigmas);
-    TORCH_CHECK(maxiter >= 0, "maxiter must be a non-negative integer.");
+    TORCH_CHECK_VALUE(maxiter >= 0, "maxiter must be a non-negative integer.");
     return torch::empty_like(y);
 }
 
