@@ -8,7 +8,7 @@ __all__ = [
 
 
 from abc import ABC, abstractmethod
-from collections.abc import Callable, Iterable
+from collections.abc import Callable
 from typing import Any
 
 import pytest
@@ -72,10 +72,6 @@ class TestOperatorRegistration(ABC):
         r"""Override to exercise a public wrapper with the same calling convention."""
         return _OperatorModule(op)
 
-    def export_inputs(self, inputs: Inputs) -> Iterable[Inputs]:
-        r"""Include additional shape-compatible examples to exercise data-dependent branches."""
-        yield inputs
-
     def grad_outputs(self, outputs: tuple[Tensor, ...]) -> tuple[Tensor | None, ...]:
         r"""Return one cotangent per output. Use None to omit an output from backward."""
         return tuple(
@@ -118,11 +114,11 @@ class TestOperatorRegistration(ABC):
     @torch.no_grad()
     def test_compiled_forward(self, model: nn.Module, inputs: Inputs) -> None:
         r"""Check that the forward pass compiles and runs without graph breaks."""
+        args, kwargs = inputs
         compiled = torch.compile(model, fullgraph=True)
-        for args, kwargs in self.export_inputs(inputs):
-            actual = compiled(*args, **kwargs)
-            expected = model(*args, **kwargs)
-            torch.testing.assert_close(actual, expected)
+        actual = compiled(*args, **kwargs)
+        expected = model(*args, **kwargs)
+        torch.testing.assert_close(actual, expected)
 
     def test_compiled_backward(self, model: nn.Module, inputs: Inputs) -> None:
         r"""Check AOTAutograd and direct capture of the eager and compiled backward."""
@@ -136,13 +132,12 @@ class TestOperatorRegistration(ABC):
     @pytest.mark.parametrize("strict", [True, False])
     @torch.no_grad()
     def test_export(self, model: nn.Module, inputs: Inputs, *, strict: bool) -> None:
-        r"""Compare a single exported graph with eager execution across examples."""
+        r"""Compare the exported graph with eager execution."""
         args, kwargs = inputs
         exported = torch.export.export(model, args, kwargs, strict=strict).module()
-        for args, kwargs in self.export_inputs(inputs):
-            actual = exported(*args, **kwargs)
-            expected = model(*args, **kwargs)
-            torch.testing.assert_close(actual, expected)
+        actual = exported(*args, **kwargs)
+        expected = model(*args, **kwargs)
+        torch.testing.assert_close(actual, expected)
 
     @pytest.mark.parametrize("strict", [True, False])
     def test_export_backward(

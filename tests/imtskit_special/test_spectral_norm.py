@@ -1,6 +1,6 @@
 r"""Test the spectral norm implementation."""
 
-from collections.abc import Callable, Iterable
+from collections.abc import Callable
 from typing import Any
 
 import pytest
@@ -21,6 +21,10 @@ from tests.testing.examples import ExampleWithKnownSVD
 
 from .fixtures import Inputs, Operator, TestOperatorRegistration
 
+_cpp_only = pytest.mark.parametrize(
+    "op", [torch.ops.imtskit_special.spectral_norm.default], indirect=True, ids=["cpp"]
+)
+
 
 class TestRegistration(TestOperatorRegistration):
     @pytest.fixture(
@@ -28,18 +32,34 @@ class TestRegistration(TestOperatorRegistration):
         ids=["cpp", "python"],
     )
     def op(self, request: pytest.FixtureRequest) -> Operator:
-        self.is_cpp = request.param is not spectral_norm_py
         return request.param
 
     def make_inputs(self, device: str) -> Inputs:
         A = torch.tensor([[3.0, 4.0, 0.0], [0.0, 0.0, 1.0]], device=device)
         return (A.requires_grad_(),), {"u0": A.new_ones(2), "v0": A.new_ones(3)}
 
-    def export_inputs(self, inputs: Inputs) -> Iterable[Inputs]:
-        yield inputs
-        if self.is_cpp:
-            (A,), kwargs = inputs
-            yield (torch.zeros_like(A),), kwargs
+    @_cpp_only
+    @pytest.mark.parametrize("strict", [True, False])
+    @torch.no_grad()
+    def test_export_zero_matrix(
+        self, model: nn.Module, inputs: Inputs, *, strict: bool
+    ) -> None:
+        r"""A graph exported with a nonzero matrix must also handle zero."""
+        (A,), kwargs = inputs
+        exported = torch.export.export(model, (A,), kwargs, strict=strict).module()
+        zero = torch.zeros_like(A)
+        torch.testing.assert_close(model(zero, **kwargs), A.new_tensor(0.0))
+        torch.testing.assert_close(exported(zero, **kwargs), A.new_tensor(0.0))
+
+    @_cpp_only
+    @torch.no_grad()
+    def test_compiled_zero_matrix(self, model: nn.Module, inputs: Inputs) -> None:
+        (A,), kwargs = inputs
+        compiled = torch.compile(model, fullgraph=True)
+        compiled(A, **kwargs)
+        torch.testing.assert_close(
+            compiled(torch.zeros_like(A), **kwargs), A.new_tensor(0.0)
+        )
 
     def test_value_and_gradient(self, model: nn.Module, inputs: Inputs) -> None:
         (A,), kwargs = inputs
@@ -49,10 +69,6 @@ class TestRegistration(TestOperatorRegistration):
         torch.testing.assert_close(
             A.grad, A.new_tensor([[1.2, 1.6, 0.0], [0.0, 0.0, 0.0]])
         )
-        if self.is_cpp:
-            torch.testing.assert_close(
-                model(torch.zeros_like(A), **kwargs), A.new_tensor(0.0)
-            )
 
 
 class TestPythonFallback:

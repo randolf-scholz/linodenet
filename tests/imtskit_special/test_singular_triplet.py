@@ -1,4 +1,4 @@
-from collections.abc import Callable, Iterable
+from collections.abc import Callable
 from functools import partial
 from typing import Any
 
@@ -18,6 +18,13 @@ from tests.testing import DEVICES, SEEDS_5, TestSuite, timer
 from tests.testing.examples import ExampleWithKnownSVD
 
 from .fixtures import Inputs, Operator, TestOperatorRegistration
+
+_cpp_only = pytest.mark.parametrize(
+    "op",
+    [torch.ops.imtskit_special.singular_triplet.default],
+    indirect=True,
+    ids=["cpp"],
+)
 
 
 class TestRegistration(TestOperatorRegistration):
@@ -41,11 +48,30 @@ class TestRegistration(TestOperatorRegistration):
             "v0": A.new_tensor([1.0, 0.0, 0.0]),
         }
 
-    def export_inputs(self, inputs: Inputs) -> Iterable[Inputs]:
-        yield inputs
-        if self.is_cpp:
-            (A,), kwargs = inputs
-            yield (torch.zeros_like(A),), kwargs
+    @_cpp_only
+    @pytest.mark.parametrize("strict", [True, False])
+    @torch.no_grad()
+    def test_export_zero_matrix(
+        self, model: nn.Module, inputs: Inputs, *, strict: bool
+    ) -> None:
+        r"""A graph exported with a nonzero matrix must also handle zero."""
+        (A,), kwargs = inputs
+        exported = torch.export.export(model, (A,), kwargs, strict=strict).module()
+        torch.testing.assert_close(
+            exported(torch.zeros_like(A), **kwargs),
+            (A.new_tensor(0.0), kwargs["u0"], kwargs["v0"]),
+        )
+
+    @_cpp_only
+    @torch.no_grad()
+    def test_compiled_zero_matrix(self, model: nn.Module, inputs: Inputs) -> None:
+        (A,), kwargs = inputs
+        compiled = torch.compile(model, fullgraph=True)
+        compiled(A, **kwargs)
+        torch.testing.assert_close(
+            compiled(torch.zeros_like(A), **kwargs),
+            (A.new_tensor(0.0), kwargs["u0"], kwargs["v0"]),
+        )
 
     def test_gradcheck(self, device: str) -> None:
         r"""Check all three Jacobians away from repeated singular values."""
