@@ -115,12 +115,14 @@ def _get_coeffs(
     key = (device, dtype)
     coeffs = _COEFFICIENT_CACHE.get(key)
     if coeffs is None:
-        coeffs = (
-            torch.tensor(_P1, device=device, dtype=dtype),
-            torch.tensor(_Q1, device=device, dtype=dtype),
-            torch.tensor(_P2, device=device, dtype=dtype),
-            torch.tensor(_Q2, device=device, dtype=dtype),
-        )
+        # Backward may need to save these constants even if inference populated the cache.
+        with torch.inference_mode(False):
+            coeffs = (
+                torch.tensor(_P1, device=device, dtype=dtype),
+                torch.tensor(_Q1, device=device, dtype=dtype),
+                torch.tensor(_P2, device=device, dtype=dtype),
+                torch.tensor(_Q2, device=device, dtype=dtype),
+            )
         _COEFFICIENT_CACHE[key] = coeffs
     return coeffs
 

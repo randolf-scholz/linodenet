@@ -8,14 +8,17 @@ __all__ = [
 
 
 from abc import ABC, abstractmethod
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from pathlib import Path
 from typing import Any
 
 import pytest
 import torch
 from torch import Tensor, nn
+from torch._dynamo import reset_code
 from torch._dynamo.compiled_autograd import _enable as enable_compiled_autograd
 from torch._ops import OpOverload, OpOverloadPacket
+from torch.compiler import config as compiler_config
 from torch.library import CustomOpDef
 
 from tests.testing import DEVICES
@@ -68,9 +71,20 @@ class TestOperatorRegistration(ABC):
         return self.make_inputs(device)
 
     @pytest.fixture
-    def model(self, op: Operator) -> nn.Module:
+    def model(self, op: Operator) -> Iterator[nn.Module]:
         r"""Override to exercise a public wrapper with the same calling convention."""
-        return _OperatorModule(op)
+        # Each operator and device specializes the same forward code object.
+        reset_code(_OperatorModule.forward.__code__)
+        # AOTAutograd can reuse a graph traced before the native library was rebuilt.
+        tag = compiler_config.cache_key_tag
+        try:
+            for library in torch.ops.loaded_libraries:
+                path = Path(library)
+                if path.name == "libimtskit_special.so":
+                    compiler_config.cache_key_tag = f"{tag}:{path.stat().st_mtime_ns}"
+            yield _OperatorModule(op)
+        finally:
+            compiler_config.cache_key_tag = tag
 
     def grad_outputs(self, outputs: tuple[Tensor, ...]) -> tuple[Tensor | None, ...]:
         r"""Return one cotangent per output. Use None to omit an output from backward."""
@@ -84,6 +98,15 @@ class TestOperatorRegistration(ABC):
             pytest.skip("opcheck requires a registered operator")
         args, kwargs = inputs
         torch.library.opcheck(op, args, kwargs)
+
+    def test_inference_mode(self, model: nn.Module, inputs: Inputs) -> None:
+        r"""Check that bypassing autograd dispatch preserves the eager result."""
+        args, kwargs = inputs
+        with torch.no_grad():
+            expected = model(*args, **kwargs)
+        with torch.inference_mode():
+            actual = model(*args, **kwargs)
+        torch.testing.assert_close(actual, expected)
 
     def _backward(
         self, fn: Callable[..., Outputs], inputs: Inputs
