@@ -16,6 +16,7 @@ using torch::autograd::Function;
 using torch::autograd::variable_list;
 using torch::special::log_ndtr;
 
+namespace imtskit_special {
 namespace {
 constexpr double LOG_HALF = -std::numbers::ln2;
 constexpr double LOG_2PI = 1.8378770664093453;
@@ -68,24 +69,6 @@ auto bimodal_value_and_stats(
     ).clamp_(z_minus, z_plus);
     return {y, z_plus, z_minus};
 }
-
-auto bimodal_to_gaussian_value_and_grad_impl(
-    const Tensor &x,
-    const Tensor &mu,
-    const Tensor &sigma
-) -> std::tuple<Tensor, Tensor> {
-    const auto [fx, z_plus, z_minus] = bimodal_value_and_stats(x, mu, sigma);
-    const Tensor log_sigma = sigma.log();
-    const Tensor lower_bound = exp(-0.5 * (mu / sigma).square()) / sigma;
-    const Tensor upper_bound = sigma.reciprocal();
-    const Tensor y2 = fx.square();
-    const Tensor log_phi_plus = 0.5 * (y2 - z_plus.square()) - log_sigma + LOG_HALF;
-    const Tensor log_phi_minus = 0.5 * (y2 - z_minus.square()) - log_sigma + LOG_HALF;
-    const Tensor d_fx = exp(logaddexp(log_phi_plus, log_phi_minus)).clamp_(lower_bound, upper_bound);
-
-    return {fx, d_fx};
-}
-
 
 /*
  * \dv{y}{x} &= ½σ⁻¹(ℯ^{½(y²-z₊²)} + ℯ^{½(y²-z₋²)}) \\
@@ -172,39 +155,6 @@ auto gaussian_to_bimodal_guess(const Tensor &x, const Tensor &mu, const Tensor &
     // initial guess for the safeguarded Newton iteration.
     const Tensor lambda = exp(-0.5 * (mu / sigma).square()) / sigma;
     return imtskit_special::hard_bend(x, lambda, mu, sigma.reciprocal());
-}
-
-auto gaussian_to_bimodal_value_and_grad_impl(
-    const Tensor &y,
-    const Tensor &mu,
-    const Tensor &sigma,
-    const int64_t maxiter
-) -> std::tuple<Tensor, Tensor> {
-    const Tensor m = mu.abs();
-    Tensor lower = sigma * y - m;
-    Tensor upper = sigma * y + m;
-    Tensor x = gaussian_to_bimodal_guess(y, mu, sigma);
-    x = x.clamp_(lower, upper);
-    auto [fx, d_fx] = bimodal_to_gaussian_value_and_grad_impl(x, mu, sigma);
-    Tensor residual = fx - y;
-
-    for (int64_t i = 0; i < maxiter; ++i) {
-        // Since T is monotone, the sign of the residual tells us which side of the
-        // bracket still contains the inverse solution.
-        lower = torch::where(residual < 0, x, lower);
-        upper = torch::where(residual > 0, x, upper);
-        const Tensor x_newton = x - residual / d_fx;
-        const Tensor x_bisect = 0.5 * (lower + upper);
-        x = torch::where(
-            (x_newton >= lower) & (x_newton <= upper),
-            x_newton,
-            x_bisect
-        ).clamp_(lower, upper);
-        std::tie(fx, d_fx) = bimodal_to_gaussian_value_and_grad_impl(x, mu, sigma);
-        residual = fx - y;
-    }
-
-    return {x, d_fx.reciprocal()};
 }
 
 auto mixture_value_and_stats(
@@ -310,6 +260,56 @@ mixture_to_gaussian_derivatives2(
     return {d_x, d_weights, d_mus, d_sigmas, d2_x, d2_weights, d2_mus, d2_sigmas};
 }
 
+auto bimodal_to_gaussian_value_and_grad_impl(
+    const Tensor &x,
+    const Tensor &mu,
+    const Tensor &sigma
+) -> std::tuple<Tensor, Tensor> {
+    const auto [fx, z_plus, z_minus] = bimodal_value_and_stats(x, mu, sigma);
+    const Tensor log_sigma = sigma.log();
+    const Tensor lower_bound = exp(-0.5 * (mu / sigma).square()) / sigma;
+    const Tensor upper_bound = sigma.reciprocal();
+    const Tensor y2 = fx.square();
+    const Tensor log_phi_plus = 0.5 * (y2 - z_plus.square()) - log_sigma + LOG_HALF;
+    const Tensor log_phi_minus = 0.5 * (y2 - z_minus.square()) - log_sigma + LOG_HALF;
+    const Tensor d_fx = exp(logaddexp(log_phi_plus, log_phi_minus)).clamp_(lower_bound, upper_bound);
+
+    return {fx, d_fx};
+}
+
+auto gaussian_to_bimodal_value_and_grad_impl(
+    const Tensor &y,
+    const Tensor &mu,
+    const Tensor &sigma,
+    const int64_t maxiter
+) -> std::tuple<Tensor, Tensor> {
+    const Tensor m = mu.abs();
+    Tensor lower = sigma * y - m;
+    Tensor upper = sigma * y + m;
+    Tensor x = gaussian_to_bimodal_guess(y, mu, sigma);
+    x = x.clamp_(lower, upper);
+    auto [fx, d_fx] = bimodal_to_gaussian_value_and_grad_impl(x, mu, sigma);
+    Tensor residual = fx - y;
+
+    for (int64_t i = 0; i < maxiter; ++i) {
+        // Since T is monotone, the sign of the residual tells us which side of the
+        // bracket still contains the inverse solution.
+        lower = torch::where(residual < 0, x, lower);
+        upper = torch::where(residual > 0, x, upper);
+        const Tensor x_newton = x - residual / d_fx;
+        const Tensor x_bisect = 0.5 * (lower + upper);
+        x = torch::where(
+            (x_newton >= lower) & (x_newton <= upper),
+            x_newton,
+            x_bisect
+        ).clamp_(lower, upper);
+        std::tie(fx, d_fx) = bimodal_to_gaussian_value_and_grad_impl(x, mu, sigma);
+        residual = fx - y;
+    }
+
+    return {x, d_fx.reciprocal()};
+}
+
 auto mixture_to_gaussian_value_and_grad_impl(
     const Tensor &x,
     const Tensor &weights,
@@ -322,26 +322,6 @@ auto mixture_to_gaussian_value_and_grad_impl(
     const Tensor d_fx = exp(log_ratio + log_w - log_sigmas).sum(-1);
     return {fx, d_fx};
 }
-
-// Redispatch below Autograd to keep the Newton solve opaque during tracing.
-// Calling the numerical implementation directly would let the compiler
-// decompose the iteration and change the final iterate by a few ulps on CUDA.
-// The inverse map's second derivative, -T″(x) / T′(x)³, can amplify these
-// rounding errors, causing eager and compiled gradients to disagree.
-auto gaussian_to_mixture_value_and_grad(
-    const Tensor &y,
-    const Tensor &weights,
-    const Tensor &mus,
-    const Tensor &sigmas,
-    const int64_t maxiter
-) -> std::tuple<Tensor, Tensor> {
-    static const auto op = c10::Dispatcher::singleton()
-        .findSchemaOrThrow("imtskit_special::gaussian_to_mixture_value_and_grad", "")
-        .typed<decltype(gaussian_to_mixture_value_and_grad)>();
-    const at::AutoDispatchBelowAutograd guard;
-    return op.call(y, weights, mus, sigmas, maxiter);
-}
-
 
 auto gaussian_to_mixture_value_and_grad_impl(
     const Tensor &y,
@@ -663,6 +643,25 @@ struct MixtureToGaussianValueAndGrad : Function<MixtureToGaussianValueAndGrad> {
     }
 };
 
+// Redispatch below Autograd to keep the Newton solve opaque during tracing.
+// Calling the numerical implementation directly would let the compiler
+// decompose the iteration and change the final iterate by a few ulps on CUDA.
+// The inverse map's second derivative, -T″(x) / T′(x)³, can amplify these
+// rounding errors, causing eager and compiled gradients to disagree.
+auto redispatch_gaussian_to_mixture_value_and_grad(
+    const Tensor &y,
+    const Tensor &weights,
+    const Tensor &mus,
+    const Tensor &sigmas,
+    int64_t maxiter
+) -> std::tuple<Tensor, Tensor> {
+    static const auto op = c10::Dispatcher::singleton()
+        .findSchemaOrThrow("imtskit_special::gaussian_to_mixture_value_and_grad", "")
+        .typed<decltype(gaussian_to_mixture_value_and_grad_impl)>();
+    const at::AutoDispatchBelowAutograd guard;
+    return op.call(y, weights, mus, sigmas, maxiter);
+}
+
 struct GaussianToMixture : Function<GaussianToMixture> {
     static constexpr bool is_traceable = true;
 
@@ -674,7 +673,7 @@ struct GaussianToMixture : Function<GaussianToMixture> {
         const Tensor &sigmas,
         const int64_t maxiter
     ) -> Tensor {
-        const auto [x, _] = gaussian_to_mixture_value_and_grad(y, weights, mus, sigmas, maxiter);
+        const auto [x, _] = redispatch_gaussian_to_mixture_value_and_grad(y, weights, mus, sigmas, maxiter);
         ctx->save_for_backward({x, weights, mus, sigmas, y});
         return x;
     }
@@ -721,7 +720,7 @@ struct GaussianToMixtureValueAndGrad : Function<GaussianToMixtureValueAndGrad> {
         const Tensor &sigmas,
         const int64_t maxiter
     ) -> variable_list {
-        const auto [x, d_fx] = gaussian_to_mixture_value_and_grad(y, weights, mus, sigmas, maxiter);
+        const auto [x, d_fx] = redispatch_gaussian_to_mixture_value_and_grad(y, weights, mus, sigmas, maxiter);
         ctx->save_for_backward({x, weights, mus, sigmas, y});
         return {x, d_fx};
     }
@@ -775,9 +774,7 @@ struct GaussianToMixtureValueAndGrad : Function<GaussianToMixtureValueAndGrad> {
         };
     }
 };
-} // namespace
 
-namespace imtskit_special {
 auto bimodal_to_gaussian_meta(const Tensor &x, const Tensor &mu, const Tensor &sigma) -> Tensor {
     check_bimodal_args(x, mu, sigma);
     const auto tensors = torch::broadcast_tensors({x, mu, sigma});
@@ -813,38 +810,6 @@ auto gaussian_to_bimodal_value_and_grad_meta(
 ) -> std::tuple<Tensor, Tensor> {
     const Tensor x = gaussian_to_bimodal_meta(y, mu, sigma, maxiter);
     return {x, torch::empty_like(x)};
-}
-
-auto bimodal_to_gaussian(const Tensor &x, const Tensor &mu, const Tensor &sigma) -> Tensor {
-    return BimodalToGaussian::apply(x, mu, sigma);
-}
-
-auto bimodal_to_gaussian_value_and_grad(
-    const Tensor &x,
-    const Tensor &mu,
-    const Tensor &sigma
-) -> std::tuple<Tensor, Tensor> {
-    auto output = BimodalToGaussianValueAndGrad::apply(x, mu, sigma);
-    return {output[0], output[1]};
-}
-
-auto gaussian_to_bimodal(
-    const Tensor &y,
-    const Tensor &mu,
-    const Tensor &sigma,
-    const int64_t maxiter
-) -> Tensor {
-    return GaussianToBimodal::apply(y, mu, sigma, maxiter);
-}
-
-auto gaussian_to_bimodal_value_and_grad(
-    const Tensor &y,
-    const Tensor &mu,
-    const Tensor &sigma,
-    const int64_t maxiter
-) -> std::tuple<Tensor, Tensor> {
-    auto output = GaussianToBimodalValueAndGrad::apply(y, mu, sigma, maxiter);
-    return {output[0], output[1]};
 }
 
 auto mixture_to_gaussian_meta(
@@ -889,6 +854,24 @@ auto gaussian_to_mixture_value_and_grad_meta(
     const Tensor x = gaussian_to_mixture_meta(y, weights, mus, sigmas, maxiter);
     return {x, torch::empty_like(x)};
 }
+} // namespace
+
+auto bimodal_to_gaussian(
+    const Tensor &x,
+    const Tensor &mu,
+    const Tensor &sigma
+) -> Tensor {
+    return BimodalToGaussian::apply(x, mu, sigma);
+}
+
+auto gaussian_to_bimodal(
+    const Tensor &y,
+    const Tensor &mu,
+    const Tensor &sigma,
+    const int64_t maxiter
+) -> Tensor {
+    return GaussianToBimodal::apply(y, mu, sigma, maxiter);
+}
 
 auto mixture_to_gaussian(
     const Tensor &x,
@@ -899,16 +882,6 @@ auto mixture_to_gaussian(
     return MixtureToGaussian::apply(x, weights, mus, sigmas);
 }
 
-auto mixture_to_gaussian_value_and_grad(
-    const Tensor &x,
-    const Tensor &weights,
-    const Tensor &mus,
-    const Tensor &sigmas
-) -> std::tuple<Tensor, Tensor> {
-    auto output = MixtureToGaussianValueAndGrad::apply(x, weights, mus, sigmas);
-    return {output[0], output[1]};
-}
-
 auto gaussian_to_mixture(
     const Tensor &y,
     const Tensor &weights,
@@ -917,6 +890,35 @@ auto gaussian_to_mixture(
     const int64_t maxiter
 ) -> Tensor {
     return GaussianToMixture::apply(y, weights, mus, sigmas, maxiter);
+}
+
+auto bimodal_to_gaussian_value_and_grad(
+    const Tensor &x,
+    const Tensor &mu,
+    const Tensor &sigma
+) -> std::tuple<Tensor, Tensor> {
+    auto output = BimodalToGaussianValueAndGrad::apply(x, mu, sigma);
+    return {output[0], output[1]};
+}
+
+auto gaussian_to_bimodal_value_and_grad(
+    const Tensor &y,
+    const Tensor &mu,
+    const Tensor &sigma,
+    const int64_t maxiter
+) -> std::tuple<Tensor, Tensor> {
+    auto output = GaussianToBimodalValueAndGrad::apply(y, mu, sigma, maxiter);
+    return {output[0], output[1]};
+}
+
+auto mixture_to_gaussian_value_and_grad(
+    const Tensor &x,
+    const Tensor &weights,
+    const Tensor &mus,
+    const Tensor &sigmas
+) -> std::tuple<Tensor, Tensor> {
+    auto output = MixtureToGaussianValueAndGrad::apply(x, weights, mus, sigmas);
+    return {output[0], output[1]};
 }
 
 auto gaussian_to_mixture_value_and_grad(
@@ -930,7 +932,6 @@ auto gaussian_to_mixture_value_and_grad(
     return {output[0], output[1]};
 }
 
-
 TORCH_LIBRARY_FRAGMENT(imtskit_special, m) {
     m.def("bimodal_to_gaussian(Tensor _, Tensor mu, Tensor sigma) -> Tensor");
     m.def("gaussian_to_bimodal(Tensor _, Tensor mu, Tensor sigma, int maxiter) -> Tensor");
@@ -938,10 +939,8 @@ TORCH_LIBRARY_FRAGMENT(imtskit_special, m) {
     m.def("gaussian_to_mixture(Tensor _, Tensor weights, Tensor mus, Tensor sigmas, int maxiter) -> Tensor");
     m.def("bimodal_to_gaussian_value_and_grad(Tensor _, Tensor mu, Tensor sigma) -> (Tensor, Tensor)");
     m.def("gaussian_to_bimodal_value_and_grad(Tensor _, Tensor mu, Tensor sigma, int maxiter) -> (Tensor, Tensor)");
-    m.def(
-        "mixture_to_gaussian_value_and_grad(Tensor _, Tensor weights, Tensor mus, Tensor sigmas) -> (Tensor, Tensor)");
-    m.def(
-        "gaussian_to_mixture_value_and_grad(Tensor _, Tensor weights, Tensor mus, Tensor sigmas, int maxiter) -> (Tensor, Tensor)");
+    m.def("mixture_to_gaussian_value_and_grad(Tensor _, Tensor weights, Tensor mus, Tensor sigmas) -> (Tensor, Tensor)");
+    m.def("gaussian_to_mixture_value_and_grad(Tensor _, Tensor weights, Tensor mus, Tensor sigmas, int maxiter) -> (Tensor, Tensor)");
 }
 
 // CompositeExplicitAutograd supplies the device-independent forward kernels.
