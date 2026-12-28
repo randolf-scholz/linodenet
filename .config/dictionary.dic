@@ -121,6 +121,7 @@ nhead
 nullopt
 numel
 odeint
+opcheck
 operatorname
 orth
 overset
