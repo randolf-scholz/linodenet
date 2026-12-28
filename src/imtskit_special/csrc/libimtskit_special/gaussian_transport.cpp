@@ -206,13 +206,15 @@ auto mixture_to_gaussian_derivatives(
     const Tensor d_sigmas = z * -scaled_ratio;
 
     // ∂y/∂ωₖ = √(2π) ℯ^{½y²}⋅(Φ(zₖ) - (1/n)∑ⱼΦ(zⱼ)).
-    // Factor out max(log Φ(zₖ)) to keep the centered CDF difference in a stable range.
+    // Factor out max(log Φ(±zₖ)) to keep the centered CDF difference in a stable range.
     const Tensor log_pdf_u = (-0.5 * (LOG_2PI + y2)).unsqueeze(-1);
-    const Tensor log_phi = log_ndtr(z);
+    // When y ≥ 0, use Φ(z) = 1 - Φ(-z) to avoid cancellation between CDFs close to 1.
+    const Tensor sign = torch::where(y < 0, 1.0, -1.0).to(y.dtype()).unsqueeze(-1);
+    const Tensor log_phi = log_ndtr(sign * z);
     const Tensor log_phi_max = std::get<0>(log_phi.max(-1, true));
     const Tensor scaled_phi = exp(log_phi - log_phi_max);
     const Tensor centered_scaled_phi = scaled_phi - scaled_phi.mean(-1, true);
-    const Tensor d_weights = exp(log_phi_max - log_pdf_u) * centered_scaled_phi;
+    const Tensor d_weights = sign * exp(log_phi_max - log_pdf_u) * centered_scaled_phi;
 
     return {d_x, d_weights, d_mus, d_sigmas};
 }
@@ -237,11 +239,13 @@ mixture_to_gaussian_derivatives2(
     const Tensor d_sigmas = -z * scaled_ratio;
 
     const Tensor log_pdf_u = (-0.5 * (LOG_2PI + y2)).unsqueeze(-1);
-    const Tensor log_phi = log_ndtr(z);
+    // When y ≥ 0, use Φ(z) = 1 - Φ(-z) to avoid cancellation between CDFs close to 1.
+    const Tensor sign = torch::where(y < 0, 1.0, -1.0).to(y.dtype()).unsqueeze(-1);
+    const Tensor log_phi = log_ndtr(sign * z);
     const Tensor log_phi_max = std::get<0>(log_phi.max(-1, true));
     const Tensor scaled_phi = (log_phi - log_phi_max).exp();
     const Tensor centered_scaled_phi = scaled_phi - scaled_phi.mean(-1, true);
-    const Tensor d_weights = (log_phi_max - log_pdf_u).exp() * centered_scaled_phi;
+    const Tensor d_weights = sign * (log_phi_max - log_pdf_u).exp() * centered_scaled_phi;
 
     // Eₖ / σₖ reappears in multiple mixed second derivatives, so keep that
     // common factor grouped before forming the final Jacobian entries.
@@ -721,7 +725,7 @@ struct GaussianToMixtureValueAndGrad : Function<GaussianToMixtureValueAndGrad> {
         const int64_t maxiter
     ) -> variable_list {
         const auto [x, d_fx] = redispatch_gaussian_to_mixture_value_and_grad(y, weights, mus, sigmas, maxiter);
-        ctx->save_for_backward({x, weights, mus, sigmas, y});
+        ctx->save_for_backward({x, weights, mus, sigmas});
         return {x, d_fx};
     }
 
@@ -734,7 +738,9 @@ struct GaussianToMixtureValueAndGrad : Function<GaussianToMixtureValueAndGrad> {
         const Tensor &weights = saved[1];
         const Tensor &mus = saved[2];
         const Tensor &sigmas = saved[3];
-        const Tensor &y = saved[4];
+        // The derivative formulas assume y = T(x). The solver only satisfies this
+        // approximately, so differentiate at the y that x maps to exactly.
+        const Tensor y = mixture_to_gaussian_impl(x, weights, mus, sigmas);
 
         const Tensor &grad_x = grad_output[0];
         const Tensor &grad_dx = grad_output[1];

@@ -270,13 +270,15 @@ def _mixture_to_gaussian_derivatives(
     d_sigmas = -z * scaled_ratio
 
     # ∂y/∂ωₖ = √(2π) ℯ^{½y²}⋅(Φ(zₖ) - (1/n)∑ⱼΦ(zⱼ)).
-    # Factor out max(log Φ(zₖ)) to keep the centered CDF difference in a stable range.
+    # Factor out max(log Φ(±zₖ)) to keep the centered CDF difference in a stable range.
     log_pdf_u = (-0.5 * (LOG_2PI + y2)).unsqueeze(-1)
-    log_phi = log_ndtr(z)
+    # When y ≥ 0, use Φ(z) = 1 - Φ(-z) to avoid cancellation between CDFs close to 1.
+    sign = torch.where(y < 0, 1.0, -1.0).to(y.dtype).unsqueeze(-1)
+    log_phi = log_ndtr(sign * z)
     log_phi_max = log_phi.amax(dim=-1, keepdim=True)
     scaled_phi = torch.exp(log_phi - log_phi_max)
     centered_scaled_phi = scaled_phi - scaled_phi.mean(dim=-1, keepdim=True)
-    d_weights = torch.exp(log_phi_max - log_pdf_u) * centered_scaled_phi
+    d_weights = sign * torch.exp(log_phi_max - log_pdf_u) * centered_scaled_phi
 
     return d_x, d_weights, d_mus, d_sigmas
 
@@ -317,11 +319,13 @@ def _mixture_to_gaussian_derivatives2(
     d_sigmas = -z * scaled_ratio
 
     log_pdf_u = (-0.5 * (LOG_2PI + y2)).unsqueeze(-1)
-    log_phi = log_ndtr(z)
+    # When y ≥ 0, use Φ(z) = 1 - Φ(-z) to avoid cancellation between CDFs close to 1.
+    sign = torch.where(y < 0, 1.0, -1.0).to(y.dtype).unsqueeze(-1)
+    log_phi = log_ndtr(sign * z)
     log_phi_max = log_phi.amax(dim=-1, keepdim=True)
     scaled_phi = torch.exp(log_phi - log_phi_max)
     centered_scaled_phi = scaled_phi - scaled_phi.mean(dim=-1, keepdim=True)
-    d_weights = torch.exp(log_phi_max - log_pdf_u) * centered_scaled_phi
+    d_weights = sign * torch.exp(log_phi_max - log_pdf_u) * centered_scaled_phi
 
     e_over_sigma = torch.exp(log_ratio - log_sigmas)
     d2_x = y * d_x.square() + (d_sigmas / sigmas).sum(dim=-1)
@@ -793,12 +797,15 @@ class _GaussianToMixtureValueAndGrad(torch.autograd.Function):
 
     @staticmethod
     def setup_context(ctx, inputs, output) -> None:
-        ctx.save_for_backward(*inputs[:-1], output[0])  # y, ω, μ, σ, x
+        ctx.save_for_backward(*inputs[1:-1], output[0])  # ω, μ, σ, x
 
     @staticmethod
     def backward(ctx, *outer: Tensor) -> tuple[Tensor, Tensor, Tensor, Tensor, None]:
         grad_x, grad_dx = outer
-        y, weights, mus, sigmas, x = ctx.saved_tensors
+        weights, mus, sigmas, x = ctx.saved_tensors
+        # The derivative formulas assume y = T(x). The solver only satisfies this
+        # approximately, so differentiate at the y that x maps to exactly.
+        y = _mixture_to_gaussian_impl(x, weights, mus, sigmas)
         d_x, d_weights, d_mus, d_sigmas, d2_x, d2_weights, d2_mus, d2_sigmas = (
             _mixture_to_gaussian_derivatives2(x, weights, mus, sigmas, y)
         )
