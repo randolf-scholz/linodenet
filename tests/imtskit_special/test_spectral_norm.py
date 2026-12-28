@@ -1,12 +1,11 @@
 r"""Test the spectral norm implementation."""
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from typing import Any
 
 import pytest
 import torch
 from torch import Tensor, nn
-from torch._dynamo.compiled_autograd import _enable as enable_compiled_autograd
 
 from imtskit_special import spectral_norm, spectral_norm_native
 from imtskit_special.compiled import spectral_norm as spectral_norm_cpp
@@ -20,61 +19,40 @@ from imtskit_special.fallbacks.spectral_norm import (
 from tests.testing import DEVICES, SEEDS_5, TestSuite, timer
 from tests.testing.examples import ExampleWithKnownSVD
 
-
-class _SpectralNorm(nn.Module):
-    def forward(self, A: Tensor, u: Tensor, v: Tensor) -> Tensor:
-        return spectral_norm_cpp(A, u0=u, v0=v)
+from .fixtures import Inputs, Operator, TestOperatorRegistration
 
 
-@pytest.mark.parametrize("device", DEVICES)
-class TestInfrastructure:
-    r"""Check the C++ operator's registration, autograd integration and export."""
+class TestRegistration(TestOperatorRegistration):
+    @pytest.fixture(
+        params=[torch.ops.imtskit_special.spectral_norm.default, spectral_norm_py],
+        ids=["cpp", "python"],
+    )
+    def op(self, request: pytest.FixtureRequest) -> Operator:
+        self.is_cpp = request.param is not spectral_norm_py
+        return request.param
 
-    @pytest.fixture
-    def inputs(self, device: str) -> tuple[Tensor, Tensor, Tensor]:
+    def make_inputs(self, device: str) -> Inputs:
         A = torch.tensor([[3.0, 4.0, 0.0], [0.0, 0.0, 1.0]], device=device)
-        return A, A.new_ones(2), A.new_ones(3)
+        return (A.requires_grad_(),), {"u0": A.new_ones(2), "v0": A.new_ones(3)}
 
-    def test_opcheck(self, inputs: tuple[Tensor, Tensor, Tensor]) -> None:
-        r"""Check registration with autograd enabled and deterministic warm starts."""
-        A, u, v = inputs
-        torch.library.opcheck(
-            torch.ops.imtskit_special.spectral_norm.default,
-            (A.requires_grad_(), u, v),
-        )
+    def export_inputs(self, inputs: Inputs) -> Iterable[Inputs]:
+        yield inputs
+        if self.is_cpp:
+            (A,), kwargs = inputs
+            yield (torch.zeros_like(A),), kwargs
 
-    def test_compiled_backward(self, inputs: tuple[Tensor, Tensor, Tensor]) -> None:
-        r"""Exercise both AOTAutograd and direct capture of the C++ autograd node."""
-        A, u, v = inputs
-        A.requires_grad_()
-        expected = A.new_tensor([[1.2, 1.6, 0.0], [0.0, 0.0, 0.0]])
-        model = _SpectralNorm()
-        compiled = torch.compile(model, fullgraph=True)
-        # PyTorch 2.16 CUDA Compiled Autograd fails even for (2 * A.sum()).backward().
-        grad = A.new_tensor(2.0)
-        compiled(A, u, v).backward(grad)
-        torch.testing.assert_close(A.grad, expected)
-
-        with enable_compiled_autograd(torch.compile(fullgraph=True)):
-            A.grad = None
-            model(A, u, v).backward(grad)
-            torch.testing.assert_close(A.grad, expected)
-
-            A.grad = None
-            compiled(A, u, v).backward(grad)
-            torch.testing.assert_close(A.grad, expected)
-
-    @pytest.mark.parametrize("strict", [True, False])
-    def test_export(self, inputs: tuple[Tensor, Tensor, Tensor], strict: bool) -> None:
-        r"""The exported operator must also handle the zero-matrix branch."""
-        A, u, v = inputs
-        exported = torch.export.export(
-            _SpectralNorm(), (A, u, v), strict=strict
-        ).module()
-        torch.testing.assert_close(exported(A, u, v), A.new_tensor(5.0))
+    def test_value_and_gradient(self, model: nn.Module, inputs: Inputs) -> None:
+        (A,), kwargs = inputs
+        sigma = model(A, **kwargs)
+        torch.testing.assert_close(sigma, A.new_tensor(5.0))
+        sigma.backward(A.new_tensor(2.0))
         torch.testing.assert_close(
-            exported(torch.zeros_like(A), u, v), A.new_tensor(0.0)
+            A.grad, A.new_tensor([[1.2, 1.6, 0.0], [0.0, 0.0, 0.0]])
         )
+        if self.is_cpp:
+            torch.testing.assert_close(
+                model(torch.zeros_like(A), **kwargs), A.new_tensor(0.0)
+            )
 
 
 class TestPythonFallback:
