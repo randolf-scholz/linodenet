@@ -5,6 +5,7 @@ __all__ = [
     "Surjection",
     "Parametrized",
     # Functions
+    "evaluate_parametrizations",
     "get_parametrizations",
     "register_forward_pre_hook",
     "register_optimizer_hook",
@@ -21,6 +22,7 @@ from .parametrize import (
     Parametrized,
     Surjection,
     cached,
+    evaluate_parametrizations,
     get_parametrizations,
     is_parametrized,
     register_forward_pre_hook,

@@ -149,6 +149,7 @@ evaluations, both in eager mode and with `torch.compile`.
 | `register_optimizer_hook(optimizer, *modules) -> None`  | refreshes the modules' caches after every `optimizer.step()`                                             |
 | `register_forward_pre_hook(module) -> RemovableHandle`  | refreshes outdated caches whenever `module(...)` is called                                               |
 | `get_parametrizations(module) -> nn.ModuleDict \| None` | returns the module's own parametrizations by parameter name, or `None` if it has none                    |
+| `evaluate_parametrizations(module, tensors) -> dict`    | replaces original parameters by the weights computed from them, for `torch.func.functional_call`         |
 | `Surjection[X, Y]`                                      | protocol for transformations with `__call__(x: X) -> Y` and `right_inverse(y: Y) -> X \| None`           |
 | `Parametrized`                                          | protocol for modules with a `parametrizations: nn.ModuleDict` attribute; `is_parametrized` narrows to it |
 
@@ -233,8 +234,10 @@ time steps, in eager mode, with `torch.compile`, and with `torch.export`.
   `torch.nn.utils.parametrize`.
 - `torch.func.functional_call` ignores replacements for the original parameter,
   because the forward pass only reads the cache. The output does not change and no
-  gradients reach the replacement. Pass the computed weight instead:
-  `functional_call(model, {"weight": transform(original)}, args)`.
+  gradients reach the replacement. Compute the weights first:
+  `functional_call(model, evaluate_parametrizations(model, params), args)`.
+  This does not support sharing one transformation with parameters or buffers of its
+  own between several weights.
 - Parameters that are frozen during registration are not tracked if they are
   unfrozen later. Refresh them explicitly.
 

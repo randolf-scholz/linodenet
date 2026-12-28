@@ -25,6 +25,7 @@ unpickling rebuild them from the source parameters.
 - `register_parametrization`: Register a map or append it to an existing chain.
 - `get_parametrizations`: Read a module's own parametrization mapping.
 - `update_parametrizations`: Refresh parametrizations recursively.
+- `evaluate_parametrizations`: Compute parametrized tensors for `functional_call`.
 - `register_optimizer_hook`: Refresh caches after each optimizer step.
 - `register_forward_pre_hook`: Refresh outdated caches before each forward pass.
 - `cached`: Context manager and decorator that refreshes caches on exit.
@@ -46,6 +47,7 @@ __all__ = [
     "Surjection",
     "Parametrized",
     # Functions
+    "evaluate_parametrizations",
     "get_parametrizations",
     "register_forward_pre_hook",
     "register_optimizer_hook",
@@ -61,7 +63,7 @@ __all__ = [
 ]
 
 from abc import abstractmethod
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterable, Iterator, Mapping
 from contextlib import AbstractContextManager, ContextDecorator
 from copy import deepcopy
 from functools import partial
@@ -79,6 +81,7 @@ from typing import (
 
 import torch
 from torch import Tensor, nn
+from torch.func import functional_call
 from torch.optim import Optimizer
 from torch.utils.hooks import RemovableHandle
 from typing_extensions import TypeIs, runtime_checkable
@@ -665,6 +668,51 @@ def update_parametrizations(module: nn.Module, /) -> None:
 
                 else:
                     _update_fallback(submodule, tensor_name, parametrization)
+
+
+def evaluate_parametrizations(
+    module: nn.Module, tensors: Mapping[str, Tensor], /
+) -> dict[str, Tensor]:
+    r"""Replace original parameters by the parametrized tensors computed from them.
+
+    Use this with `torch.func.functional_call`, which otherwise ignores replacements
+    for original parameters, because the forward pass only reads the cache:
+
+    ```python
+    functional_call(model, evaluate_parametrizations(model, params), args)
+    ```
+
+    Args:
+        module: The module that defines the parametrizations. It is not modified.
+        tensors: Named parameters and buffers, such as a `state_dict`. Tensors that
+            are missing are taken from the module.
+
+    Returns:
+        A copy of `tensors`, in which each `parametrizations.<name>.original` is
+        replaced by `<name>`. All other entries are kept. If only parameters of a
+        transformation are given, `<name>` is added as well.
+
+    Note:
+        Transformations that have parameters or buffers must not be shared between
+        tensors, since `functional_call` does not handle shared submodules correctly.
+    """
+    result = dict(tensors)
+    for prefix, submodule in module.named_modules():
+        root = f"{prefix}." if prefix else ""
+        for name, parametrization in (get_parametrizations(submodule) or {}).items():
+            path = f"{root}parametrizations.{name}."
+            own = {
+                key.removeprefix(path): tensor
+                for key, tensor in tensors.items()
+                if key.startswith(path)
+            }
+            if own:
+                original = own.get("original", parametrization.original)
+                result[f"{root}{name}"] = functional_call(
+                    parametrization, own, (original,)
+                )
+                result.pop(f"{path}original", None)
+    return result
 
 
 def register_optimizer_hook(optim: Optimizer, /, *modules: nn.Module) -> None:

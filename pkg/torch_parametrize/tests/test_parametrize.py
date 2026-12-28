@@ -5,6 +5,7 @@ from copy import deepcopy
 import pytest
 import torch
 from torch import Tensor, nn
+from torch.func import functional_call, grad, vmap
 from torch.nn.functional import mse_loss
 from torch.nn.utils import parametrize as torch_reference
 from torch.optim import SGD
@@ -13,6 +14,7 @@ from torch.optim.swa_utils import AveragedModel
 from torch_parametrize import (
     ParametrizationList,
     cached,
+    evaluate_parametrizations,
     is_parametrized,
     register_forward_pre_hook,
     register_parametrization,
@@ -352,6 +354,90 @@ def test_mixing_with_torch_parametrizations_raises(tensor_name: str) -> None:
 
     with pytest.raises(NotImplementedError, match="Mixing both APIs"):
         register_parametrization(model, tensor_name, Exp())
+
+
+class Affine(nn.Module):
+    r"""Transformation with a parameter and a buffer of its own."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.scale = nn.Parameter(torch.tensor(2.0))
+        self.register_buffer("shift", torch.tensor(0.5))
+
+    def forward(self, x: Tensor) -> Tensor:
+        return self.scale * x + self.shift
+
+
+def make_mixed_model(register: Callable[..., nn.Module]) -> nn.Module:
+    r"""Combine unparametrized, partially and fully parametrized layers."""
+    torch.manual_seed(0)
+    first, last = nn.Linear(5, 4), nn.Linear(4, 2)
+    register(first, "weight", Affine())
+    register(first, "weight", Exp())
+    register(last, "weight", Affine())
+    register(last, "bias", Exp())
+    return nn.Sequential(first, nn.Linear(4, 4), nn.BatchNorm1d(4), last).eval()
+
+
+@pytest.mark.parametrize(
+    "select",
+    [
+        lambda _: True,
+        lambda key: key.endswith("original"),
+        lambda key: key.endswith("scale"),
+        lambda key: "parametrizations" not in key,
+    ],
+    ids=["all", "originals", "transformation-parameters", "unparametrized"],
+)
+def test_evaluate_parametrizations_matches_torch(select: Callable[[str], bool]) -> None:
+    model = make_mixed_model(register_parametrization)
+    reference = make_mixed_model(torch_reference.register_parametrization)
+    before = {key: tensor.clone() for key, tensor in model.state_dict().items()}
+    inputs = torch.randn(3, 5)
+    params = {
+        key: param.detach() + 0.1
+        for key, param in model.named_parameters()
+        if select(key)
+    }
+    assert params
+
+    def loss(params: dict[str, Tensor], x: Tensor) -> Tensor:
+        tensors = evaluate_parametrizations(model, params)
+        return functional_call(model, tensors, (x,)).square().sum()
+
+    def expected_loss(params: dict[str, Tensor], x: Tensor) -> Tensor:
+        return functional_call(reference, params, (x,)).square().sum()
+
+    torch.testing.assert_close(loss(params, inputs), expected_loss(params, inputs))
+    actual = grad(loss)(params, inputs)
+    torch.testing.assert_close(actual, grad(expected_loss)(params, inputs))
+    assert all(gradient.any() for gradient in actual.values())
+
+    # per-sample gradients
+    samples = inputs.unsqueeze(1)
+    torch.testing.assert_close(
+        vmap(grad(loss), (None, 0))(params, samples),
+        vmap(grad(expected_loss), (None, 0))(params, samples),
+    )
+    torch.testing.assert_close(dict(model.state_dict()), before, rtol=0, atol=0)
+
+
+def test_evaluate_parametrizations_keeps_other_entries() -> None:
+    model = make_mixed_model(register_parametrization)
+    state_dict = model.state_dict()
+    keys = set(state_dict)
+    result = evaluate_parametrizations(model, state_dict)
+
+    replaced = {
+        "0.parametrizations.weight.original": "0.weight",
+        "3.parametrizations.weight.original": "3.weight",
+        "3.parametrizations.bias.original": "3.bias",
+    }
+    assert set(state_dict) == keys  # the input is not modified
+    assert set(result) == keys - set(replaced) | set(replaced.values())
+    assert all(result[key] is state_dict[key] for key in keys - set(replaced))
+    for name in replaced.values():
+        assert torch.equal(result[name], model.get_buffer(name))
 
 
 def test_forward_hook_requires_parametrization() -> None:
