@@ -8,6 +8,7 @@ NOLINTBEGIN
 NOLINTEND
 Pastur
 Shiesh
+addcmul
 addmm
 addoption
 allcaps
