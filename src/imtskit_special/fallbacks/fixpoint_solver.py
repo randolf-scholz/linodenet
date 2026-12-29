@@ -6,25 +6,10 @@ from collections.abc import Callable, Sequence
 from typing import Any, Concatenate, NamedTuple
 
 import torch
-from torch import Tensor, nn
+from torch import Tensor
 from torch.nn.utils.stateless import _reparametrize_module
 
 from imtskit_special.batched import _TracedLinearization, make_vjp
-
-
-class _UnpackArgs(nn.Module):
-    r"""Adapt $f(x, z)$ to `make_vjp`, which requires a module with a single input."""
-
-    def __init__(self, op: Callable[Concatenate[Tensor, ...], Tensor], /) -> None:
-        super().__init__()
-        self.op = op
-        owner = getattr(op, "__self__", None)
-        if isinstance(owner, nn.Module):
-            self.owner = owner  # registers the parameters used by a bound method.
-
-    def forward(self, inputs: tuple[Tensor, ...], /) -> Tensor:
-        x, *args = inputs
-        return self.op(x, *args)
 
 
 class State(NamedTuple):
@@ -138,8 +123,7 @@ class FixpointSolver:
         Second derivatives are not supported.
     """
 
-    module: _UnpackArgs
-    r"""Wraps `op`, and owns all of its parameters and buffers."""
+    op: Callable[Concatenate[Tensor, ...], Tensor]
     event_ndim: int | tuple[int, ...]
     maxiter: int
     atol: float
@@ -165,8 +149,8 @@ class FixpointSolver:
         self.maxiter = maxiter
         self.atol = atol
         self.rtol = rtol
-        self.op = _UnpackArgs(op)
-        vjp = make_vjp(self.op, event_ndim=self.event_ndim)
+        self.op = op
+        vjp = make_vjp(op, event_ndim=self.event_ndim)
         assert isinstance(vjp, _TracedLinearization)
         self.vjp = vjp
 
@@ -188,7 +172,7 @@ class FixpointSolver:
                 args = inputs[len(self.vjp.state_dict) :]
                 with torch.no_grad():
                     x_star = _iterate(
-                        lambda x: self.op((x, *args)),
+                        lambda x: self.op(x, *args),
                         x0=x0,
                         maxiter=maxiter_t,
                         atol=atol_t,
@@ -220,8 +204,10 @@ class FixpointSolver:
                     )
                     params_copy = {name: t.clone() for name, t in params.items()}
 
-                    with _reparametrize_module(self.op, params_copy, tie_weights=True):
-                        _, vjp_fn = self.vjp(primals)
+                    with _reparametrize_module(
+                        self.vjp.module, params_copy, tie_weights=True
+                    ):
+                        _, vjp_fn = self.vjp(*primals)
 
                     u_star = _iterate(
                         lambda u: grad + vjp_fn(u)[0],
@@ -243,11 +229,8 @@ class FixpointSolver:
                     }
                     # Note: Do not reuse the name `vjp_fn`, the lambda above captures it.
                     _, pullback, *_ = torch.func.vjp(
-                        lambda θ, z: torch.func.functional_call(
-                            self.op,
-                            params | θ,
-                            ((x_star, *(dict(enumerate(args)) | z).values()),),
-                            tie_weights=True,
+                        lambda θ, z: self.vjp.forward(
+                            params | θ, x_star, *(dict(enumerate(args)) | z).values()
                         ),
                         active_params,
                         active_args,
@@ -270,7 +253,7 @@ class FixpointSolver:
             # Trace before the backward pass, which compilers run on fake tensors. This
             # also raises if `op` captures tensors, which would not receive gradients.
             tensors = (t.detach().contiguous() for t in (x0, *args))
-            self.vjp.ensure_traced(*tensors, is_tuple=True)
+            self.vjp.ensure_traced(*tensors)
 
         params = self.vjp.state_dict
 
@@ -286,8 +269,8 @@ class FixpointSolver:
 
     def __getstate__(self) -> dict[str, Any]:
         # `Solve` and the trace belong to this instance, so copies must create their own.
-        keys = ("event_ndim", "maxiter", "atol", "rtol")
-        return {"op": self.op.op} | {key: getattr(self, key) for key in keys}
+        keys = ("op", "event_ndim", "maxiter", "atol", "rtol")
+        return {key: getattr(self, key) for key in keys}
 
     def __setstate__(self, state: dict[str, Any], /) -> None:
         self.__init__(state.pop("op"), **state)

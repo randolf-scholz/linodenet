@@ -1,7 +1,9 @@
 r"""Operator batching utilities with leading direction axes.
 
-The operators take a single argument, either a tensor or a tuple of tensors, and
-return a tensor or a tuple of tensors.
+The operators return a tensor or a tuple of tensors. `batched_vjp`, `batched_jvp` and
+`make_batched_op` differentiate operators with a single argument, either a tensor or a
+tuple of tensors. `make_jvp` and `make_vjp` differentiate operators with any number of
+tensor arguments, like `torch.func.jvp` and `torch.func.vjp`.
 
 `make_jvp` and `make_vjp` trace an operator once and reuse the trace for every
 batch, so they suit compiled loops such as fixed-point solves. They require
@@ -54,7 +56,6 @@ from torch.utils._pytree import (
     tree_flatten,
     tree_leaves,
     tree_map,
-    tree_structure,
     tree_unflatten,
 )
 
@@ -62,40 +63,28 @@ type Tree = Tensor | tuple[Tensor, ...]
 type Randomness = Literal["error", "same", "different"]
 
 
-class JVP_Factory[X: Tree, R: Tree](Protocol):
+class JVP_Factory[*Xs, R: Tree](Protocol):
     r"""Linearizes a fixed operator at any point and returns its batched JVP."""
 
-    def __call__(self, x: X, /) -> tuple[R, Callable[[X], R]]:
-        r"""Return `op(x)` and the action $U ↦ J(x)U$ over any leading direction shape."""
+    def __call__(self, *x: *Xs) -> tuple[R, Callable[[*Xs], R]]:
+        r"""Return `op(*x)` and the action $U ↦ J(x)U$ over any leading direction shape."""
         ...
 
 
-class VJP_Factory[X: Tree, R: Tree](Protocol):
+class VJP_Factory[*Xs, R: Tree](Protocol):
     r"""Linearizes a fixed operator at any point and returns its batched VJP."""
 
-    def __call__(self, x: X, /) -> tuple[R, Callable[[R], X]]:
-        r"""Return `op(x)` and the action $U ↦ J(x)ᵀU$ over any leading direction shape."""
+    def __call__(self, *x: *Xs) -> tuple[R, Callable[[R], tuple[*Xs]]]:
+        r"""Return `op(*x)` and the action $U ↦ J(x)ᵀU$ over any leading direction shape."""
         ...
 
 
 class _LeafSignature(NamedTuple):
-    r"""What a trace fixes about one tensor of a sample."""
+    r"""What a trace fixes about one input tensor of a sample."""
 
     event_shape: tuple[int, ...]
     dtype: torch.dtype
     device: torch.device
-
-
-class _Signature(NamedTuple):
-    r"""What a trace fixes about the samples of the primal.
-
-    Attributes:
-        spec: The structure of the primal, a tensor or a tuple of tensors.
-        leaves: What the trace fixes about each tensor of a sample.
-    """
-
-    spec: TreeSpec
-    leaves: tuple[_LeafSignature, ...]
 
 
 class _SplitTrace(NamedTuple):
@@ -275,7 +264,7 @@ class _TracedLinearization:
 
     def __init__(
         self,
-        op: Callable[[Any], Any],
+        op: Callable[..., Any],
         /,
         *,
         event_ndim: int | Sequence[int],
@@ -283,23 +272,20 @@ class _TracedLinearization:
         reverse: bool,
     ) -> None:
         module = op if isinstance(op, nn.Module) else getattr(op, "__self__", None)
-        if not isinstance(module, nn.Module):
-            raise TypeError(
-                f"Expected an nn.Module or a method bound to one, got {op!r}."
-            )
-        # A single value applies to every tensor of the primal.
+        # A single value applies to every input tensor.
         event_ndim = event_ndim if isinstance(event_ndim, int) else tuple(event_ndim)
         if min(event_ndim if isinstance(event_ndim, tuple) else (event_ndim,)) < 0:
             raise ValueError(f"event_ndim must be non-negative, got {event_ndim}")
         self.op = op
-        self.module = module
+        # A plain function has no state, like an empty module.
+        self.module = module if isinstance(module, nn.Module) else nn.Module()
         self.reverse = reverse
         self.event_ndim: int | tuple[int, ...] = event_ndim
         self.randomness: Randomness = randomness
-        self.signature: _Signature | None = None
+        self.signature: tuple[_LeafSignature, ...] | None = None
         self.split: _SplitTrace | None = None
-        # Both parts of the trace mapped over the batch, by which tensors of the
-        # primal are batched (`True`) or shared (`False`).
+        # Both parts of the trace mapped over the batch, by which input tensors
+        # are batched (`True`) or shared (`False`).
         self.batched: dict[
             tuple[bool, ...], tuple[Callable[..., Any], Callable[..., Any]]
         ] = {}
@@ -309,23 +295,25 @@ class _TracedLinearization:
         r"""The current parameters and buffers of the module, by name."""
         return dict(self.module.named_parameters()) | dict(self.module.named_buffers())
 
-    def forward(self, θ: dict[str, Tensor], x: Tree, /) -> Tree:
+    def forward(self, θ: dict[str, Tensor], /, *x: Tensor) -> Tree:
         r"""Evaluate the operator with the module state `θ`."""
         with _reparametrize_module(self.module, θ, tie_weights=True):
-            return self.op(x)
+            return self.op(*x)
 
-    def linearize(self, θ: dict[str, Tensor], x: Tree, u: Tree, /) -> tuple[Tree, Tree]:
+    def linearize(
+        self, θ: dict[str, Tensor], x: tuple[Tensor, ...], u: Tree, /
+    ) -> tuple[Tree, Tree]:
         r"""Evaluate the operator and its action on `u`, with the module state `θ`."""
         with _reparametrize_module(self.module, θ, tie_weights=True):
             if self.reverse:
-                y, vjp_fn, *_ = vjp(self.op, x)
-                [action] = vjp_fn(u)
+                y, vjp_fn, *_ = vjp(self.op, *x)
+                action = vjp_fn(u)
             else:
-                y, action, *_ = jvp(self.op, (x,), (u,))
+                y, action, *_ = jvp(self.op, x, u)
 
             return y, action
 
-    def trace(self, signature: _Signature, /) -> _SplitTrace:
+    def trace(self, signature: tuple[_LeafSignature, ...], /) -> _SplitTrace:
         r"""Trace the split action for one sample that matches `signature`."""
         # Tracing reads only the shapes, dtypes and devices of its inputs, so it
         # runs on fake tensors of one strict mode with static shapes. The mode
@@ -335,24 +323,22 @@ class _TracedLinearization:
             θ: dict[str, Tensor] = {
                 k: fake_mode.from_tensor(v) for k, v in self.state_dict.items()
             }
-            x: Tree = tree_unflatten(
-                [
-                    torch.empty(s.event_shape, dtype=s.dtype, device=s.device)
-                    for s in signature.leaves
-                ],
-                signature.spec,
+            x = tuple(
+                torch.empty(s.event_shape, dtype=s.dtype, device=s.device)
+                for s in signature
             )
 
             try:
                 # Run the plain forward pass first, since AD can fail on captured
                 # tensors less clearly.
-                y = self.forward(θ, x)
+                y = self.forward(θ, *x)
             except AssertionError as e:
                 if "FakeTensor" not in str(e):
                     raise
                 raise TypeError(
                     "The operator captures tensors that are neither parameters nor"
-                    " buffers of its module; register them on the module instead."
+                    " buffers of its module; pass them as inputs or register them on"
+                    " the module instead."
                 ) from e
             else:
                 u_example = tree_map(torch.empty_like, y if self.reverse else x)
@@ -361,11 +347,11 @@ class _TracedLinearization:
         return _SplitTrace.from_graph(
             traced,
             num_params=len(θ),
-            num_primals=len(signature.leaves),
+            num_primals=len(signature),
         )
 
     @torch.compiler.assume_constant_result
-    def ensure_traced(self, *leaves: Tensor, is_tuple: bool) -> None:
+    def ensure_traced(self, *x: Tensor) -> None:
         r"""Trace on the first call; reject a different signature later.
 
         Also builds the batched parts of the trace for the pattern of batched
@@ -373,9 +359,6 @@ class _TracedLinearization:
 
         `torch.compile` runs this eagerly during capture and treats the result
         as a constant, so tracing never happens inside the captured graph.
-        Dynamo passes tensors and flags here but garbles structured constants,
-        so the primal arrives as its tensors plus a flag that tells whether
-        they form a tuple.
         """
         if not hasattr(self, "signature"):
             # Dynamo only applies attribute writes of objects it created in the
@@ -386,34 +369,31 @@ class _TracedLinearization:
             )
         # The trace has one sample, so the per-sample slices must be contiguous
         # like its examples. `__call__` views the inputs, so it never copies.
-        assert all(t.is_contiguous() for t in leaves), (
+        assert all(t.is_contiguous() for t in x), (
             "Expected contiguous inputs, since they are viewed, never copied"
         )
         match self.event_ndim:
             case int(e):
-                event_ndims: tuple[int, ...] = (e,) * len(leaves)
-            case tuple(es) if len(es) == len(leaves):
+                event_ndims: tuple[int, ...] = (e,) * len(x)
+            case tuple(es) if len(es) == len(x):
                 event_ndims = es
             case es:
                 raise ValueError(
                     f"Got {len(es)} values for event_ndim,"
-                    f" but the primal has {len(leaves)} tensors."
+                    f" but the operator has {len(x)} inputs."
                 )
-        if any(t.ndim < e for t, e in zip(leaves, event_ndims, strict=True)):
+        if any(t.ndim < e for t, e in zip(x, event_ndims, strict=True)):
             raise ValueError(
                 f"Expected tensors with at least {event_ndims} dimensions,"
-                f" got {[t.ndim for t in leaves]}."
+                f" got {[t.ndim for t in x]}."
             )
-        signature = _Signature(
-            spec=tree_structure(leaves if is_tuple else leaves[0]),
-            leaves=tuple(
-                _LeafSignature(
-                    event_shape=tuple(t.shape[t.ndim - e :]),
-                    dtype=t.dtype,
-                    device=t.device,
-                )
-                for t, e in zip(leaves, event_ndims, strict=True)
-            ),
+        signature = tuple(
+            _LeafSignature(
+                event_shape=tuple(t.shape[t.ndim - e :]),
+                dtype=t.dtype,
+                device=t.device,
+            )
+            for t, e in zip(x, event_ndims, strict=True)
         )
         match self.signature:
             case None:
@@ -428,7 +408,7 @@ class _TracedLinearization:
                 )
 
         # A tensor is batched if it has the most batch dimensions.
-        batch_ndims = [t.ndim - e for t, e in zip(leaves, event_ndims, strict=True)]
+        batch_ndims = [t.ndim - e for t, e in zip(x, event_ndims, strict=True)]
         mapped = tuple(n == max(batch_ndims) for n in batch_ndims)
         if mapped in self.batched:
             return
@@ -454,18 +434,16 @@ class _TracedLinearization:
             ),
         )
 
-    def __call__(self, x: Tree, /) -> tuple[Any, Callable[[Any], Any]]:
-        leaves: list[Tensor]
-        leaves, x_spec = tree_flatten(x)
-        assert len(leaves) > 0, "Expected at least one input tensor"
-        self.ensure_traced(*leaves, is_tuple=isinstance(x, tuple))
+    def __call__(self, *x: Any) -> tuple[Any, Callable[..., Any]]:
+        assert len(x) > 0, "Expected at least one input tensor"
+        self.ensure_traced(*x)
         assert self.signature is not None
         assert self.split is not None
 
         # Split every tensor into its batch shape and its event shape.
         shapes: list[torch.Size] = [
             t.shape[: t.ndim - len(s.event_shape)]
-            for t, s in zip(leaves, self.signature.leaves, strict=True)
+            for t, s in zip(x, self.signature, strict=True)
         ]
         batch_shape = max(shapes, key=len)
         mapped = tuple(len(s) == len(batch_shape) for s in shapes)
@@ -477,11 +455,11 @@ class _TracedLinearization:
         y_spec = self.split.y_spec
 
         # Flatten the batch dimensions of the batched tensors into one `vmap` axis.
-        # The trace works on flat tuples of tensors; only `y` and the action get
-        # their structure back.
+        # The trace works on flat tuples of tensors; only those structured like `y`
+        # get their structure back.
         x_flat = tuple(
             t.view(batch_shape.numel(), *t.shape[NDIM:]) if m else t
-            for t, m in zip(leaves, mapped, strict=True)
+            for t, m in zip(x, mapped, strict=True)
         )
         y_flat, saved = setup(self.state_dict, x_flat)
         y: Tree = tree_unflatten(
@@ -492,55 +470,54 @@ class _TracedLinearization:
         # structured like `x` distinguishes batched from shared tensors.
         if self.reverse:
 
-            def action(u: Tree, /) -> Tree:  # [*batch, *ys] -> [*batch, *xs]
+            def action(
+                u: Tree, /
+            ) -> tuple[Tensor, ...]:  # [*batch, *ys] -> [*batch, *xs]
                 u_flat = tuple(
                     t.view(batch_shape.numel(), *t.shape[NDIM:]) for t in tree_leaves(u)
                 )
                 a_flat = apply(saved, u_flat)
                 # The cotangent of a shared tensor sums over the batch.
-                return tree_unflatten(
-                    [
-                        a.view(*batch_shape, *a.shape[1:]) if m else a.sum(0)
-                        for a, m in zip(a_flat, mapped, strict=True)
-                    ],
-                    x_spec,
+                return tuple(
+                    a.view(*batch_shape, *a.shape[1:]) if m else a.sum(0)
+                    for a, m in zip(a_flat, mapped, strict=True)
                 )
 
-        else:
+            # Map over directions only. All of them share the saved values.
+            return y, _vectorize(action, y, randomness=self.randomness)
 
-            def action(u: Tree, /) -> Tree:  # [*batch, *xs] -> [*batch, *ys]
-                u_flat = tuple(
-                    t.view(batch_shape.numel(), *t.shape[NDIM:]) if m else t
-                    for t, m in zip(tree_leaves(u), mapped, strict=True)
-                )
-                a_flat = apply(saved, u_flat)
-                return tree_unflatten(
-                    [a.view(*batch_shape, *a.shape[1:]) for a in a_flat], y_spec
-                )
+        def action(u: tuple[Tensor, ...], /) -> Tree:  # [*batch, *xs] -> [*batch, *ys]
+            u_flat = tuple(
+                t.view(batch_shape.numel(), *t.shape[NDIM:]) if m else t
+                for t, m in zip(u, mapped, strict=True)
+            )
+            a_flat = apply(saved, u_flat)
+            return tree_unflatten(
+                [a.view(*batch_shape, *a.shape[1:]) for a in a_flat], y_spec
+            )
 
-        # Map over directions only. All of them share the saved values.
-        example = y if self.reverse else x
-        return y, _vectorize(action, example, randomness=self.randomness)
+        batched_action = _vectorize(action, x, randomness=self.randomness)
+        return y, lambda *u: batched_action(u)
 
 
-def make_jvp[X: Tree, R: Tree](
-    op: Callable[[X], R],  # [*xs] -> [*ys]
+def make_jvp[*Xs, R: Tree](
+    op: Callable[[*Xs], R],  # [*xs] -> [*ys]
     /,
     *,
     event_ndim: int | Sequence[int] = 1,
     randomness: Randomness = "error",
-) -> JVP_Factory[X, R]:  # x ↦ ([*ys], [*us, *xs] -> [*us, *ys])
+) -> JVP_Factory[*Xs, R]:  # x ↦ ([*ys], [*us, *xs] -> [*us, *ys])
     r"""Construct a factory of batched JVP operators $Uₖ ↦ J(x)Uₖ$ with forward-mode semantics.
 
     Args:
-        op: The operator to differentiate: an `nn.Module`, or a method bound to
-            one. It takes a tensor or a tuple of tensors and returns a tensor or
-            a tuple of tensors. It must act on each sample independently, see
+        op: The operator to differentiate: an `nn.Module`, a method bound to one, or
+            a plain function. It takes any number of tensors and returns a tensor
+            or a tuple of tensors. It must act on each sample independently, see
             the warning below. The parameters and buffers of the module are the
             only tensors it may capture.
         event_ndim: The number of trailing dimensions of each input tensor that
-            form one sample: one value for all tensors, or one per tensor of a
-            tuple input. The remaining leading dimensions are batch dimensions,
+            form one sample: one value for all inputs, or one per input. The
+            remaining leading dimensions are batch dimensions,
             which may change between calls. Each tensor either has the common
             batch shape or no batch dimensions; a tensor without them, like a
             weight matrix with `event_ndim=2`, is shared by all samples without
@@ -550,11 +527,11 @@ def make_jvp[X: Tree, R: Tree](
             batched action.
 
     Returns:
-        A factory. Calling it at a point `x` returns `op(x)` and the JVP
-        operator at `x`. The operator maps tangents structured like `x`, with
-        shapes `(*us, *x.shape)`, to tangents structured like `op(x)`, with
-        shapes `(*us, *y.shape)`, for any leading direction shape `us`,
-        including `()`. It also works inside `torch.while_loop`.
+        A factory. `y, jvp_fn = factory(*x)` returns `y = op(*x)` and the JVP
+        operator at `x`. `jvp_fn(*u)` takes one tangent per input, with shapes
+        `(*us, *x.shape)`, and returns tangents structured like `y`, with shapes
+        `(*us, *y.shape)`, for any leading direction shape `us`, including `()`.
+        It also works inside `torch.while_loop`.
 
     Warning:
         `op` must be a per-sample operator: applied to a batch, it must give the
@@ -568,12 +545,12 @@ def make_jvp[X: Tree, R: Tree](
 
     Notes:
         The first call traces the JVP of `op` once for a single sample and
-        splits the trace into a preparation part, which computes `op(x)` and
+        splits the trace into a preparation part, which computes `op(*x)` and
         every intermediate that does not depend on the direction, and an
         application part, which the operator evaluates on each call. Both parts
         are mapped over the batch with `vmap`. Later calls only rerun the
         preparation, also for new batch shapes, so under `torch.compile` a new
-        batch size neither retraces nor recompiles. The structure, event
+        batch size neither retraces nor recompiles. The number of inputs, event
         shapes, dtypes, and devices must match the first call. Like
         `torch.func.jvp`, the result propagates tangents through
         `torch.no_grad()` regions of `op`.
@@ -595,24 +572,24 @@ def make_jvp[X: Tree, R: Tree](
     )
 
 
-def make_vjp[X: Tree, R: Tree](
-    op: Callable[[X], R],  # [*xs] -> [*ys]
+def make_vjp[*Xs, R: Tree](
+    op: Callable[[*Xs], R],  # [*xs] -> [*ys]
     /,
     *,
     event_ndim: int | Sequence[int] = 1,
     randomness: Randomness = "error",
-) -> VJP_Factory[X, R]:  # x ↦ ([*ys], [*us, *ys] -> [*us, *xs])
+) -> VJP_Factory[*Xs, R]:  # x ↦ ([*ys], [*us, *ys] -> [*us, *xs])
     r"""Construct a factory of batched VJP operators $Uₖ ↦ J(x)ᵀUₖ$ with reverse-mode semantics.
 
     Args:
-        op: The operator to differentiate: an `nn.Module`, or a method bound to
-            one. It takes a tensor or a tuple of tensors and returns a tensor or
-            a tuple of tensors. It must act on each sample independently, see
+        op: The operator to differentiate: an `nn.Module`, a method bound to one, or
+            a plain function. It takes any number of tensors and returns a tensor
+            or a tuple of tensors. It must act on each sample independently, see
             the warning below. The parameters and buffers of the module are the
             only tensors it may capture.
         event_ndim: The number of trailing dimensions of each input tensor that
-            form one sample: one value for all tensors, or one per tensor of a
-            tuple input. The remaining leading dimensions are batch dimensions,
+            form one sample: one value for all inputs, or one per input. The
+            remaining leading dimensions are batch dimensions,
             which may change between calls. Each tensor either has the common
             batch shape or no batch dimensions; a tensor without them, like a
             weight matrix with `event_ndim=2`, is shared by all samples without
@@ -622,11 +599,11 @@ def make_vjp[X: Tree, R: Tree](
             batched action.
 
     Returns:
-        A factory. Calling it at a point `x` returns `y = op(x)` and the VJP
-        operator at `x`. The operator maps cotangents structured like `y`, with
-        shapes `(*us, *y.shape)`, to cotangents structured like `x`, with shapes
-        `(*us, *x.shape)`, for any leading direction shape `us`, including
-        `()`. It also works inside `torch.while_loop`.
+        A factory. `y, vjp_fn = factory(*x)` returns `y = op(*x)` and the VJP
+        operator at `x`. `vjp_fn(u)` takes cotangents structured like `y`, with
+        shapes `(*us, *y.shape)`, and returns a tuple with one cotangent per
+        input, with shapes `(*us, *x.shape)`, for any leading direction shape
+        `us`, including `()`. It is a tuple even if there is only one input. It also works inside `torch.while_loop`.
 
     Warning:
         `op` must be a per-sample operator: applied to a batch, it must give the
@@ -642,7 +619,7 @@ def make_vjp[X: Tree, R: Tree](
         The first call traces the VJP of `op` once for a single sample and
         splits it like `make_jvp`. Later calls only rerun the preparation, also
         for new batch shapes, so under `torch.compile` a new batch size neither
-        retraces nor recompiles. The structure, event shapes, dtypes, and
+        retraces nor recompiles. The number of inputs, event shapes, dtypes, and
         devices must match the first call.
 
         Create the factory once, outside `torch.compile`, for example in the

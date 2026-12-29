@@ -221,7 +221,7 @@ def fixpoint_solve(
     x0: Tensor,
     *,
     args: tuple[Tensor, ...] = (),
-    vjp: VJP_Factory[tuple[Tensor, ...], Tensor] | None = None,
+    vjp: VJP_Factory[*tuple[Tensor, ...], Tensor] | None = None,
     maxiter: int = _DEFAULT_MAXITER,
     atol: float = 1e-6,
     rtol: float = 1e-6,
@@ -242,7 +242,7 @@ def fixpoint_solve(
         x0: Starting point of the iteration.
         args: Tensor parameters passed through to `fn`.
         vjp: Optional factory from `make_vjp` for the operator
-            $(x, *args) ↦ fn(x, *args)$, which takes the tuple `(x, *args)`.
+            $(x, *args) ↦ fn(x, *args)$.
             The backward solve then runs in `torch.while_loop`, so compiled
             autograd captures it in a single graph. The batch shapes of `args`
             must broadcast against that of `x`. If `None`, the backward solve uses
@@ -284,7 +284,7 @@ def fixpoint_solve(
 
         if vjp is not None:
             # SEC: solve u = g + (∂f/∂x)ᵀu by fixed point iteration
-            _, vjp_fn = vjp((sol.x, *args))
+            _, vjp_fn = vjp(sol.x, *args)
             return _fixpoint_solve_impl(
                 lambda u: g + vjp_fn(u)[0],
                 g,

@@ -63,8 +63,7 @@ class AffineStep(nn.Module):
         super().__init__()
         self.linear = linear
 
-    def forward(self, xs: tuple[Tensor, Tensor], /) -> Tensor:
-        x, y = xs
+    def forward(self, x: Tensor, y: Tensor, /) -> Tensor:
         return self.linear(x) + y
 
 
@@ -511,7 +510,7 @@ class TestFixpointSolve(TestFixpoint):
 
         def solver(fn: AffineStep, y: Tensor, /) -> Tensor:
             return fixpoint_solve(
-                lambda x, y: fn((x, y)),
+                fn,
                 torch.zeros_like(y),
                 args=(y,),
                 vjp=factory,
