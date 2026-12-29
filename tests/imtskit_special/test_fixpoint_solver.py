@@ -93,17 +93,6 @@ class TestRegistration(TestOperatorRegistration):
             ):
                 torch.testing.assert_close(self._backward(compiled, inputs), expected)
 
-    @pytest.mark.xfail(
-        reason="`torch.export` discards the backward of a `torch.autograd.Function`.",
-        raises=AssertionError,
-        strict=True,
-    )
-    @pytest.mark.parametrize("strict", [True, False])
-    def test_export_backward(
-        self, model: nn.Module, inputs: Inputs, *, strict: bool
-    ) -> None:
-        super().test_export_backward(model, inputs, strict=strict)
-
 
 class TestFixpointSolver(TestSuite):
     # Trace `loss.backward()`, so that forward and backward compile into one graph.
@@ -312,6 +301,49 @@ class TestFixpointSolver(TestSuite):
         x = flow(z)
         x.square().sum().backward()
         self.assert_exact(flow, x, z)
+
+    @pytest.mark.parametrize("strict", [True, False], ids=["strict", "non-strict"])
+    def test_export_outlives_solver(self, strict: bool) -> None:
+        flow = make_flow()
+        torch.compile(flow)(make_input())  # an earlier trace must not matter.
+        program = torch.export.export(flow, (make_input(),), strict=strict)
+        exported: Any = program.module()
+        del flow
+        gc.collect()
+        z = make_input()
+        x = exported(z)
+        x.square().sum().backward()
+        self.assert_exact(exported, x, z)
+
+    @pytest.mark.parametrize("strict", [True, False], ids=["strict", "non-strict"])
+    def test_export_owns_parameters(self, strict: bool) -> None:
+        r"""Check that an exported program uses its own parameters and buffers."""
+        flow = make_flow()
+        program = torch.export.export(flow, (make_input(),), strict=strict)
+        exported: Any = program.module()
+        exported.load_state_dict(
+            {k: v.clone() for k, v in flow.state_dict().items()}, assign=True
+        )
+        with torch.no_grad():
+            exported.bias.mul_(3)
+            exported.scale.fill_(0.5)
+        z = make_input()
+        x = exported(z)
+        x.square().sum().backward()
+        self.assert_exact(exported, x, z, scale=0.5)
+        assert flow.bias.grad is None
+
+    def test_export_several_solvers(self) -> None:
+        r"""Check that exported solvers do not replace each other."""
+        flows = [make_flow() for _ in range(3)]
+        for flow, scale in zip(flows, (1.0, 0.5, 0.25), strict=True):
+            flow.scale.fill_(scale)
+        exported = [torch.export.export(f, (make_input(),)).module() for f in flows]
+        for flow, scale in zip(exported, (1.0, 0.5, 0.25), strict=True):
+            z = make_input()
+            x = flow(z)
+            x.square().sum().backward()
+            self.assert_exact(flow, x, z, scale=scale)
 
     def test_captured_tensor_raises(self) -> None:
         c = torch.ones(2, requires_grad=True)

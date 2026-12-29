@@ -11,6 +11,8 @@ from torch.nn.utils.stateless import _reparametrize_module
 
 from imtskit_special.batched import _TracedLinearization, make_vjp
 
+from ._export import _exportable
+
 
 class State(NamedTuple):
     budget: Tensor
@@ -54,6 +56,10 @@ def _iterate(
 
     # Evaluate `fn` once more with gradient tracking.
     return fn(final_state.x)
+
+
+def _solve_meta(x0: Tensor, *_: Tensor) -> Tensor:
+    return torch.empty_like(x0)
 
 
 class FixpointSolver:
@@ -116,8 +122,10 @@ class FixpointSolver:
         module that uses them.
 
     Note:
-        Programs exported with `torch.export` only support the forward pass, since
-        `torch.export` discards the backward of a `torch.autograd.Function`.
+        A solver used by `torch.export` is never freed. The exported program can only be
+        used in the same process, saving it and loading it elsewhere is not supported.
+        To use an exported program with `torch.compile`, call the solver or run a backward
+        pass once before compiling, since `op` cannot be traced during compilation.
 
     Note:
         Second derivatives are not supported.
@@ -161,25 +169,31 @@ class FixpointSolver:
 
             @staticmethod
             def forward(
-                ctx: Any,
                 x0: Tensor,
                 maxiter_t: Tensor,
                 atol_t: Tensor,
                 rtol_t: Tensor,
                 *inputs: Tensor,  # params+args
             ) -> Tensor:
-                # `params` are only passed to receive gradients, `op` reads them directly.
-                args = inputs[len(self.vjp.state_dict) :]
+                # Note: Exported programs own copies of the parameters, so `op` must use
+                #   the given ones instead of those of the module.
+                n = len(self.vjp.state_dict)
+                params = dict(zip(self.vjp.state_dict, inputs[:n], strict=True))
+                args = inputs[n:]
                 with torch.no_grad():
-                    x_star = _iterate(
-                        lambda x: self.op(x, *args),
+                    return _iterate(
+                        lambda x: self.vjp.forward(params, x, *args),
                         x0=x0,
                         maxiter=maxiter_t,
                         atol=atol_t,
                         rtol=rtol_t,
                     )
-                ctx.save_for_backward(x_star, maxiter_t, atol_t, rtol_t, *inputs)
-                return x_star
+
+            @staticmethod
+            def setup_context(
+                ctx: Any, inputs: tuple[Tensor, ...], output: Tensor
+            ) -> None:
+                ctx.save_for_backward(output, *inputs[1:])
 
             @staticmethod
             def backward(ctx: Any, *outer: Tensor) -> tuple[Tensor | None, ...]:
@@ -248,15 +262,17 @@ class FixpointSolver:
                     *(grad_args.get(i) for i in range(len(args))),
                 )
 
-        self._solve = Solve.apply
+        self._solve = _exportable(Solve, _solve_meta)
 
     def __call__(self, x0: Tensor, /, *args: Tensor) -> Tensor:
         r"""Return the fixed point of $x ↦ f_θ(x, z)$, where $z$ is `args`, starting from `x0`."""
         x0 = x0.detach()
 
-        if torch.is_grad_enabled():
+        if torch.is_grad_enabled() and not torch.compiler.is_exporting():
             # Trace before the backward pass, which compilers run on fake tensors. This
             # also raises if `op` captures tensors, which would not receive gradients.
+            # Note: Exported programs trace in the first backward pass instead, since the
+            #   parameters are fake tensors during the export.
             tensors = (t.detach().contiguous() for t in (x0, *args))
             self.vjp.ensure_traced(*tensors)
 

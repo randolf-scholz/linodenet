@@ -295,7 +295,7 @@ class _TracedLinearization:
         r"""The current parameters and buffers of the module, by name."""
         return dict(self.module.named_parameters()) | dict(self.module.named_buffers())
 
-    def forward(self, θ: dict[str, Tensor], /, *x: Tensor) -> Tree:
+    def forward(self, θ: dict[str, Tensor], /, *x: Tensor) -> Any:
         r"""Evaluate the operator with the module state `θ`."""
         with _reparametrize_module(self.module, θ, tie_weights=True):
             return self.op(*x)

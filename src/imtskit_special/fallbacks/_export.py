@@ -2,10 +2,14 @@ r"""Support for exporting fallbacks with a custom backward."""
 
 __all__: list[str] = []
 
-from collections.abc import Callable
-from typing import Any
+from collections.abc import Callable, Iterator
+from inspect import Parameter, signature
+from itertools import count
+from typing import Any, Final
 
 import torch
+
+_COUNTER: Final[Iterator[int]] = count()
 
 
 def _exportable(
@@ -17,18 +21,54 @@ def _exportable(
     its backward, so exporting uses an equivalent custom operator instead. Operators are
     opaque to `torch.compile`, so all other calls use the `torch.autograd.Function`.
 
+    If `cls.forward` accepts a variable number of tensors `*args`, then the operator is
+    only registered when it is first exported, once per number of inputs, since operators
+    have a fixed signature. In this case, all inputs and the output must be tensors. The
+    generated name is unique, so `cls` can be a local class that is defined repeatedly.
+
+    Note:
+        PyTorch never frees registered operators, so exporting keeps `cls` alive forever.
+
+    Note:
+        A saved program can only be loaded if its operators are registered. This is not
+        possible for operators with a generated name.
+
     Args:
-        cls: The function to wrap.
+        cls: The function to wrap. Must define `setup_context`.
         meta: The meta kernel. Takes the inputs of `cls.forward` and returns empty
             tensors with the same metadata as its outputs.
     """
-    op: torch.library.CustomOpDef = torch.library.custom_op(
-        f"imtskit_special::{cls.__name__}_py", cls.forward, mutates_args=()
-    )
-    op.register_fake(meta)
-    op.register_autograd(cls.backward, setup_context=cls.setup_context)
+
+    def register(name: str, schema: str | None = None) -> torch.library.CustomOpDef:
+        op: torch.library.CustomOpDef = torch.library.custom_op(
+            f"imtskit_special::{name}", cls.forward, mutates_args=(), schema=schema
+        )
+        op.register_fake(meta)
+        op.register_autograd(cls.backward, setup_context=cls.setup_context)
+        return op
+
+    parameters = signature(cls.forward).parameters.values()
+    if all(p.kind is not Parameter.VAR_POSITIONAL for p in parameters):
+        op = register(f"{cls.__name__}_py")
+        return lambda *args: (
+            op(*args) if torch.compiler.is_exporting() else cls.apply(*args)
+        )
+
+    ops: dict[int, torch.library.CustomOpDef] = {}
+
+    # Strict export must not trace the registration. It cannot return the operator, since
+    # Dynamo does not support operators as constant results.
+    @torch.compiler.assume_constant_result
+    def ensure_registered(num_inputs: int, /) -> None:
+        if num_inputs not in ops:
+            inputs = ", ".join(f"Tensor x{i}" for i in range(num_inputs))
+            name = f"{cls.__name__}_{next(_COUNTER)}_py"
+            ops[num_inputs] = register(name, f"({inputs}) -> Tensor")
 
     def apply(*args: Any) -> Any:
-        return op(*args) if torch.compiler.is_exporting() else cls.apply(*args)
+        if not torch.compiler.is_exporting():
+            return cls.apply(*args)
+        ensure_registered(len(args))
+        return ops[len(args)](*args)
 
     return apply
