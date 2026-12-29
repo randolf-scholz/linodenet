@@ -195,6 +195,8 @@ class FixpointSolver:
                 params = dict(zip(self.vjp.state_dict, inputs[:n], strict=True))
                 args = inputs[n:]
 
+                # Note: Only matters for second derivatives with compiled autograd, which skip the
+                #   check above. Without it, they would be silently wrong instead of raising an error.
                 with torch.no_grad():
                     # Solve u = g + (∂f/∂x)ᵀu.
                     # Note: The copies are needed, since `vjp_fn` can save its inputs, and
