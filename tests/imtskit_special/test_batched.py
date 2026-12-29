@@ -648,18 +648,25 @@ def test_factory_traces_tuple_in_compiled_region(make: Callable[..., Any]) -> No
     torch.testing.assert_close(compiled(x), expected(x))
 
 
-SKIP_BROADCASTING = pytest.mark.skip(
-    reason="The factories currently only support inputs with the full batch shape or"
-    " without batch dimensions, not general broadcasting."
-)
+@pytest.mark.parametrize("batch", [(), (3,)], ids=["unbatched", "batched"])
+@pytest.mark.parametrize("make", [make_jvp, make_vjp], ids=["make_jvp", "make_vjp"])
+def test_factory_supports_scalar_outputs(
+    make: Callable[..., Any], batch: tuple[int, ...]
+) -> None:
+    x = torch.randn(*batch, 4)
+    y, apply = _linearize(make(lambda z: z.square().sum(-1)), x)
+    torch.testing.assert_close(y, x.square().sum(-1))
+    u = torch.randn_like(y if make is make_vjp else x)
+    expected = 2 * x * u[..., None] if make is make_vjp else (2 * x * u).sum(-1)
+    torch.testing.assert_close(apply(u), expected)
 
 
 @pytest.mark.parametrize(
     ("shape_a", "shape_b"),
     [
-        pytest.param((2, 3, 4), (3, 4), id="suffix", marks=SKIP_BROADCASTING),
+        pytest.param((2, 3, 4), (3, 4), id="suffix"),
         pytest.param((2, 3, 4), (4,), id="unbatched"),
-        pytest.param((1, 3, 4), (2, 1, 4), id="mutual", marks=SKIP_BROADCASTING),
+        pytest.param((1, 3, 4), (2, 1, 4), id="mutual"),
     ],
 )
 @pytest.mark.parametrize("make", [make_jvp, make_vjp], ids=["make_jvp", "make_vjp"])
