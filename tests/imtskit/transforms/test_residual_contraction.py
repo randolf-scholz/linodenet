@@ -27,6 +27,18 @@ class ShiftedHalfContraction(nn.Module):
         return 0.5 * x + self.bias
 
 
+def test_decode_after_changing_dtype() -> None:
+    r"""The inverse must support modules that are converted after their first use."""
+    flow = ResidualContraction(ShiftedHalfContraction(torch.ones(3)), gate="identity")
+    flow.decode(torch.ones(2, 3))
+    flow.to(torch.float64)
+    y = torch.ones(2, 3, dtype=torch.float64)
+    x = flow.decode(y)
+    x.sum().backward()
+    torch.testing.assert_close(flow.encode(x), y, atol=1e-5, rtol=0.0)
+    assert flow.contraction.bias.grad is not None
+
+
 def test_identity_gate_rejects_scalar_map() -> None:
     r"""Non-ReZero gates should reject explicitly configured scalar maps."""
     with pytest.raises(ValueError, match="scalar_map requires gate='rezero'"):
