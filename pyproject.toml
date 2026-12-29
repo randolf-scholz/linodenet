@@ -638,6 +638,9 @@ addopts = [
     # Load optional plugins explicitly with `-p`.
     "--disable-plugin-autoload",
     "--doctest-modules",
+    # PyTorch always logs to this logger at DEBUG level, and pytest captures it.
+    # Remove this option to use `TORCH_TRACE` with pytest.
+    "--log-disable=torch.__trace",
     # "--junit-xml=.reports/pytest.xml",
     # xdists options
     # "--numprocesses=0", # number of parallel processes
