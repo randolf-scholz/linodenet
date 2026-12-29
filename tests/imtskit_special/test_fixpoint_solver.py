@@ -10,12 +10,18 @@ from pytest_xfail import xfail
 from torch import Tensor, nn
 from torch._dynamo.compiled_autograd import _enable as enable_compiled_autograd
 from torch._dynamo.exc import UncapturedHigherOrderOpError
+from torch._ops import OpOverload
 from torch.nn import functional as F
 
 from imtskit_special.fallbacks.fixpoint_solver import FixpointSolver
 from tests.testing import DEVICES, TestSuite
 
-from .fixtures import Inputs, Operator, TestOperatorRegistration
+from .fixtures import (
+    Inputs,
+    Operator,
+    TestOperatorRegistration,
+    _OperatorModule,
+)
 
 
 class Mode(StrEnum):
@@ -78,6 +84,29 @@ class TestRegistration(TestOperatorRegistration):
         weight = x0.new_tensor([[0.5, 0.125], [0.0, 0.25]], requires_grad=True)
         bias = x0.new_tensor([1.0, -0.5], requires_grad=True)
         return (x0, weight, bias), {}
+
+    def test_opcheck(self, op: Operator, inputs: Inputs) -> None:
+        r"""Check the operator that represents the solver in exported programs."""
+        (*args,), _ = inputs
+        if isinstance(op, AffineFlow):
+            solver = op.solver
+            x0 = torch.zeros_like(args[0])
+        else:
+            assert isinstance(op, FixpointSolver)
+            solver = op
+            x0, *args = args
+
+        # The operator is only registered by the export.
+        program = torch.export.export(_OperatorModule(solver), (x0, *args))
+        [target] = {
+            node.target
+            for node in program.graph.nodes
+            if isinstance(node.target, OpOverload)
+            and node.target.namespace == "imtskit_special"
+        }
+        options = (torch.tensor(512), x0.new_tensor(1e-6), x0.new_tensor(1e-6))
+        params = solver.vjp.state_dict.values()
+        torch.library.opcheck(target, (x0, *options, *params, *args))
 
     def test_compiled_backward(self, model: nn.Module, inputs: Inputs) -> None:
         r"""Like the base test, but the last combination fails due to a PyTorch bug."""
@@ -144,11 +173,12 @@ class TestFixpointSolver(TestSuite):
         )
         fn = solver if eager else torch.compile(solver.__call__)
         x0 = torch.zeros(5, 3, dtype=torch.float64)
-        assert torch.autograd.gradcheck(
+        passes = torch.autograd.gradcheck(
             lambda weight, bias: fn(x0, weight, bias),
             (flow.weight, flow.bias),
             fast_mode=True,
         )
+        assert passes
 
     def test_nonlinear(self) -> None:
         r"""Check the solution of $x = \cos(x) + z$ and $∂x/∂z = 1/(1 + \sin(x))$."""
