@@ -283,7 +283,7 @@ def test_factory_reuses_trace_for_new_batches(
     module = nn.Sequential(nn.Linear(4, 4), nn.Tanh())
     factory = make(module)
     factory(torch.randn(2, 4))
-    traced = [*factory.splits]
+    traced = dict(factory.splits)
 
     # New batch shapes, including another number of batch dimensions.
     for batch in ((5,), (2, 3), ()):

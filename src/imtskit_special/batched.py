@@ -31,6 +31,7 @@ __all__ = [
     "VJP_Factory",
     # Classes
     "Lambda",
+    "EventSpec",
     # Factories
     "make_jvp",
     "make_vjp",
@@ -107,7 +108,7 @@ class JVP_Factory[*Xs, R: Tree](Protocol):
         r"""Return `op(*x)` and the action $U ↦ J(x)U$ over any leading direction shape."""
         ...
 
-    def ensure_traced(self, *x: *Xs) -> int:
+    def ensure_traced(self, *x: *Xs) -> tuple[EventSpec, ...]:
         r"""Trace the operator for inputs like `x`, unless there is a trace for them.
 
         Calling the factory does this automatically. Call it explicitly to reject
@@ -115,7 +116,7 @@ class JVP_Factory[*Xs, R: Tree](Protocol):
         the shapes, dtypes and devices of `x` matter, but the tensors must be contiguous.
 
         Returns:
-            The index of the trace.
+            The signature of the trace: the event shape, dtype and device of each input.
 
         Raises:
             TypeError: If the operator captures tensors that are neither parameters nor
@@ -133,7 +134,7 @@ class VJP_Factory[*Xs, R: Tree](Protocol):
         r"""Return `op(*x)` and the action $U ↦ J(x)ᵀU$ over any leading direction shape."""
         ...
 
-    def ensure_traced(self, *x: *Xs) -> int:
+    def ensure_traced(self, *x: *Xs) -> tuple[EventSpec, ...]:
         r"""Trace the operator for inputs like `x`, unless there is a trace for them.
 
         Calling the factory does this automatically. Call it explicitly to reject
@@ -141,7 +142,7 @@ class VJP_Factory[*Xs, R: Tree](Protocol):
         the shapes, dtypes and devices of `x` matter, but the tensors must be contiguous.
 
         Returns:
-            The index of the trace.
+            The signature of the trace: the event shape, dtype and device of each input.
 
         Raises:
             TypeError: If the operator captures tensors that are neither parameters nor
@@ -152,7 +153,7 @@ class VJP_Factory[*Xs, R: Tree](Protocol):
         ...
 
 
-class _LeafSignature(NamedTuple):
+class EventSpec(NamedTuple):
     r"""What a trace fixes about one input tensor of a sample."""
 
     event_shape: tuple[int, ...]
@@ -359,9 +360,7 @@ class _TracedLinearization:
         self.event_ndim: int | tuple[int, ...] = event_ndim
         self.randomness: Randomness = randomness
         # One trace per combination of dtypes and devices. The event shapes are fixed.
-        # `signatures` maps to the index in `splits`.
-        self.signatures: dict[tuple[_LeafSignature, ...], int] = {}
-        self.splits: list[_SplitTrace] = []
+        self.splits: dict[tuple[EventSpec, ...], _SplitTrace] = {}
 
     def linearize(
         self, θ: dict[str, Tensor], x: tuple[Tensor, ...], u: Tree, /
@@ -376,7 +375,7 @@ class _TracedLinearization:
 
             return y, action
 
-    def trace(self, signature: tuple[_LeafSignature, ...], /) -> _SplitTrace:
+    def trace(self, signature: tuple[EventSpec, ...], /) -> _SplitTrace:
         r"""Trace the split action for one sample that matches `signature`."""
         # Tracing reads only the shapes, dtypes and devices of its inputs, so it
         # runs on fake tensors of one strict mode with static shapes. The mode
@@ -415,8 +414,8 @@ class _TracedLinearization:
         )
 
     @torch.compiler.assume_constant_result
-    def ensure_traced(self, *x: Any) -> int:
-        r"""Return the index of the trace for the dtypes and devices of `x`.
+    def ensure_traced(self, *x: Any) -> tuple[EventSpec, ...]:
+        r"""Return the signature of `x`, which is the key of its trace.
 
         Traces if there is none yet, and rejects new event shapes.
 
@@ -426,7 +425,7 @@ class _TracedLinearization:
         `torch.compile` runs this eagerly during capture and treats the result
         as a constant, so tracing never happens inside the captured graph.
         """
-        if not hasattr(self, "signatures"):
+        if not hasattr(self, "splits"):
             # Dynamo only applies attribute writes of objects it created in the
             # compiled region once capture ends, so this hook sees an empty
             # factory.
@@ -456,30 +455,28 @@ class _TracedLinearization:
         # Note: Sizes can be symbolic, which are not hashable. The trace fixes the event
         #   shapes, so they can be converted.
         signature = tuple(
-            _LeafSignature(
+            EventSpec(
                 event_shape=tuple(int(n) for n in t.shape[t.ndim - e :]),
                 dtype=t.dtype,
                 device=t.device,
             )
             for t, e in zip(x, event_ndims, strict=True)
         )
-        if signature not in self.signatures:
-            first = next(iter(self.signatures), signature)
+        if signature not in self.splits:
+            first = next(iter(self.splits), signature)
             if [s.event_shape for s in signature] != [s.event_shape for s in first]:
                 raise ValueError(
                     f"This factory was traced for {first}, got {signature}."
                     " The event shapes must not change; create a new factory."
                 )
-            self.splits.append(self.trace(signature))
-            self.signatures[signature] = len(self.splits) - 1
-        index = self.signatures[signature]
+            self.splits[signature] = self.trace(signature)
 
         # A tensor is batched if it has the most batch dimensions.
         batch_ndims = [t.ndim - e for t, e in zip(x, event_ndims, strict=True)]
         mapped = tuple(n == max(batch_ndims) for n in batch_ndims)
-        split = self.splits[index]
+        split = self.splits[signature]
         if mapped in split.batched:
-            return index
+            return signature
         x_dims = tuple(0 if m else None for m in mapped)
         # Values that depend only on the module state, like a weight matrix,
         # are the same for every sample. Keep them unbatched, so the action
@@ -499,7 +496,7 @@ class _TracedLinearization:
                 randomness=self.randomness,
             ),
         )
-        return index
+        return signature
 
     def __call__(self, *x: Any) -> tuple[Any, Callable[..., Any]]:
         assert len(x) > 0, "Expected at least one input tensor"
