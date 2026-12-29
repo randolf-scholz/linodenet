@@ -98,6 +98,26 @@ class FixpointSolver:
             return self.solver(y, y)  # x0 = y, z = y
     ```
 
+    On CUDA, `cudagraphs` is the preferred backend, since it runs both iterations entirely
+    on the GPU. Eager mode and the default backend synchronize in every iteration to check
+    for convergence.
+
+    ```python
+    decode = torch.compile(model.decode, backend="cudagraphs", dynamic=False)
+    ```
+
+    - Use `dynamic=False`, which records one graph per input shape. The backend does not
+      support dynamic shapes, and fails when the batch size changes. After 8 shapes,
+      PyTorch silently falls back to eager mode, unless `torch.compile` is called with
+      `fullgraph=True`, which raises an error instead. To support more shapes, increase
+      `torch._dynamo.config.recompile_limit`.
+    - The next call overwrites the outputs and gradients of the previous one. Clone those
+      that are needed for longer, and reset gradients to `None` in each step.
+    - PyTorch raises an error if the first steps drop the solution before the backward
+      pass, but a later one keeps it.
+    - `mode="reduce-overhead"`, which combines CUDA graphs with the default backend, fails
+      with PyTorch 2.16.
+
     Args:
         op: The map $f_θ$: an `nn.Module`, a method bound to one, or a pure function. It
             is called as `op(x, *args)` and returns a tensor with the shape and dtype of
