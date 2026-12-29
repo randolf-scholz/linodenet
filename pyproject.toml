@@ -10,6 +10,21 @@ build-backend = "scikit_build_core.build"
 [tool.scikit-build]
 build-dir = "build/{wheel_tag}"
 minimum-version = "build-system.requires"
+wheel.packages = [
+    "src/imtskit",
+    "src/imtskit_models",
+    "src/imtskit_special",
+    # Bundle the workspace packages as top-level imports.
+    "pkg/blueprint/src/blueprint",
+    "pkg/signatures/src/signatures",
+    "pkg/torch_parametrize/src/torch_parametrize",
+]
+overrides = [
+    {
+        if.from-sdist = true,
+        cmake.define.IMTSKIT_SPECIAL_ENABLE_CLANG_TIDY = false,
+    }
+]
 
 
 [tool.scikit-build.editable]
@@ -17,20 +32,17 @@ mode = "redirect"
 rebuild = false
 rebuild-dir = "{build_dir}/install"
 
+
 [tool.scikit-build.cmake]
 source-dir = "src/imtskit_special"
 build-type = "Release"
 define = { IMTSKIT_SPECIAL_ENABLE_CLANG_TIDY = true }
 
 
-[[tool.scikit-build.overrides]]
-if.from-sdist = true
-cmake.define.IMTSKIT_SPECIAL_ENABLE_CLANG_TIDY = false
-
-
 [tool.scikit-build.sdist]
 resolve-symlinks = "error"
 inclusion-mode = "explicit"
+exclude = ["**/_*/", "**/.*/"]
 include = [
     "LICENSE",
     "README.md",
@@ -49,30 +61,12 @@ include = [
     "pkg/torch_parametrize/src/**",
     "src/**",
 ]
-exclude = ["**/_*/", "**/.*/"]
-
-
-[tool.scikit-build.wheel]
-packages = [
-    "src/imtskit",
-    "src/imtskit_models",
-    "src/imtskit_special",
-    # Bundle the workspace packages as top-level imports.
-    "pkg/blueprint/src/blueprint",
-    "pkg/signatures/src/signatures",
-    "pkg/torch_parametrize/src/torch_parametrize",
-]
 
 
 [tool.uv]
 no-build-isolation-package = ["imtskit"]
-required-environments = [
-    "sys_platform == 'linux' and platform_machine == 'x86_64'",
-]
-
-
-[tool.uv.workspace]
-members = [
+required-environments = ["sys_platform == 'linux' and platform_machine == 'x86_64'"]
+workspace.members = [
     "pkg/signatures",
     "pkg/blueprint",
     "pkg/torch_parametrize",
@@ -192,7 +186,6 @@ typing = [
 ]
 
 
-
 [tool.tach]
 # XREF: https://docs.gauge.sh/usage/configuration/
 forbid_circular_dependencies = true
@@ -201,8 +194,11 @@ exact = true
 
 [tool.tombi]
 # XREF: https://tombi-toml.github.io/tombi/main/docs/configuration
+toml-version = "v1.1.0"
 lint.rules.tables-out-of-order = "off"
+format.rules.array-bracket-space-width = 1
 format.rules.indent-width = 4
+format.rules.inline-table-brace-space-width = 1
 format.rules.table-blank-lines = 2
 
 
@@ -210,6 +206,7 @@ format.rules.table-blank-lines = 2
 # XREF: https://tombi-toml.github.io/tombi/docs/formatter/auto-sorting/
 path = "tombi://www.schemastore.org/pyproject.json"
 include = ["pyproject.toml"]
+toml-version = "v1.1.0"
 format.rules.array-values-order.enabled = false
 format.rules.table-keys-order.enabled = false
 
@@ -244,6 +241,7 @@ ignore = [
     "C90", # too-complex
     "COM", # comma
     "CPY", # missing-copyright
+    "DTZ", # timezone-naive-datetime
     "EM", # error-messages
     "ERA", # commented-out-code
     "FIX", # fixme
@@ -272,6 +270,8 @@ ignore = [
     "E241", # Multiple spaces after comma
     "E271", # Multiple spaces after keyword
     "E272", # Multiple spaces before keyword
+    # refurb
+    "FURB140",
     # naming
     "N801", # class names should use CapWords convention
     "N803", # argument name should be lowercase
@@ -330,79 +330,54 @@ ignore = [
     # tryceratops
     "TRY003", # Avoid specifying long messages outside the exception class
 ]
-
-
-[tool.ruff.lint.per-file-ignores]
-"**/test*" = [
-    "D100",
-    "D101",
-    "D104",
-    "D106",
-    "FBT001",
-    "G004",
-    "RUF012",
-    "RUF046",
-    "S101",
-    "SIM300",
-    "T20",
-    "UP018",
-]
-
-
-[tool.ruff.lint.pylint]
-allow-dunder-method-names = [
+per-file-ignores = {
+    "**/test*" = [
+        "D100",
+        "D101",
+        "D104",
+        "D106",
+        "FBT001",
+        "G004",
+        "RUF012",
+        "RUF046",
+        "S101",
+        "SIM300",
+        "T20",
+        "UP018",
+    ]
+}
+flake8-pytest-style.fixture-parentheses = false
+flake8-pytest-style.mark-parentheses = false
+flake8-self.ignore-names = ["_dynamo"]
+flake8-tidy-imports.banned-api."decimal".msg = "Avoid using the decimal module."
+flake8-tidy-imports.banned-api."numbers".msg = "Avoid using the numbers module."
+isort.combine-as-imports = true
+pycodestyle.ignore-overlong-task-comments = true
+pycodestyle.max-doc-length = 120
+pycodestyle.max-line-length = 120
+pydocstyle.convention = "google"
+pylint.allow-dunder-method-names = [
     "__array__",
     "__array_ufunc__",
     "__dataframe__",
     "_repr_html_",
 ]
-
-
-[tool.ruff.lint.pydocstyle]
-convention = "google"
-
-
-[tool.ruff.lint.pycodestyle]
-max-doc-length = 120
-max-line-length = 120
-ignore-overlong-task-comments = true
-
-
-[tool.ruff.lint.flake8-self]
-ignore-names = ["_dynamo"]
-
-
-[tool.ruff.lint.flake8-pytest-style]
-fixture-parentheses = false
-mark-parentheses = false
-
-
-[tool.ruff.lint.isort]
-combine-as-imports = true
 # endregion ruff
 
 
 [tool.ty]
 # XREF: https://docs.astral.sh/ty/configuration/
+analysis.replace-imports-with-any = ["torchdiffeq.**", "torchode.**"]
+analysis.respect-type-ignore-comments = true
+environment.python-version = "3.15"
 src.exclude = ["third_party/"]
-
-[tool.ty.environment]
-python-version = "3.15"
-
-
-[tool.ty.terminal]
-output-format = "concise"
-
-
-[tool.ty.analysis]
-respect-type-ignore-comments = true
-replace-imports-with-any = ["torchdiffeq.**", "torchode.**"]
+terminal.output-format = "concise"
 
 
 [tool.pyrefly]
 # XREF: https://pyrefly.org/en/docs/configuration/
-python-interpreter-path = ".venv/bin/python"
 python-version = "3.15"
+preset = "default"
 output-format = "min-text"
 project-excludes = ["third_party"]
 search-path = [
@@ -410,26 +385,23 @@ search-path = [
     "pkg/blueprint/src",
     "pkg/signatures/src",
     "pkg/torch_parametrize/src",
-    ".", # Resolve imports from the test helper package `tests.testing`.
-]
-replace-imports-with-any = [
-    "torchdiffeq",
-    "torchode",
+    # Resolve imports from the test helper package `tests.testing`.
+    ".",
 ]
 
+replace-imports-with-any = ["torchdiffeq", "torchode"]
 
-[tool.pyrefly.errors]
-invalid-overload = false
-unused-ignore = true
+errors.invalid-overload = false
+errors.unused-ignore = true
 
 
 [tool.mypy]
 # SEE: https://mypy.readthedocs.io/en/stable/config_file.html
+python_version = "3.15"
 follow_imports = "silent"
 files = ["src/", "tests/"]
 platform = "linux"
 plugins = []
-python_version = "3.15"
 disable_error_code = [
     "func-returns-value", # SEE: https://github.com/python/mypy/issues/6549
     "method-assign", # SEE: https://github.com/python/mypy/issues/2427#issuecomment-1419206807
@@ -482,20 +454,24 @@ show_column_numbers = true
 show_error_code_links = false
 show_error_context = true
 
-
-[[tool.mypy.overrides]]
-module = [
-    "pandas.*",
-    "pytest_benchmark.*",
-    "torchdiffeq.*",
-    "torchode.*",
+overrides = [
+    {
+        ignore_missing_imports = true,
+        module = [
+            "pytest_benchmark.*",
+            "torchdiffeq.*",
+            "torchode.*",
+        ]
+    },
 ]
-ignore_missing_imports = true
 
 
 [tool.pyright]
 # SEE: https://microsoft.github.io/pyright/#/configuration
-# Environment Options
+pythonVersion = "3.15"
+pythonPlatform = "Linux"
+typeCheckingMode = "standard"  # "off", "basic", "strict", "standard"
+useLibraryCodeForTypes = false  # torchode and torchdiffeq are ill-typed.
 include = ["src/", "tests/"]
 exclude = []
 strict = []
@@ -504,14 +480,9 @@ defineConstant = { "__debug__" = true }
 # typeshedPath = ""
 # stubPath = ""
 venvPath = ".venv"
-# venv = ".venv"
-pythonVersion = "3.15"
-pythonPlatform = "Linux"
 # executionEnvironments = []
-useLibraryCodeForTypes = false  # torchode and torchdiffeq are ill-typed.
 
 # Type Check Diagnostics Settings
-typeCheckingMode = "standard"  # "off", "basic", "strict", "standard"
 ignore = []
 
 # Type Evaluation Settings
@@ -617,7 +588,6 @@ minversion = "9.0.2"
 pythonpath = ["src"]
 testpaths = ["src", "tests"]
 strict_xfail = true
-
 filterwarnings = [
     """ignore:Input #\\d+ requires gradient and is not a double precision floating point or complex\\. \
     :UserWarning:torch\\.autograd\\.gradcheck""",
