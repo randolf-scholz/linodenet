@@ -83,16 +83,21 @@ class TestRegistration(TestOperatorRegistration):
 
     def test_opcheck(self, op: Operator, inputs: Inputs) -> None:
         r"""Check the operator that represents the solver in exported programs."""
-        args, _ = inputs
-        if isinstance(op, AffineFlow):
-            op, args = op.solver, (torch.zeros_like(args[0]), *args)
-        assert isinstance(op, FixpointSolver)
-        x0, *args = args
+        (x0, *args), _ = inputs
         options = (torch.tensor(512), x0.new_tensor(1e-6), x0.new_tensor(1e-6))
-        args = (x0, *options, *op.op.params.values(), *args)
+
+        if isinstance(op, AffineFlow):
+            solver = op.solver
+            zero = torch.zeros_like(x0)
+            args = (zero, *options, *solver.op.params.values(), *(zero, *args))
+        else:
+            assert isinstance(op, FixpointSolver)
+            solver = op
+            args = (x0, *options, *solver.op.params.values(), *args)
+
         # PyTorch caches the schema by name, so a name must not be used twice.
         solve = _register(
-            op.solver,
+            solver._solver_autograd_fn,  # noqa: SLF001
             _solve_meta,
             name=f"test_opcheck_{uuid4().hex}",
             num_inputs=len(args),

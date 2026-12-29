@@ -268,7 +268,7 @@ class FixpointSolver:
                     *(grad_args.get(i) for i in range(len(args))),
                 )
 
-        self.solver = Solver
+        self._solver_autograd_fn = Solver
         self.solve: Operator = _exportable(Solver, _solve_meta)
 
     def __call__(self, x0: Tensor, /, *args: Tensor) -> Tensor:
