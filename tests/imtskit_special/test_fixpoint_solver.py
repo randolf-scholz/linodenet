@@ -1,9 +1,6 @@
 import gc
-import subprocess
-import sys
 from copy import deepcopy
 from enum import StrEnum
-from pathlib import Path
 from typing import Any
 from weakref import ref
 
@@ -33,17 +30,13 @@ class AffineFlow(nn.Module):
     steps: Tensor
     scale: Tensor
 
-    def __init__(
-        self, weight: Tensor, bias: Tensor, /, *, name: str | None = None
-    ) -> None:
+    def __init__(self, weight: Tensor, bias: Tensor, /) -> None:
         super().__init__()
         self.weight = nn.Parameter(weight)
         self.bias = nn.Parameter(bias)
         self.register_buffer("steps", torch.tensor(1))  # not differentiable
         self.register_buffer("scale", torch.ones_like(bias))
-        self.solver = FixpointSolver(
-            self.step, maxiter=512, atol=1e-12, rtol=0.0, name=name
-        )
+        self.solver = FixpointSolver(self.step, maxiter=512, atol=1e-12, rtol=0.0)
 
     def step(self, x: Tensor, y: Tensor, /) -> Tensor:
         return self.scale * F.linear(x, self.weight, self.bias) + self.steps * y
@@ -53,12 +46,12 @@ class AffineFlow(nn.Module):
         return self.solver(torch.zeros_like(y), y)
 
 
-def make_flow(*, device: str = "cpu", name: str | None = None) -> AffineFlow:
+def make_flow(*, device: str = "cpu") -> AffineFlow:
     torch.manual_seed(0)
     weight = torch.randn(3, 3, device=device, dtype=torch.float64)
     weight *= 0.9 / torch.linalg.matrix_norm(weight, ord=2)
     bias = torch.randn(3, device=device, dtype=torch.float64)
-    return AffineFlow(weight, bias, name=name).to(device)
+    return AffineFlow(weight, bias).to(device)
 
 
 def make_input(*, device: str = "cpu") -> Tensor:
@@ -100,17 +93,16 @@ class TestRegistration(TestOperatorRegistration):
             ):
                 torch.testing.assert_close(self._backward(compiled, inputs), expected)
 
-
-@pytest.mark.parametrize("device", DEVICES)
-def test_opcheck(device: str) -> None:
-    r"""Check the schema, autograd registration, fake kernel and AOT dispatch."""
-    flow = make_flow(device=device)
-    y = make_input(device=device)
-    state = [*flow.parameters(), *flow.buffers()]
-    tensors = [torch.zeros_like(y), y.detach()]
-    options = (torch.tensor(512), y.new_tensor(1e-12), y.new_tensor(0.0))
-    args = (y, tensors, [t.detach() for t in state], *options)
-    torch.library.opcheck(flow.solver._implicit_op, args)  # ruff: ignore[SLF001]
+    @pytest.mark.xfail(
+        reason="`torch.export` discards the backward of a `torch.autograd.Function`.",
+        raises=AssertionError,
+        strict=True,
+    )
+    @pytest.mark.parametrize("strict", [True, False])
+    def test_export_backward(
+        self, model: nn.Module, inputs: Inputs, *, strict: bool
+    ) -> None:
+        super().test_export_backward(model, inputs, strict=strict)
 
 
 class TestFixpointSolver(TestSuite):
@@ -179,16 +171,16 @@ class TestFixpointSolver(TestSuite):
         self.assert_close(x.detach(), 0.7390851332151607, atol=1e-10, rtol=0.0)
         self.assert_close(c.grad, 1 / (1 + x.detach().sin()), atol=1e-10, rtol=0.0)
 
-    def test_modify_solution_in_place(self) -> None:
-        r"""Check that the backward pass does not use the modified solution."""
-        solver = FixpointSolver(lambda x, c: x.cos() + c, atol=1e-12, rtol=0.0)
-        c = torch.zeros(1, dtype=torch.float64, requires_grad=True)
-        x = solver(torch.zeros_like(c), c)
-        expected = 2 / (1 + x.detach().sin())
-        x.mul_(2)
-        x.sum().backward()
-        assert c.grad is not None
-        self.assert_close(c.grad, expected, atol=1e-10, rtol=0.0)
+    @pytest.mark.parametrize("name", ["weight", "bias", "scale", "solution"])
+    def test_in_place_change_raises(self, name: str) -> None:
+        r"""Check that changing a saved tensor does not yield wrong gradients."""
+        flow = make_flow()
+        x = flow(make_input())
+        loss = x.sum()
+        with torch.no_grad():
+            (x if name == "solution" else getattr(flow, name)).mul_(0.5)
+        with pytest.raises(RuntimeError, match="inplace operation"):
+            loss.backward()
 
     @pytest.mark.parametrize("dynamic", [None, True], ids=["auto", "dynamic"])
     def test_dynamic_batch_size(self, dynamic: bool | None) -> None:
@@ -228,6 +220,29 @@ class TestFixpointSolver(TestSuite):
             x = solve(flow.solver, y)
             x.square().sum().backward()
             self.assert_exact(flow, x, y, scale=scale)
+
+    @pytest.mark.parametrize("closure", [False, True], ids=["argument", "closure"])
+    def test_compiled_module_op(self, closure: bool) -> None:
+        r"""Check the parameter gradients if `op` is a module instead of a method."""
+
+        class Step(nn.Module):
+            def __init__(self, flow: AffineFlow, /) -> None:
+                super().__init__()
+                self.flow = flow
+
+            def forward(self, x: Tensor, y: Tensor, /) -> Tensor:
+                return self.flow.step(x, y)
+
+        flow = make_flow()
+        solver = FixpointSolver(Step(flow), maxiter=512, atol=1e-12, rtol=0.0)
+        y = make_input()
+        x = (
+            torch.compile(lambda y: solver(torch.zeros_like(y), y), fullgraph=True)(y)
+            if closure
+            else torch.compile(solver.__call__, fullgraph=True)(torch.zeros_like(y), y)
+        )
+        x.square().sum().backward()
+        self.assert_exact(flow, x, y)
 
     def test_buffer_and_parameter_updates(self) -> None:
         r"""Check that compiled code uses the current state of the module."""
@@ -297,47 +312,6 @@ class TestFixpointSolver(TestSuite):
         x = flow(y)
         x.square().sum().backward()
         self.assert_exact(flow, x, y)
-
-    @pytest.mark.parametrize("strict", [True, False], ids=["strict", "non-strict"])
-    def test_export_outlives_solver(self, strict: bool) -> None:
-        flow = make_flow()
-        torch.compile(flow)(make_input())  # an earlier trace must not matter.
-        expected = flow(make_input()).detach()
-        exported = torch.export.export(flow, (make_input(),), strict=strict).module()
-        del flow
-        gc.collect()
-        y = make_input()
-        x = exported(y)
-        self.assert_close(x.detach(), expected, atol=1e-12, rtol=0.0)
-        x.square().sum().backward()
-        self.assert_exact(exported, x, y)
-
-    def test_load_export_in_new_process(self, tmp_path: Path) -> None:
-        r"""Check that a named solver makes a saved program portable."""
-        path = tmp_path / "flow.pt2"
-        flow = make_flow(name="test_portable_solver")
-        torch.export.save(torch.export.export(flow, (make_input(),)), path)
-        torch.save(flow(make_input()).detach(), tmp_path / "expected.pt")
-        code = f"""
-import torch
-from tests.imtskit_special.test_fixpoint_solver import make_flow, make_input
-flow = make_flow(name="test_portable_solver")
-actual = torch.export.load({str(path)!r}).module()(make_input())
-expected = torch.load({str(tmp_path / "expected.pt")!r})
-torch.testing.assert_close(actual.detach(), expected)
-"""
-        root = Path(__file__).parents[2]
-        subprocess.run([sys.executable, "-c", code], check=True, cwd=root)
-
-    def test_duplicate_name(self) -> None:
-        r"""Check that a name is unique, but can be reused once the solver is freed."""
-        solver = FixpointSolver(torch.cos, name="test_duplicate_solver")
-        with pytest.raises(ValueError, match="already exists"):
-            FixpointSolver(torch.sin, name="test_duplicate_solver")
-        del solver
-        gc.collect()
-        solver = FixpointSolver(lambda x: 0.5 * x + 1, name="test_duplicate_solver")
-        self.assert_close(solver(torch.zeros(2)), 2.0, atol=1e-5, rtol=0.0)
 
     def test_captured_tensor_raises(self) -> None:
         c = torch.ones(2, requires_grad=True)

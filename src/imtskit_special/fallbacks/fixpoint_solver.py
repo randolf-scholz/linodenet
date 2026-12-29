@@ -2,26 +2,14 @@ r"""Fixed point solver with implicit differentiation."""
 
 __all__ = ["FixpointSolver"]
 
-# ruff: file-ignore[SLF001]
-
-from collections.abc import Callable, Iterator, Sequence
-from itertools import count
-from typing import Any, Concatenate, Final, NamedTuple
-from weakref import WeakValueDictionary, ref
+from collections.abc import Callable, Sequence
+from typing import Any, Concatenate, NamedTuple
 
 import torch
 from torch import Tensor, nn
 from torch.nn.utils.stateless import _reparametrize_module
-from torch.utils._python_dispatch import _disable_current_modes
 
 from imtskit_special.batched import _TracedLinearization, make_vjp
-
-_NAMESPACE: Final[str] = "imtskit_special"
-_COUNTER: Final[Iterator[int]] = count()
-_SOLVERS: Final[WeakValueDictionary[str, FixpointSolver]] = WeakValueDictionary()
-r"""All living solvers by the name of their operator."""
-_EXPORTED: Final[set[FixpointSolver]] = set()
-r"""Solvers used by exported programs, which only refer to them by name."""
 
 
 class _UnpackArgs(nn.Module):
@@ -124,9 +112,6 @@ class FixpointSolver:
         maxiter: Maximum number of iterations in both the forward and backward solve.
         atol: Absolute tolerance for convergence.
         rtol: Relative tolerance for convergence.
-        name: Name of the custom operator, unique among all living solvers. Only needed
-            to load a saved `torch.export` program in another process, where a solver
-            with the same name must exist first. If `None`, a name is generated.
 
     Warning:
         The first differentiable call fixes the event shapes, dtypes and devices, and all
@@ -138,11 +123,8 @@ class FixpointSolver:
         module that uses them.
 
     Note:
-        Copied and unpickled solvers register new operators with a generated name.
-
-    Note:
-        A solver used by `torch.export` is never freed, since the exported program only
-        refers to it by name.
+        Programs exported with `torch.export` only support the forward pass, since
+        `torch.export` discards the backward of a `torch.autograd.Function`.
 
     Note:
         Second derivatives are not supported.
@@ -163,7 +145,6 @@ class FixpointSolver:
         maxiter: int = 256,
         atol: float = 1e-6,
         rtol: float = 1e-6,
-        name: str | None = None,
     ) -> None:
         if maxiter <= 0:
             raise ValueError(f"maxiter must be a positive integer, got {maxiter=}")
@@ -176,144 +157,118 @@ class FixpointSolver:
         self.maxiter = maxiter
         self.atol = atol
         self.rtol = rtol
-        self._register(name)
+        self._module = module = _UnpackArgs(op)
+        vjp = make_vjp(module, event_ndim=self.event_ndim)
+        assert isinstance(vjp, _TracedLinearization)
+        self._vjp = vjp
+
+        class Solve(torch.autograd.Function):
+            r"""Maps `(x0, maxiter, atol, rtol, *args, *state)` to the fixed point."""
+
+            @staticmethod
+            def forward(
+                ctx: Any,
+                x0: Tensor,
+                maxiter: Tensor,
+                atol: Tensor,
+                rtol: Tensor,
+                *theta: Tensor,
+            ) -> Tensor:
+                # The state is only passed to receive gradients, `op` accesses it directly.
+                args = theta[: len(theta) - len(vjp.state_dict)]
+                with torch.no_grad():
+                    x = _iterate(
+                        lambda x: op(x, *args),
+                        x0=x0,
+                        maxiter=maxiter,
+                        atol=atol,
+                        rtol=rtol,
+                    )
+                ctx.save_for_backward(x, maxiter, atol, rtol, *theta)
+                return x
+
+            @staticmethod
+            def backward(ctx: Any, *outer: Tensor) -> tuple[Tensor | None, ...]:
+                if torch.is_grad_enabled() and not torch.compiler.is_compiling():
+                    raise NotImplementedError(
+                        "FixpointSolver has no second derivatives."
+                    )
+                (g,) = outer
+                x, maxiter, atol, rtol, *theta = ctx.saved_tensors
+                names = list(vjp.state_dict)
+                n = len(theta) - len(names)
+
+                with torch.no_grad():
+                    # Solve u = g + (∂f/∂x)ᵀu.
+                    # Note: `torch.while_loop` rejects captured tensors that share memory.
+                    primals = tuple(
+                        t.clone(memory_format=torch.contiguous_format)
+                        for t in (x, *theta[:n])
+                    )
+                    state = {
+                        k: t.clone() for k, t in zip(names, theta[n:], strict=True)
+                    }
+                    with _reparametrize_module(module, state, tie_weights=True):
+                        _, vjp_fn = vjp(primals)
+                    u = _iterate(
+                        lambda u: g + vjp_fn(u)[0],
+                        x0=g,
+                        maxiter=maxiter,
+                        atol=atol,
+                        rtol=rtol,
+                    )
+
+                    # Compute (∂f/∂θ)ᵀu for all inputs that require gradients.
+                    needs_grad = ctx.needs_input_grad[4:]
+
+                    def partial(*active: Tensor) -> Tensor:
+                        it = iter(active)
+                        full = [
+                            next(it) if needed else t
+                            for t, needed in zip(theta, needs_grad, strict=True)
+                        ]
+                        # Note: Call `op` through the module. Otherwise, Dynamo can miss
+                        #   the replaced state, which yields zero gradients.
+                        return torch.func.functional_call(
+                            module,
+                            dict(zip(names, full[n:], strict=True)),
+                            ((x, *full[:n]),),
+                            tie_weights=True,
+                        )
+
+                    active = (
+                        t for t, needed in zip(theta, needs_grad, strict=True) if needed
+                    )
+                    grads = iter(torch.func.vjp(partial, *active)[1](u))
+                return (
+                    *(None, None, None, None),
+                    *(next(grads) if needed else None for needed in needs_grad),
+                )
+
+        self._solve = Solve.apply
 
     def __getstate__(self) -> dict[str, Any]:
-        # The operator and trace belong to this instance, so copies must create their own.
+        # `Solve` and the trace belong to this instance, so copies must create their own.
         keys = ("op", "event_ndim", "maxiter", "atol", "rtol")
         return {key: getattr(self, key) for key in keys}
 
     def __setstate__(self, state: dict[str, Any], /) -> None:
-        self.__dict__.update(state)
-        self._register(None)
+        self.__init__(state.pop("op"), **state)
 
     def __call__(self, x0: Tensor, /, *args: Tensor) -> Tensor:
         r"""Return the fixed point of $x ↦ f(x, θ)$, starting from `x0`."""
+        x0 = x0.detach()
+        if torch.is_grad_enabled():
+            # Trace before the backward pass, which compilers run on fake tensors. This
+            # also raises if `op` captures tensors, which would not receive gradients.
+            tensors = (t.detach().contiguous() for t in (x0, *args))
+            self._vjp.ensure_traced(*tensors, is_tuple=True)
         # Note: `torch.while_loop` cannot capture numbers that are symbolic when compiling.
-        maxiter = torch.as_tensor(self.maxiter, dtype=torch.int32, device=x0.device)
-        atol = torch.as_tensor(self.atol, dtype=x0.dtype, device=x0.device)
-        rtol = torch.as_tensor(self.rtol, dtype=x0.dtype, device=x0.device)
-        x = _iterate(
-            lambda x: self.op(x, *args),
-            x0=x0.detach(),
-            maxiter=maxiter,
-            atol=atol,
-            rtol=rtol,
+        return self._solve(
+            x0,
+            torch.as_tensor(self.maxiter, dtype=torch.int32, device=x0.device),
+            torch.as_tensor(self.atol, dtype=x0.dtype, device=x0.device),
+            torch.as_tensor(self.rtol, dtype=x0.dtype, device=x0.device),
+            *args,
+            *self._vjp.state_dict.values(),
         )
-        if not x.requires_grad:
-            return x
-
-        # Note: Copy x, since the caller may modify the returned tensor in-place.
-        x_star = x.detach().clone(memory_format=torch.contiguous_format)
-        tensors = (x_star, *(t.detach().contiguous() for t in args))
-        if torch.compiler.is_exporting():
-            # `torch.export` discards hooks, but keeps custom operators.
-            module = self._module
-            state = [t.detach() for t in (*module.parameters(), *module.buffers())]
-            return self._implicit_op(x, list(tensors), state, maxiter, atol, rtol)
-
-        # Trace before the backward pass, which compilers run on fake tensors.
-        self._vjp.ensure_traced(*tensors, is_tuple=True)
-        # Note: The compiler must see the loop directly. If it runs in the backward of an
-        #   operator, `torch.while_loop` starts a nested compilation, which does not support
-        #   dynamic shapes and can deadlock on CUDA.
-        # Note: The cotangent is `None` if no gradient reaches the solution.
-        x.register_hook(
-            lambda g: self._solve_backward(
-                g, tensors, maxiter=maxiter, atol=atol, rtol=rtol
-            )
-        )
-        return x
-
-    def _register(self, name: str | None, /) -> None:
-        r"""Create the VJP, and the operator that solves for $u$ in exported programs."""
-        name = f"fixpoint_solver_{next(_COUNTER)}" if name is None else name
-        if name in _SOLVERS:
-            raise ValueError(f"A solver with {name=} already exists.")
-        self._module = _UnpackArgs(self.op)
-        vjp = make_vjp(self._module, event_ndim=self.event_ndim)
-        assert isinstance(vjp, _TracedLinearization)
-        self._vjp = vjp
-
-        # PyTorch never frees the functions of an operator, so they must not own the solver.
-        self_ref = ref(self)
-
-        def get_solver() -> FixpointSolver:
-            solver = self_ref()
-            if solver is None:
-                raise RuntimeError(f"The FixpointSolver {name!r} no longer exists.")
-            return solver
-
-        def identity(
-            x: Tensor,
-            tensors: list[Tensor],  # noqa: ARG001
-            state: list[Tensor],  # noqa: ARG001
-            maxiter: Tensor,  # noqa: ARG001
-            atol: Tensor,  # noqa: ARG001
-            rtol: Tensor,  # noqa: ARG001
-        ) -> Tensor:
-            return x.clone()  # the output must not alias an input.
-
-        def meta(x: Tensor, *_: Any) -> Tensor:
-            if torch.compiler.is_exporting():
-                _EXPORTED.add(get_solver())
-            return torch.empty_like(x)
-
-        def setup_context(ctx: Any, inputs: tuple[Any, ...], output: Tensor) -> None:  # noqa: ARG001
-            _, tensors, state, *options = inputs
-            ctx.sizes = (len(tensors), len(state))
-            ctx.save_for_backward(*options, *tensors, *state)
-
-        def backward(ctx: Any, g: Tensor) -> tuple[Any, ...]:
-            maxiter, atol, rtol, *saved = ctx.saved_tensors
-            m, n = ctx.sizes
-            solver = get_solver()
-            tensors = tuple(saved[:m])
-            with _disable_current_modes():
-                solver._vjp.ensure_traced(*tensors, is_tuple=True)
-
-            # Use the given state, since exported programs own copies of the parameters.
-            module = solver._module
-            names = [
-                name
-                for name, _ in (*module.named_parameters(), *module.named_buffers())
-            ]
-            state = dict(zip(names, saved[m:], strict=True))
-            with _reparametrize_module(module, state, tie_weights=True):
-                u = solver._solve_backward(
-                    g, tensors, maxiter=maxiter, atol=atol, rtol=rtol
-                )
-            return u, [None] * m, [None] * n, None, None, None
-
-        implicit_def = torch.library.custom_op(
-            f"{_NAMESPACE}::{name}", identity, mutates_args=()
-        )
-        implicit_def.register_fake(meta)
-        implicit_def.register_autograd(backward, setup_context=setup_context)
-        self._implicit_op = implicit_def._opoverload
-        _SOLVERS[name] = self
-
-    def _solve_backward(
-        self,
-        g: Tensor | None,
-        tensors: tuple[Tensor, ...],
-        /,
-        *,
-        maxiter: Tensor,
-        atol: Tensor,
-        rtol: Tensor,
-    ) -> Tensor | None:
-        r"""Solve $u = g + (∂f/∂x)ᵀu$ by fixed point iteration."""
-        if g is None:
-            return None
-        if torch.is_grad_enabled() and not torch.compiler.is_compiling():
-            raise NotImplementedError("FixpointSolver has no second derivatives.")
-        with torch.no_grad():
-            _, vjp_fn = self._vjp(tensors)
-            return _iterate(
-                lambda u: g + vjp_fn(u)[0],
-                x0=g,
-                maxiter=maxiter,
-                atol=atol,
-                rtol=rtol,
-            )
