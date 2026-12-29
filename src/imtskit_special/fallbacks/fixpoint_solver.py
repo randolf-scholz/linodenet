@@ -44,36 +44,42 @@ class State(NamedTuple):
     x: Tensor
 
 
-@torch.no_grad()
 def _iterate(
     fn: Callable[[Tensor], Tensor],
-    x0: Tensor,
     /,
+    x0: Tensor,
     *,
     maxiter: Tensor,
     atol: Tensor,
     rtol: Tensor,
 ) -> Tensor:
-    r"""Iterate $x ← f(x)$ until the elementwise change is within the tolerance."""
+    r"""Iterate $x ← f(x)$ until the elementwise change is within the tolerance.
 
-    def cond_fn(state: State, /) -> Tensor:
-        return (state.budget > 0) & ~state.converged
+    Only the last evaluation of `fn` is differentiable, the iterates before it are treated
+    as constants.
+    """
+    with torch.no_grad():
 
-    def body_fn(state: State, /) -> State:
-        x = fn(state.x).contiguous()
-        residual = (x - state.x).abs()
-        converged = (residual <= rtol * x.abs() + atol).all()
-        return State(state.budget - 1, converged, x)
+        def cond_fn(state: State, /) -> Tensor:
+            return (state.budget > 0) & ~state.converged
 
-    initial_state = State(
-        budget=maxiter,
-        converged=torch.zeros((), dtype=torch.bool, device=x0.device),
-        # Note: The clone is needed in case fn uses x0, which leads to an alias error.
-        #   The memory format must match the output of `body_fn`.
-        x=x0.clone(memory_format=torch.contiguous_format),
-    )
-    final_state: State = torch.while_loop(cond_fn, body_fn, (initial_state,))
-    return final_state.x
+        def body_fn(state: State, /) -> State:
+            x = fn(state.x).contiguous()
+            residual = (x - state.x).abs()
+            converged = (residual <= rtol * x.abs() + atol).all()
+            return State(state.budget - 1, converged, x)
+
+        initial_state = State(
+            budget=maxiter,
+            converged=torch.zeros((), dtype=torch.bool, device=x0.device),
+            # Note: The clone is needed in case fn uses x0, which leads to an alias error.
+            #   The memory format must match the output of `body_fn`.
+            x=x0.clone(memory_format=torch.contiguous_format),
+        )
+        final_state: State = torch.while_loop(cond_fn, body_fn, (initial_state,))
+
+    # Evaluate `fn` once more with gradient tracking.
+    return fn(final_state.x)
 
 
 class FixpointSolver:
@@ -187,20 +193,19 @@ class FixpointSolver:
         maxiter = torch.as_tensor(self.maxiter, dtype=torch.int32, device=x0.device)
         atol = torch.as_tensor(self.atol, dtype=x0.dtype, device=x0.device)
         rtol = torch.as_tensor(self.rtol, dtype=x0.dtype, device=x0.device)
-        x_star = _iterate(
+        x = _iterate(
             lambda x: self.op(x, *args),
-            x0.detach(),
+            x0=x0.detach(),
             maxiter=maxiter,
             atol=atol,
             rtol=rtol,
         )
-        # The solution has no gradients. Evaluate `op` once more to record (∂f/∂θ)ᵀ.
-        x = self.op(x_star, *args)
         if not x.requires_grad:
             return x
 
-        options = {"maxiter": maxiter, "atol": atol, "rtol": rtol}
-        tensors = tuple(t.detach().contiguous() for t in (x_star, *args))
+        # Note: Copy x, since the caller may modify the returned tensor in-place.
+        x_star = x.detach().clone(memory_format=torch.contiguous_format)
+        tensors = (x_star, *(t.detach().contiguous() for t in args))
         if torch.compiler.is_exporting():
             # `torch.export` discards hooks, but keeps custom operators.
             module = self._module
@@ -214,7 +219,9 @@ class FixpointSolver:
         #   dynamic shapes and can deadlock on CUDA.
         # Note: The cotangent is `None` if no gradient reaches the solution.
         x.register_hook(
-            lambda g: None if g is None else self._solve_backward(g, tensors, **options)
+            lambda g: self._solve_backward(
+                g, tensors, maxiter=maxiter, atol=atol, rtol=rtol
+            )
         )
         return x
 
@@ -287,10 +294,26 @@ class FixpointSolver:
         _SOLVERS[name] = self
 
     def _solve_backward(
-        self, g: Tensor, tensors: tuple[Tensor, ...], /, **options: Tensor
-    ) -> Tensor:
+        self,
+        g: Tensor | None,
+        tensors: tuple[Tensor, ...],
+        /,
+        *,
+        maxiter: Tensor,
+        atol: Tensor,
+        rtol: Tensor,
+    ) -> Tensor | None:
         r"""Solve $u = g + (∂f/∂x)ᵀu$ by fixed point iteration."""
+        if g is None:
+            return None
         if torch.is_grad_enabled() and not torch.compiler.is_compiling():
             raise NotImplementedError("FixpointSolver has no second derivatives.")
-        _, vjp_fn = self._vjp(tensors)
-        return _iterate(lambda u: g + vjp_fn(u)[0], g, **options)
+        with torch.no_grad():
+            _, vjp_fn = self._vjp(tensors)
+            return _iterate(
+                lambda u: g + vjp_fn(u)[0],
+                x0=g,
+                maxiter=maxiter,
+                atol=atol,
+                rtol=rtol,
+            )
