@@ -37,9 +37,6 @@ def _iterate(
     as constants.
     """
     with torch.no_grad():
-        # Note: Compilers merge equal constants, but `torch.while_loop` rejects capturing
-        #   the same tensor twice, so `atol` and `rtol` must share one tensor.
-        tols = torch.stack([atol, rtol])
         # Note: The clone is needed in case fn uses x0, which leads to an alias error.
         #   The memory format must match the output of `body_fn`.
         x0 = x0.clone(memory_format=torch.contiguous_format)
@@ -51,7 +48,7 @@ def _iterate(
         def body_fn(state: State, /) -> State:
             x = fn(state.x).contiguous()
             residual = (x - state.x).abs()
-            converged = (residual <= tols[1] * x.abs() + tols[0]).all()
+            converged = (residual <= rtol * x.abs() + atol).all()
             return State(state.budget - 1, converged, x)
 
         initial_state = State(budget=maxiter, converged=converged0, x=x0)
@@ -220,21 +217,20 @@ class FixpointSolver:
                 # Note: Only matters for second derivatives with compiled autograd, which skip the
                 #   check above. Without it, they would be silently wrong instead of raising an error.
                 with torch.no_grad():
-                    # Solve u = g + (∂f/∂x)ᵀu.
-                    # Note: The copies are needed, since `vjp_fn` can save its inputs, and
-                    #   `torch.while_loop` rejects captured tensors that share memory.
-                    #   Moreover, `make_vjp` requires contiguous inputs.
-                    primals = tuple(
-                        t.clone(memory_format=torch.contiguous_format)
-                        for t in (x_star, *args)
-                    )
-
                     with _reparametrize_module(self.op, params, tie_weights=True):
+                        # Note: The copies are needed, since `vjp_fn` can save its inputs, and
+                        #   `torch.while_loop` rejects captured tensors that share memory.
+                        #   Moreover, `make_vjp` requires contiguous inputs.
+                        primals = tuple(
+                            t.clone(memory_format=torch.contiguous_format)
+                            for t in (x_star, *args)
+                        )
                         _, vjp_fn = self.vjp(*primals)
 
+                    # Solve u = g + (∂f/∂x)ᵀu.
                     u_star = _iterate(
                         lambda u: grad + vjp_fn(u)[0],
-                        x0=torch.zeros_like(grad),  # not `grad`, which `fn` captures
+                        x0=grad,
                         maxiter=maxiter_t,
                         atol=atol_t,
                         rtol=rtol_t,
