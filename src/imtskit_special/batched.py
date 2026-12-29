@@ -29,6 +29,8 @@ __all__ = [
     # Protocols
     "JVP_Factory",
     "VJP_Factory",
+    # Classes
+    "Lambda",
     # Factories
     "make_jvp",
     "make_vjp",
@@ -61,6 +63,25 @@ from torch.utils._pytree import (
 
 type Tree = Tensor | tuple[Tensor, ...]
 type Randomness = Literal["error", "same", "different"]
+
+
+class Lambda[**P, R](nn.Module):
+    r"""Wrap a function as a module.
+
+    If `func` is a method bound to a module, then that module is registered as a
+    submodule, so the wrapper has the parameters and buffers that `func` uses.
+    """
+
+    owner: nn.Module | None
+
+    def __init__(self, func: Callable[P, R], /) -> None:
+        super().__init__()
+        self.func = func
+        owner = getattr(func, "__self__", None)
+        self.owner = owner if isinstance(owner, nn.Module) else None
+
+    def forward(self, *args: P.args, **kwargs: P.kwargs) -> R:
+        return self.func(*args, **kwargs)
 
 
 class JVP_Factory[*Xs, R: Tree](Protocol):
@@ -271,14 +292,11 @@ class _TracedLinearization:
         randomness: Randomness,
         reverse: bool,
     ) -> None:
-        module = op if isinstance(op, nn.Module) else getattr(op, "__self__", None)
         # A single value applies to every input tensor.
         event_ndim = event_ndim if isinstance(event_ndim, int) else tuple(event_ndim)
         if min(event_ndim if isinstance(event_ndim, tuple) else (event_ndim,)) < 0:
             raise ValueError(f"event_ndim must be non-negative, got {event_ndim}")
-        self.op = op
-        # A plain function has no state, like an empty module.
-        self.module = module if isinstance(module, nn.Module) else nn.Module()
+        self.op: nn.Module = op if isinstance(op, nn.Module) else Lambda(op)
         self.reverse = reverse
         self.event_ndim: int | tuple[int, ...] = event_ndim
         self.randomness: Randomness = randomness
@@ -293,18 +311,13 @@ class _TracedLinearization:
     @property
     def state_dict(self) -> dict[str, Tensor]:
         r"""The current parameters and buffers of the module, by name."""
-        return dict(self.module.named_parameters()) | dict(self.module.named_buffers())
-
-    def forward(self, θ: dict[str, Tensor], /, *x: Tensor) -> Any:
-        r"""Evaluate the operator with the module state `θ`."""
-        with _reparametrize_module(self.module, θ, tie_weights=True):
-            return self.op(*x)
+        return dict(self.op.named_parameters()) | dict(self.op.named_buffers())
 
     def linearize(
         self, θ: dict[str, Tensor], x: tuple[Tensor, ...], u: Tree, /
     ) -> tuple[Tree, Tree]:
         r"""Evaluate the operator and its action on `u`, with the module state `θ`."""
-        with _reparametrize_module(self.module, θ, tie_weights=True):
+        with _reparametrize_module(self.op, θ, tie_weights=True):
             if self.reverse:
                 y, vjp_fn, *_ = vjp(self.op, *x)
                 action = vjp_fn(u)
@@ -331,7 +344,8 @@ class _TracedLinearization:
             try:
                 # Run the plain forward pass first, since AD can fail on captured
                 # tensors less clearly.
-                y = self.forward(θ, *x)
+                with _reparametrize_module(self.op, θ, tie_weights=True):
+                    y = self.op(*x)
             except AssertionError as e:
                 if "FakeTensor" not in str(e):
                     raise
