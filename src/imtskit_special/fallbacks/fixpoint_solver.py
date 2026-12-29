@@ -173,7 +173,7 @@ class FixpointSolver:
         del maxiter, atol, rtol, op, vjp
 
         class Solve(torch.autograd.Function):
-            r"""Maps `(x0, maxiter, atol, rtol, *args, *params)` to the fixed point."""
+            r"""Maps `(x0, maxiter, atol, rtol, *params, *args)` to the fixed point."""
 
             @staticmethod
             def forward(
@@ -182,10 +182,10 @@ class FixpointSolver:
                 maxiter_t: Tensor,
                 atol_t: Tensor,
                 rtol_t: Tensor,
-                *inputs: Tensor,  # args+params
+                *inputs: Tensor,  # params+args
             ) -> Tensor:
                 # `params` are only passed to receive gradients, `op` reads them directly.
-                args = inputs[: len(inputs) - len(self.vjp.state_dict)]
+                args = inputs[len(self.vjp.state_dict) :]
                 with torch.no_grad():
                     x_star = _iterate(
                         lambda x: self.op(x, *args),
@@ -207,9 +207,9 @@ class FixpointSolver:
                 x_star, maxiter_t, atol_t, rtol_t, *inputs = ctx.saved_tensors
                 [grad] = outer
 
-                num_args = len(inputs) - len(self.vjp.state_dict)
-                args = inputs[:num_args]
-                params = dict(zip(self.vjp.state_dict, inputs[num_args:], strict=True))
+                n = len(self.vjp.state_dict)
+                params = dict(zip(self.vjp.state_dict, inputs[:n], strict=True))
+                args = inputs[n:]
 
                 with torch.no_grad():
                     # Solve u = g + (∂f/∂x)ᵀu.
@@ -235,28 +235,33 @@ class FixpointSolver:
 
                     # Compute (∂f/∂z)ᵀu and (∂f/∂θ)ᵀu for all inputs that require gradients.
                     needs_grad = ctx.needs_input_grad[4:]
-                    active = {i: t for i, t in enumerate(inputs) if needs_grad[i]}
-
-                    def partial(actives: dict[int, Tensor], /) -> Tensor:
-                        full = [actives.get(i, t) for i, t in enumerate(inputs)]
-                        # Note: Call `op` through the module. Otherwise, Dynamo can miss
-                        #   the replaced parameters, which yields zero gradients.
-                        return torch.func.functional_call(
-                            self.module,
-                            dict(
-                                zip(self.vjp.state_dict, full[num_args:], strict=True)
-                            ),
-                            ((x_star, *full[:num_args]),),
-                            tie_weights=True,
-                        )
-
+                    active_params = {
+                        name: t
+                        for i, (name, t) in enumerate(params.items())
+                        if needs_grad[i]
+                    }
+                    active_args = {
+                        i: t for i, t in enumerate(args) if needs_grad[n + i]
+                    }
+                    # Note: Call `op` through the module. Otherwise, Dynamo can miss the
+                    #   replaced parameters, which yields zero gradients.
                     # Note: Do not reuse the name `vjp_fn`, the lambda above captures it.
-                    _, pullback, *_ = torch.func.vjp(partial, active)
-                    [grads] = pullback(u_star)
+                    _, pullback, *_ = torch.func.vjp(
+                        lambda θ, z: torch.func.functional_call(
+                            self.module,
+                            params | θ,
+                            ((x_star, *(dict(enumerate(args)) | z).values()),),
+                            tie_weights=True,
+                        ),
+                        active_params,
+                        active_args,
+                    )
+                    grad_params, grad_args = pullback(u_star)
 
                 return (
                     *(None, None, None, None),
-                    *(grads.get(i) for i in range(len(inputs))),
+                    *(grad_params.get(name) for name in params),
+                    *(grad_args.get(i) for i in range(len(args))),
                 )
 
         self._solve = Solve.apply
@@ -279,8 +284,8 @@ class FixpointSolver:
             torch.as_tensor(self.maxiter, dtype=torch.int32, device=x0.device),
             torch.as_tensor(self.atol, dtype=x0.dtype, device=x0.device),
             torch.as_tensor(self.rtol, dtype=x0.dtype, device=x0.device),
-            *args,
             *params.values(),
+            *args,
         )
 
     def __getstate__(self) -> dict[str, Any]:
