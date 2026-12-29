@@ -1,6 +1,7 @@
 r"""Shared registration tests for Python and C++ operators."""
 
 __all__ = [
+    "SOLVER_BACKENDS",
     "Inputs",
     "Operator",
     "TestOperatorRegistration",
@@ -26,6 +27,10 @@ from tests.testing import DEVICES
 type Inputs = tuple[tuple[Any, ...], dict[str, Any]]
 type Outputs = Tensor | tuple[Tensor, ...]
 type Operator = OpOverload | OpOverloadPacket | CustomOpDef | Callable[..., Outputs]
+
+# On CUDA, only `cudagraphs` runs `torch.while_loop` without synchronizing. On the CPU, it
+#   does not compile anything.
+SOLVER_BACKENDS = {"cpu": "inductor", "cuda": "cudagraphs"}
 
 
 class _OperatorModule(nn.Module):
@@ -86,6 +91,11 @@ class TestOperatorRegistration(ABC):
         finally:
             compiler_config.cache_key_tag = tag
 
+    @pytest.fixture
+    def backend(self) -> str:
+        r"""Override to compile with another backend than Inductor."""
+        return "inductor"
+
     def grad_outputs(self, outputs: tuple[Tensor, ...]) -> tuple[Tensor | None, ...]:
         r"""Return one cotangent per output. Use None to omit an output from backward."""
         return tuple(
@@ -135,20 +145,24 @@ class TestOperatorRegistration(ABC):
         return tuple(x.grad for x in leaves)
 
     @torch.no_grad()
-    def test_compiled_forward(self, model: nn.Module, inputs: Inputs) -> None:
+    def test_compiled_forward(
+        self, model: nn.Module, inputs: Inputs, backend: str
+    ) -> None:
         r"""Check that the forward pass compiles and runs without graph breaks."""
         args, kwargs = inputs
-        compiled = torch.compile(model, fullgraph=True)
+        compiled = torch.compile(model, backend=backend, fullgraph=True)
         actual = compiled(*args, **kwargs)
         expected = model(*args, **kwargs)
         torch.testing.assert_close(actual, expected)
 
-    def test_compiled_backward(self, model: nn.Module, inputs: Inputs) -> None:
+    def test_compiled_backward(
+        self, model: nn.Module, inputs: Inputs, backend: str
+    ) -> None:
         r"""Check AOTAutograd and direct capture of the eager and compiled backward."""
         expected = self._backward(model, inputs)
-        compiled = torch.compile(model, fullgraph=True)
+        compiled = torch.compile(model, backend=backend, fullgraph=True)
         torch.testing.assert_close(self._backward(compiled, inputs), expected)
-        with enable_compiled_autograd(torch.compile(fullgraph=True)):
+        with enable_compiled_autograd(torch.compile(backend=backend, fullgraph=True)):
             torch.testing.assert_close(self._backward(model, inputs), expected)
             torch.testing.assert_close(self._backward(compiled, inputs), expected)
 
