@@ -11,8 +11,10 @@ __all__ = [
 ]
 
 import warnings
+from collections.abc import Callable
+from copy import copy
 from math import sqrt
-from typing import Final
+from typing import Any, Final, Self
 
 import torch
 from torch import Tensor, nn
@@ -24,7 +26,7 @@ from imtskit.mappings.abstract import Transform
 from imtskit.mappings.scalar_contractions import NonExpansiveMapping
 from imtskit.mappings.surjections import OrthogonalHouseholder
 from imtskit.nn.rezero import ReZero, resolve_gate
-from imtskit.special import fixpoint_solve
+from imtskit.special import FixpointSolver
 from imtskit_special.trace_estimation import LogAbsDetEstimators
 from torch_parametrize import register_parametrization, update_parametrizations
 
@@ -54,7 +56,8 @@ class ResidualContractionBase[M: nn.Module](nn.Module, Transform):
 
     The forward map is $y=x+ρ(f(x))$. The inverse solves
     $x=y-ρ(f(x))$ by fixed-point iteration. Convergence requires the composed
-    residual $ρ∘f$ to be a contraction.
+    residual $ρ∘f$ to be a contraction. It must also act on each sample independently and
+    must not capture tensors other than parameters and buffers, see `FixpointSolver`.
     """
 
     maxiter: Final[int]
@@ -63,6 +66,7 @@ class ResidualContractionBase[M: nn.Module](nn.Module, Transform):
 
     contraction: M
     gate: nn.Module
+    solver: FixpointSolver
 
     def __init__(
         self,
@@ -79,6 +83,18 @@ class ResidualContractionBase[M: nn.Module](nn.Module, Transform):
         self.rtol = rtol
         self.contraction = contraction
         self.gate = resolve_gate(gate)
+        self.solver = FixpointSolver(self.step, maxiter=maxiter, atol=atol, rtol=rtol)
+
+    def _apply(self, fn: Callable[..., Any], recurse: bool = True) -> Self:  # ruff: ignore[FBT001, FBT002]
+        # PyTorch calls this for `to`, `cuda`, `double`, etc. A solver only supports the dtype
+        # and device of its first call, so it is replaced by a copy, which has no trace yet.
+        super()._apply(fn, recurse)
+        self.solver = copy(self.solver)
+        return self
+
+    def step(self, x: Tensor, y: Tensor, /) -> Tensor:
+        r"""Compute the fixed point map $x ↦ y - ρ(f(x))$ of the inverse."""
+        return y - self.gate(self.contraction(x))
 
     def encode(self, x: Tensor, /) -> Tensor:
         r"""Compute the forward residual map $y = x + ρ(f(x))$."""
@@ -99,14 +115,7 @@ class ResidualContractionBase[M: nn.Module](nn.Module, Transform):
 
     def decode(self, y: Tensor, /) -> Tensor:
         r"""Compute the inverse through fixed point iteration."""
-        # note: solve x = y - ρ(f(x))
-        return fixpoint_solve(
-            lambda x: y - self.gate(self.contraction(x)),
-            y,
-            maxiter=self.maxiter,
-            atol=self.atol,
-            rtol=self.rtol,
-        )
+        return self.solver(y, y)
 
     def decode_and_logabsdet(self, y: Tensor, /) -> tuple[Tensor, Tensor]:
         r"""Compute the inverse residual map and its log absolute Jacobian determinant."""
@@ -345,15 +354,13 @@ class ResidualBottleneck[M: nn.Module](ResidualContractionBase):
         _, logabsdet = slogdet(matrix)
         return x + self.lift(z), logabsdet
 
+    def step(self, z: Tensor, vty: Tensor, /) -> Tensor:
+        r"""Compute the fixed point map $z ↦ Vᵀy - Vᵀρ(Uϕₛ(z))$ in bottleneck space."""
+        return vty - linear(self.lift(z), self.V.weight)
+
     def decode(self, y: Tensor, /) -> Tensor:
         # solve z = Vy + b - Vρ(Uϕₛ(z)),  z = Vx + b
         vty = self.V(y)
-        z_star = fixpoint_solve(
-            lambda z: vty - (self.latent_map(z) - z),
-            vty.clone(),
-            maxiter=self.maxiter,
-            atol=self.atol,
-            rtol=self.rtol,
-        )
+        z_star = self.solver(vty, vty)
         # x⁎ = y - ρ(Uϕₛ(z⁎))
         return y - self.lift(z_star)
