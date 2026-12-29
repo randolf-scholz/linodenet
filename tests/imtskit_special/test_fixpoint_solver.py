@@ -113,10 +113,24 @@ class TestRegistration(TestOperatorRegistration):
         torch.testing.assert_close(self._backward(compiled, inputs), expected)
         with enable_compiled_autograd(torch.compile(fullgraph=True)):
             torch.testing.assert_close(self._backward(model, inputs), expected)
+            # Compiled autograd cannot trace a `torch.while_loop` in the backward graph of
+            # a compiled model, since PyTorch generates the code of its body lazily.
+            #
+            # There is a workaround, tested with PyTorch 2.16:
+            # 1. Compile with `torch._dynamo.config.use_lazy_graph_module = False`.
+            # 2. Start the backward solve from `torch.zeros_like(grad)` instead of `grad`.
+            # 3. Stack `atol` and `rtol` into one tensor.
+            #
+            # Steps 2 and 3 are needed since `torch.while_loop` rejects getting the same
+            # tensor twice, but Inductor removes clones and merges equal constants.
+            #
+            # We do not use it, since it makes the solver harder to understand, only helps
+            # with a private option, and can still fail if the batch size changes.
             with xfail(
                 True,
-                reason="Compiled autograd cannot trace a `torch.while_loop` in a compiled"
-                " backward that ran before (`_LazyGraphModule._lazy_forward`).",
+                raises=UncapturedHigherOrderOpError,
+                match="_lazy_forward",
+                reason="Compiled autograd cannot trace lazy graph modules.",
             ):
                 torch.testing.assert_close(self._backward(compiled, inputs), expected)
 
