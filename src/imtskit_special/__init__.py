@@ -7,6 +7,7 @@ __all__ = [
     "fallbacks",
     "interfaces",
     # Special
+    "FixpointSolver",
     "fixpoint_solve",
     "inverse_softplus",
     "matrix_log",
@@ -16,6 +17,7 @@ __all__ = [
 
 from . import fallbacks, interfaces, kernels, linalg
 from .fallbacks import (
+    FixpointSolver,
     fixpoint_solve,
     inverse_softplus,
     matrix_log,
