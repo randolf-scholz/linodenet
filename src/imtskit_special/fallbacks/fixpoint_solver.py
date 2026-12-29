@@ -138,7 +138,8 @@ class FixpointSolver:
         Second derivatives are not supported.
     """
 
-    op: Callable[Concatenate[Tensor, ...], Tensor]
+    module: _UnpackArgs
+    r"""Wraps `op`, and owns all of its parameters and buffers."""
     event_ndim: int | tuple[int, ...]
     maxiter: int
     atol: float
@@ -158,15 +159,14 @@ class FixpointSolver:
             raise ValueError(f"maxiter must be a positive integer, got {maxiter=}")
         if atol < 0 or rtol < 0:
             raise ValueError(f"Tolerances must be non-negative, got {atol=}, {rtol=}")
-        self.op = op
         self.event_ndim = (
             event_ndim if isinstance(event_ndim, int) else tuple(event_ndim)
         )
         self.maxiter = maxiter
         self.atol = atol
         self.rtol = rtol
-        self.module = _UnpackArgs(op)
-        vjp = make_vjp(self.module, event_ndim=self.event_ndim)
+        self.op = _UnpackArgs(op)
+        vjp = make_vjp(self.op, event_ndim=self.event_ndim)
         assert isinstance(vjp, _TracedLinearization)
         self.vjp = vjp
 
@@ -188,7 +188,7 @@ class FixpointSolver:
                 args = inputs[len(self.vjp.state_dict) :]
                 with torch.no_grad():
                     x_star = _iterate(
-                        lambda x: self.op(x, *args),
+                        lambda x: self.op((x, *args)),
                         x0=x0,
                         maxiter=maxiter_t,
                         atol=atol_t,
@@ -220,9 +220,7 @@ class FixpointSolver:
                     )
                     params_copy = {name: t.clone() for name, t in params.items()}
 
-                    with _reparametrize_module(
-                        self.module, params_copy, tie_weights=True
-                    ):
+                    with _reparametrize_module(self.op, params_copy, tie_weights=True):
                         _, vjp_fn = self.vjp(primals)
 
                     u_star = _iterate(
@@ -243,12 +241,10 @@ class FixpointSolver:
                     active_args = {
                         i: t for i, t in enumerate(args) if needs_grad[n + i]
                     }
-                    # Note: Call `op` through the module. Otherwise, Dynamo can miss the
-                    #   replaced parameters, which yields zero gradients.
                     # Note: Do not reuse the name `vjp_fn`, the lambda above captures it.
                     _, pullback, *_ = torch.func.vjp(
                         lambda θ, z: torch.func.functional_call(
-                            self.module,
+                            self.op,
                             params | θ,
                             ((x_star, *(dict(enumerate(args)) | z).values()),),
                             tie_weights=True,
@@ -290,8 +286,8 @@ class FixpointSolver:
 
     def __getstate__(self) -> dict[str, Any]:
         # `Solve` and the trace belong to this instance, so copies must create their own.
-        keys = ("op", "event_ndim", "maxiter", "atol", "rtol")
-        return {key: getattr(self, key) for key in keys}
+        keys = ("event_ndim", "maxiter", "atol", "rtol")
+        return {"op": self.op.op} | {key: getattr(self, key) for key in keys}
 
     def __setstate__(self, state: dict[str, Any], /) -> None:
         self.__init__(state.pop("op"), **state)
