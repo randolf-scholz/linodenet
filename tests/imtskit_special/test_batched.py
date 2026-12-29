@@ -2,26 +2,63 @@ r"""Tests for batched Jacobian actions."""
 
 import pickle
 from collections.abc import Callable
+from functools import partial
 from typing import Any
 
 import pytest
 import torch
 from torch import Tensor, nn
 from torch._dynamo.testing import CompileCounter
+from torch.func import jvp, vmap
+from torch.utils._pytree import tree_leaves
 
 from imtskit_special.batched import (
-    batched_jvp,
-    batched_jvp_safe,
-    batched_vjp,
     make_batched_op,
     make_jvp,
     make_vjp,
 )
 
+_batched_jvp = partial(make_batched_op, mode="forward")
+_batched_vjp = partial(make_batched_op, mode="reverse")
+
+
+def _forward_ad(
+    op: Callable[[Any], Any], x: Any, /
+) -> tuple[Any, Callable[[Any], Any]]:
+    r"""Reference for `make_jvp`: forward-mode AD, with one `vmap` per direction axis."""
+
+    def apply(u: Any, /) -> Any:
+        fn = lambda u: jvp(op, (x,), (u,))[1]
+        for _ in range(tree_leaves(u)[0].ndim - tree_leaves(x)[0].ndim):
+            fn = vmap(fn)
+        return fn(u)
+
+    return op(x), apply
+
+
+class _RandomPullback(torch.autograd.Function):
+    r"""The identity, with a pullback that draws random numbers on every call."""
+
+    generate_vmap_rule = True
+
+    @staticmethod
+    def forward(x: Tensor) -> Tensor:
+        return x.clone()
+
+    @staticmethod
+    def setup_context(ctx: Any, inputs: Any, output: Any) -> None:
+        pass
+
+    @staticmethod
+    def backward(ctx: Any, *grad_outputs: Tensor) -> Tensor:
+        del ctx  # nothing was saved
+        [grad] = grad_outputs
+        return torch.rand_like(grad) * grad
+
 
 @pytest.mark.parametrize("shape", [(2, 3, 5), (3, 2), (3,)])
 def test_batched_vjp_rejects_wrong_cotangent_shape(shape: tuple[int, ...]) -> None:
-    _, apply = batched_vjp(torch.square, torch.ones(2, 3))
+    _, apply = _batched_vjp(torch.square, torch.ones(2, 3))
 
     with pytest.raises(AssertionError, match="Expected shape"):
         apply(torch.ones(shape))
@@ -43,19 +80,17 @@ def test_batched_vjp_preserves_cotangent_shape(dims: tuple[int, ...]) -> None:
 
 
 @pytest.mark.parametrize("direction_shape", [(2, 3, 5), (3, 2), (3,)])
-@pytest.mark.parametrize("safe", [False, True], ids=["double-vjp", "forward-ad"])
 def test_batched_jvp_rejects_wrong_direction_shape(
-    direction_shape: tuple[int, ...], safe: bool
+    direction_shape: tuple[int, ...],
 ) -> None:
-    factory = batched_jvp_safe if safe else batched_jvp
-    _, apply = factory(torch.square, torch.ones(2, 3))
+    _, apply = _batched_jvp(torch.square, torch.ones(2, 3))
 
     with pytest.raises(AssertionError, match="Expected shape"):
         apply(torch.ones(direction_shape))
 
 
 def test_batched_jvp_accepts_scalar_direction() -> None:
-    y, apply = batched_jvp(torch.square, torch.tensor(2.0))
+    y, apply = _batched_jvp(torch.square, torch.tensor(2.0))
 
     torch.testing.assert_close(y, torch.tensor(4.0))
     torch.testing.assert_close(apply(torch.tensor(3.0)), torch.tensor(12.0))
@@ -65,6 +100,8 @@ def test_batched_jvp_accepts_scalar_direction() -> None:
 
 @pytest.mark.parametrize("dims", [(), (3,), (2, 3)])
 def test_batched_jvp_no_grad_semantics(dims: tuple[int, ...]) -> None:
+    r"""Regions without gradients contribute zero, unlike in `torch.func.jvp`."""
+
     def op(z: Tensor) -> Tensor:
         with torch.no_grad():
             return z.square().sum()
@@ -73,32 +110,27 @@ def test_batched_jvp_no_grad_semantics(dims: tuple[int, ...]) -> None:
     shape = torch.Size((*dims, 2))
     directions = torch.arange(shape.numel(), dtype=x.dtype).reshape(shape)
 
-    y, apply_safe = batched_jvp_safe(op, x)
-    _, apply = batched_jvp(op, x)
-    actual = apply_safe(directions)
+    y, apply = _batched_jvp(op, x)
+    _, forward_ad = _forward_ad(op, x)
+    expected = forward_ad(directions)
 
     torch.testing.assert_close(y, torch.tensor(13.0))
-    torch.testing.assert_close(actual, torch.einsum("i,...i->...", 2 * x, directions))
-    torch.testing.assert_close(apply(directions), torch.zeros_like(actual))
+    torch.testing.assert_close(expected, torch.einsum("i,...i->...", 2 * x, directions))
+    torch.testing.assert_close(apply(directions), torch.zeros_like(expected))
 
 
 def test_single_direction_skips_vmap() -> None:
-    def op(z: Tensor) -> Tensor:
-        return torch.rand_like(z) * z
-
     # The default randomness policy "error" rejects random operations under vmap.
-    _, apply = batched_jvp_safe(op, torch.ones(3))
+    _, apply = _batched_vjp(_RandomPullback.apply, torch.ones(3))
 
     assert apply(torch.ones(3)).shape == (3,)
     with pytest.raises(RuntimeError, match="randomness"):
         apply(torch.ones(2, 3))
 
 
-@pytest.mark.parametrize(
-    ("mode", "safe"), [("forward", True), ("forward", False), ("reverse", True)]
-)
-def test_make_batched_op_dispatches_mode(mode: str, safe: bool) -> None:
-    _, apply = make_batched_op(torch.square, torch.ones(2), mode=mode, safe=safe)
+@pytest.mark.parametrize("mode", ["forward", "reverse"])
+def test_make_batched_op_dispatches_mode(mode: str) -> None:
+    _, apply = make_batched_op(torch.square, torch.ones(2), mode=mode)
 
     torch.testing.assert_close(apply(torch.ones(3, 2)), torch.full((3, 2), 2.0))
 
@@ -110,15 +142,25 @@ def test_make_batched_op_rejects_invalid_mode() -> None:
 
 @pytest.mark.parametrize("dims", [(4,), (2, 2)])
 def test_make_batched_op_forwards_randomness(dims: tuple[int, ...]) -> None:
+    _, apply = make_batched_op(
+        _RandomPullback.apply, torch.ones(3), mode="reverse", randomness="same"
+    )
+
+    cotangents = apply(torch.ones(*dims, 3)).reshape(4, 3)
+
+    torch.testing.assert_close(cotangents, cotangents[:1].expand_as(cotangents))
+
+
+def test_batched_jvp_fixes_random_jacobian() -> None:
+    r"""The operator is evaluated once, so all directions see the same Jacobian."""
+
     def op(z: Tensor) -> Tensor:
         return torch.rand_like(z) * z
 
-    x = torch.ones(3)
-    _, apply = make_batched_op(op, x, mode="forward", randomness="same")
+    y, apply = _batched_jvp(op, torch.ones(3))
 
-    tangents = apply(torch.ones(*dims, 3)).reshape(4, 3)
-
-    torch.testing.assert_close(tangents, tangents[:1].expand_as(tangents))
+    for _ in range(2):
+        torch.testing.assert_close(apply(torch.ones(4, 3)), y.expand(4, 3))
 
 
 def _unpack(op: Callable[[Any], Any], /) -> Callable[..., Any]:
@@ -127,7 +169,7 @@ def _unpack(op: Callable[[Any], Any], /) -> Callable[..., Any]:
 
 
 def _linearize(factory: Any, x: Any, /) -> tuple[Any, Callable[[Any], Any]]:
-    r"""Call a factory like `batched_vjp` and `batched_jvp`, with one structured input."""
+    r"""Call a factory like `_batched_vjp` and `_batched_jvp`, with one structured input."""
     y, apply = factory(*x) if isinstance(x, tuple) else factory(x)
     match factory.reverse, isinstance(x, tuple):
         case (True, False):
@@ -163,13 +205,12 @@ def _coupled_jacobian(
 @pytest.mark.parametrize(
     ("factory", "reverse"),
     [
-        (batched_vjp, True),
-        (batched_jvp, False),
-        (batched_jvp_safe, False),
+        (_batched_vjp, True),
+        (_batched_jvp, False),
         (lambda op, x: _linearize(make_jvp(_unpack(op)), x), False),
         (lambda op, x: _linearize(make_vjp(_unpack(op)), x), True),
     ],
-    ids=["batched_vjp", "batched_jvp", "batched_jvp_safe", "make_jvp", "make_vjp"],
+    ids=["batched_vjp", "batched_jvp", "make_jvp", "make_vjp"],
 )
 def test_tuple_state(
     factory: Callable[
@@ -196,16 +237,15 @@ def test_tuple_state(
 
 
 @pytest.mark.parametrize("dims", [(), (3,), (2, 3)])
-@pytest.mark.parametrize("safe", [False, True], ids=["double-vjp", "forward-ad"])
-def test_tuple_to_tensor(safe: bool, dims: tuple[int, ...]) -> None:
+def test_tuple_to_tensor(dims: tuple[int, ...]) -> None:
     def op(state: tuple[Tensor, Tensor]) -> Tensor:
         return state[0] * state[1]
 
     a, b = torch.randn(4), torch.randn(4)
     u, v = torch.randn(*dims, 4), torch.randn(*dims, 4)
 
-    _, forward = (batched_jvp_safe if safe else batched_jvp)(op, (a, b))
-    _, reverse = batched_vjp(op, (a, b))
+    _, forward = _batched_jvp(op, (a, b))
+    _, reverse = _batched_vjp(op, (a, b))
 
     torch.testing.assert_close(forward((u, v)), b * u + a * v)
     torch.testing.assert_close(reverse(u), (b * u, a * u))
@@ -219,14 +259,14 @@ def test_tuple_to_tensor(safe: bool, dims: tuple[int, ...]) -> None:
     ],
 )
 def test_tuple_state_rejects_wrong_shapes(directions: tuple[Tensor, Tensor]) -> None:
-    _, apply = batched_jvp_safe(_coupled, (torch.ones(4), torch.ones(4)))
+    _, apply = _batched_jvp(_coupled, (torch.ones(4), torch.ones(4)))
 
     with pytest.raises(AssertionError, match="Expected shape"):
         apply(directions)
 
 
 def test_tuple_state_rejects_wrong_structure() -> None:
-    _, apply = batched_jvp_safe(_coupled, (torch.ones(4), torch.ones(4)))
+    _, apply = _batched_jvp(_coupled, (torch.ones(4), torch.ones(4)))
 
     wrong: Any = torch.ones(2, 4)
 
@@ -252,7 +292,7 @@ def _constant(z: Tensor) -> Tensor:
 )
 @pytest.mark.parametrize(
     ("make", "reference"),
-    [(make_jvp, batched_jvp_safe), (make_vjp, batched_vjp)],
+    [(make_jvp, _forward_ad), (make_vjp, _batched_vjp)],
     ids=["make_jvp", "make_vjp"],
 )
 def test_factory_matches_reference(
@@ -274,7 +314,7 @@ def test_factory_matches_reference(
 
 @pytest.mark.parametrize(
     ("make", "reference"),
-    [(make_jvp, batched_jvp_safe), (make_vjp, batched_vjp)],
+    [(make_jvp, _forward_ad), (make_vjp, _batched_vjp)],
     ids=["make_jvp", "make_vjp"],
 )
 def test_factory_reuses_trace_for_new_batches(
@@ -299,7 +339,7 @@ def test_factory_reuses_trace_for_new_batches(
 
 @pytest.mark.parametrize(
     ("make", "reference"),
-    [(make_jvp, batched_jvp_safe), (make_vjp, batched_vjp)],
+    [(make_jvp, _forward_ad), (make_vjp, _batched_vjp)],
     ids=["make_jvp", "make_vjp"],
 )
 def test_factory_tracks_parameters(
@@ -338,7 +378,7 @@ def test_factory_accepts_bound_method(make: Callable[..., Any]) -> None:
 
 @pytest.mark.parametrize(
     ("make", "reference"),
-    [(make_jvp, batched_jvp_safe), (make_vjp, batched_vjp)],
+    [(make_jvp, _forward_ad), (make_vjp, _batched_vjp)],
     ids=["make_jvp", "make_vjp"],
 )
 def test_factory_accepts_tied_weights(
@@ -495,8 +535,8 @@ def test_make_batched_op_runtime_mode_types() -> None:
 )
 @pytest.mark.parametrize(
     "factory",
-    [batched_vjp, batched_jvp, batched_jvp_safe],
-    ids=["batched_vjp", "batched_jvp", "batched_jvp_safe"],
+    [_batched_vjp, _batched_jvp],
+    ids=["batched_vjp", "batched_jvp"],
 )
 def test_dynamic_directions_compile_once(
     factory: Callable[..., tuple[object, Callable[..., object]]],
@@ -524,19 +564,8 @@ def test_dynamic_directions_compile_once(
 @pytest.mark.parametrize(
     "factory",
     [
-        pytest.param(batched_vjp, id="batched_vjp"),
-        pytest.param(batched_jvp, id="batched_jvp"),
-        pytest.param(
-            batched_jvp_safe,
-            id="batched_jvp_safe",
-            marks=pytest.mark.xfail(
-                reason=(
-                    "Under jvp and vmap, F.linear guards on the primal batch size,"
-                    " so each new batch size recompiles."
-                ),
-                strict=True,
-            ),
-        ),
+        pytest.param(_batched_vjp, id="batched_vjp"),
+        pytest.param(_batched_jvp, id="batched_jvp"),
     ],
 )
 def test_new_primal_batch_compiles_once(
@@ -686,7 +715,7 @@ def test_factory_broadcasts_batch_shapes(
     expanded = (a.expand(*batch, 4), b.expand(*batch, 4))
 
     y, apply = _linearize(make(_unpack(_coupled)), (a, b))
-    expected_y, expected = (batched_vjp if reverse else batched_jvp_safe)(
+    expected_y, expected = (_batched_vjp if reverse else _forward_ad)(
         _coupled, expanded
     )
     torch.testing.assert_close(y, expected_y)
@@ -751,11 +780,11 @@ def test_factory_per_input_event_ndim(make: Callable[..., Any], compiled: bool) 
         expanded = (x, w.expand(*batch, 4, 4))
         if reverse:
             u = torch.randn(2, *batch, 4)
-            dx, dw = batched_vjp(_matvec, expanded)[1](u)
+            dx, dw = _batched_vjp(_matvec, expanded)[1](u)
             reference = (dx, dw.sum(tuple(range(1, len(batch) + 1))))
         else:
             u = (torch.randn(2, *batch, 4), torch.randn(2, 4, 4))
-            reference = batched_jvp_safe(_matvec, expanded)[1]((
+            reference = _forward_ad(_matvec, expanded)[1]((
                 u[0],
                 u[1].reshape(2, *(1,) * len(batch), 4, 4).expand(2, *batch, 4, 4),
             ))

@@ -56,6 +56,22 @@ def test_hutchinson_forward_matches_complex_trace(mode: str) -> None:
     torch.testing.assert_close(estimate, diagonal.sum().expand(x.shape[:-1]))
 
 
+@pytest.mark.parametrize("mode", ["forward", "reverse", "symmetric"])
+def test_hutchinson_forward_matches_powers_without_grad(mode: str) -> None:
+    r"""Regions without gradients contribute zero to single traces and to powers."""
+
+    def op(z: Tensor) -> Tensor:
+        with torch.no_grad():
+            frozen = z.square()
+        return 2 * z + frozen
+
+    x = torch.ones(3)
+    estimator = HutchinsonEstimator(3, mode=mode, sampler="orth")
+
+    torch.testing.assert_close(estimator(op, x), torch.tensor(6.0))
+    torch.testing.assert_close(next(estimator.powers(op, x, 1)), torch.tensor(6.0))
+
+
 def test_exact_logabsdet_forward_shares_primal_randomness() -> None:
     def op(z: Tensor) -> Tensor:
         return torch.rand_like(z) * z
@@ -81,6 +97,23 @@ def test_hutchinson_logabsdet_series_compiles_fullgraph() -> None:
     torch.testing.assert_close(
         logabsdet, x.new_tensor(3 * (0.5 - 0.5**2 / 2 + 0.5**3 / 3))
     )
+
+
+@pytest.mark.parametrize("estimator", ["hutchinson", "hutch++"])
+@pytest.mark.parametrize("mode", ["forward", "reverse", "symmetric"])
+def test_logabsdet_series_gradients(estimator: str, mode: str) -> None:
+    r"""Gradients reach the input and the parameters of the operator in every mode."""
+    # A full orthogonal probe basis makes the traces exact.
+    model = L.new(estimator, num_matvecs=9, num_terms=3, sampler="orth", mode=mode)
+    x = torch.tensor([0.1, 0.2, 0.3], dtype=torch.float64, requires_grad=True)
+    w = torch.tensor([0.4, 0.5, 0.6], dtype=torch.float64, requires_grad=True)
+
+    _, logabsdet = model(lambda z: w * z.square(), x)
+    actual = torch.autograd.grad(logabsdet, (x, w))
+
+    a = 2 * w * x
+    expected = torch.autograd.grad((a - a**2 / 2 + a**3 / 3).sum(), (x, w))
+    torch.testing.assert_close(actual, expected)
 
 
 def test_logabsdet_estimator_accepts_hutchinson_alias() -> None:

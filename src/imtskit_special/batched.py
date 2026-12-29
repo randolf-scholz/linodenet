@@ -1,9 +1,9 @@
 r"""Operator batching utilities with leading direction axes.
 
-The operators return a tensor or a tuple of tensors. `batched_vjp`, `batched_jvp` and
-`make_batched_op` differentiate operators with a single argument, either a tensor or a
-tuple of tensors. `make_jvp` and `make_vjp` differentiate operators with any number of
-tensor arguments, like `torch.func.jvp` and `torch.func.vjp`.
+The operators return a tensor or a tuple of tensors. `make_batched_op` differentiates
+operators with a single argument, either a tensor or a tuple of tensors. `make_jvp` and
+`make_vjp` differentiate operators with any number of tensor arguments, like
+`torch.func.jvp` and `torch.func.vjp`.
 
 `make_jvp` and `make_vjp` trace an operator once and reuse the trace for every
 batch, so they suit compiled loops such as fixed-point solves.
@@ -72,9 +72,6 @@ __all__ = [
     "make_jvp",
     "make_vjp",
     # Functions
-    "batched_vjp",
-    "batched_jvp",
-    "batched_jvp_safe",
     "make_batched_op",
 ]
 
@@ -664,114 +661,6 @@ def make_vjp[*Xs, R: Tree](
     )
 
 
-def batched_vjp[X: Tree, R: Tree](
-    op: Callable[[X], R],  # [*xs] -> [*ys]
-    x: X,  # [*xs]
-    /,
-    *,
-    randomness: Randomness = "error",
-) -> tuple[R, Callable[[R], X]]:  # [*ys], [*us, *ys] -> [*us, *xs]
-    r"""Construct a reusable batched VJP operator $Uₖ ↦ J(x)ᵀUₖ$.
-
-    Args:
-        op: The operator to differentiate. It takes a tensor or a tuple of
-            tensors and returns a tensor or a tuple of tensors.
-        x: The input to the operator.
-        randomness: The `vmap` policy for PyTorch random operations in the
-            batched pullback.
-
-    Returns:
-        y: The output of the operator.
-        fn: The VJP operator. It maps cotangents structured like `y`, with
-            shapes `(*us, *y.shape)`, to cotangents structured like `x`, with
-            shapes `(*us, *x.shape)`, for any leading direction shape `us`,
-            including `()`.
-    """
-    y, vjp_fn, *_ = vjp(op, x)
-    return y, _vectorize(lambda u: vjp_fn(u)[0], y, randomness=randomness)
-
-
-def batched_jvp[X: Tree, R: Tree](
-    op: Callable[[X], R],  # [*xs] -> [*ys]
-    x: X,  # [*xs]
-    /,
-    *,
-    randomness: Randomness = "error",
-) -> tuple[R, Callable[[X], R]]:  # [*ys], [*us, *xs] -> [*us, *ys]
-    r"""Construct a reusable batched JVP operator $Uₖ ↦ J(x)Uₖ$.
-
-    Args:
-        op: The operator to differentiate. It takes a tensor or a tuple of
-            tensors and returns a tensor or a tuple of tensors.
-        x: The input to the operator.
-        randomness: The `vmap` policy for PyTorch random operations in the
-            batched derivative calculation.
-
-    Returns:
-        y: The output of the operator.
-        fn: The JVP operator. It maps tangents structured like `x`, with
-            shapes `(*us, *x.shape)`, to tangents structured like `y`, with
-            shapes `(*us, *y.shape)`, for any leading direction shape `us`,
-            including `()`.
-
-    Note:
-        This function differentiates the reverse-mode pullback, which must support that,
-        and follows reverse-mode semantics. For example, operations inside
-        `torch.no_grad()` can contribute zero here, while `torch.func.jvp` still
-        propagates tangents through them.
-
-    ### Derivation
-
-    Fix $x$ and write $J = J(x)$ for the Jacobian represented by the
-    reverse-mode derivative of `op`. For real tensors, the first VJP gives
-    the pullback $P(v) = Jᵀv$. As a function of the cotangent $v$, $P$ is
-    linear, so its derivative is $𝐃P(v) = Jᵀ$ at every $v$. The VJP of $P$
-    at zero therefore gives the desired pushforward:
-
-    $$ \vjp(P, 0)(u) = (𝐃P(0))ᵀu = (Jᵀ)ᵀu = Ju $$
-
-    For multiple directions, the leading direction axes are flattened into
-    one batch axis and `vmap` maps this pushforward over it.
-    """
-    y, pullback, *_ = vjp(op, x)
-    zeros = tree_map(torch.zeros_like, y)
-    _, pushforward, *_ = vjp(lambda v: pullback(v)[0], zeros)
-    return y, _vectorize(lambda u: pushforward(u)[0], x, randomness=randomness)
-
-
-def batched_jvp_safe[X: Tree, R: Tree](
-    op: Callable[[X], R],  # [*xs] -> [*ys]
-    x: X,  # [*xs]
-    /,
-    *,
-    randomness: Randomness = "error",
-) -> tuple[R, Callable[[X], R]]:  # [*ys], [*us, *xs] -> [*us, *ys]
-    r"""Construct a reusable batched JVP operator $Uₖ ↦ J(x)Uₖ$.
-
-    Args:
-        op: The operator to differentiate. It takes a tensor or a tuple of
-            tensors and returns a tensor or a tuple of tensors. It must
-            support `jvp` and, for batched directions, `vmap`.
-        x: The input to the operator.
-        randomness: The `vmap` policy for PyTorch random operations during
-            batched JVP evaluation.
-
-    Returns:
-        y: The output of the operator at `x`.
-        fn: The JVP operator. It maps tangents structured like `x`, with
-            shapes `(*us, *x.shape)`, to tangents structured like `y`, with
-            shapes `(*us, *y.shape)`, for any leading direction shape `us`,
-            including `()`.
-
-    Notes:
-        This function preserves forward-mode semantics through
-        `torch.no_grad()` inside `op`. The returned operator evaluates `op`
-        at `x` on each call.
-    """
-    y = op(x)
-    return y, _vectorize(lambda u: jvp(op, (x,), (u,))[1], x, randomness=randomness)
-
-
 @overload
 def make_batched_op[X: Tree, R: Tree](
     op: Callable[[X], R],
@@ -779,7 +668,6 @@ def make_batched_op[X: Tree, R: Tree](
     /,
     *,
     mode: Literal["forward"],
-    safe: bool = ...,
     randomness: Randomness = ...,
 ) -> tuple[R, Callable[[X], R]]: ...
 @overload
@@ -789,7 +677,6 @@ def make_batched_op[X: Tree, R: Tree](
     /,
     *,
     mode: Literal["reverse"],
-    safe: bool = ...,
     randomness: Randomness = ...,
 ) -> tuple[R, Callable[[R], X]]: ...
 @overload
@@ -799,7 +686,6 @@ def make_batched_op[X: Tree](
     /,
     *,
     mode: str,
-    safe: bool = ...,
     randomness: Randomness = ...,
 ) -> tuple[X, Callable[[X], X]]: ...
 def make_batched_op(
@@ -808,7 +694,6 @@ def make_batched_op(
     /,
     *,
     mode: str,
-    safe: bool = True,
     randomness: Randomness = "error",
 ) -> tuple[Any, Callable[[Any], Any]]:
     r"""Construct a batched Jacobian action with leading direction axes.
@@ -817,26 +702,46 @@ def make_batched_op(
     one structure, so that both modes yield an action of the same type.
 
     Args:
-        op: The operator to differentiate.
+        op: The operator to differentiate. It takes a tensor or a tuple of
+            tensors and returns a tensor or a tuple of tensors.
         x: The input to the operator.
         mode: `"forward"` for $U ↦ J(x)U$ or `"reverse"` for $U ↦ J(x)ᵀU$.
-        safe: In forward mode, whether to use `batched_jvp_safe` instead of
-            the double-VJP `batched_jvp`.
-        randomness: The `vmap` policy for PyTorch random operations.
+        randomness: The `vmap` policy for PyTorch random operations when the
+            action is applied to a batch of directions.
 
     Returns:
         y: The output of the operator.
-        fn: The Jacobian action over any leading direction shape.
+        fn: The Jacobian action. The forward mode maps tangents structured like `x`
+            to tangents structured like `y`, the reverse mode maps cotangents
+            structured like `y` to cotangents structured like `x`. Both accept any
+            leading direction shape `us`, including `()`, and preserve it.
+
+    Note:
+        The operator is evaluated once, so all directions see the same Jacobian.
+        The forward mode differentiates the reverse-mode pullback, which must support
+        that, and follows reverse-mode semantics. For example, operations inside
+        `torch.no_grad()` can contribute zero here, while `torch.func.jvp` still
+        propagates tangents through them.
+
+    ### Derivation of the forward mode
+
+    Fix $x$ and write $J = J(x)$ for the Jacobian represented by the
+    reverse-mode derivative of `op`. For real tensors, the first VJP gives
+    the pullback $P(v) = Jᵀv$. As a function of the cotangent $v$, $P$ is
+    linear, so its derivative is $𝐃P(v) = Jᵀ$ at every $v$. The VJP of $P$
+    at zero therefore gives the desired pushforward:
+
+    $$ \vjp(P, 0)(u) = (𝐃P(0))ᵀu = (Jᵀ)ᵀu = Ju $$
     """
     match mode:
         case "forward":
-            return (
-                batched_jvp_safe(op, x, randomness=randomness)
-                if safe
-                else batched_jvp(op, x, randomness=randomness)
-            )
+            y, pullback, *_ = vjp(op, x)
+            zeros = tree_map(torch.zeros_like, y)
+            _, pushforward, *_ = vjp(lambda v: pullback(v)[0], zeros)
+            return y, _vectorize(lambda u: pushforward(u)[0], x, randomness=randomness)
         case "reverse":
-            return batched_vjp(op, x, randomness=randomness)
+            y, pullback, *_ = vjp(op, x)
+            return y, _vectorize(lambda u: pullback(u)[0], y, randomness=randomness)
         case _:
             raise ValueError(f"invalid mode {mode!r}")
 
