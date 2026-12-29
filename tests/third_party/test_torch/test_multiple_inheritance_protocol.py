@@ -59,8 +59,7 @@ def test_multiple_inheritance_fails_with_bad_order() -> None:
     ):  # <- this order leads to inehritance problems
         pass
 
-    # pyrefly: ignore[inconsistent-inheritance]
-    class ModuleSequence[M: nn.Module](nn.ModuleList, Sequence[M]):
+    class ModuleSequence[M: nn.Module](nn.ModuleList, Sequence[M]):  # type: ignore
         pass
 
     with pytest.raises(TypeError, match="Cannot create a consistent method resolution"):
@@ -77,12 +76,11 @@ def test_multiple_inheritance() -> None:
         @abstractmethod
         def forward(self, y: Tensor, x: Tensor) -> Tensor: ...
 
-    # pyrefly: ignore[inconsistent-inheritance]
-    class ModuleSequence[M: nn.Module](nn.ModuleList, Sequence[M]):
+    class ModuleSequence[M: nn.Module](nn.ModuleList, Sequence[M]):  # type: ignore
         pass
 
     # NOTE: init only works with this order!
-    class FilterSequence(FilterModule, ModuleSequence[nn.Module]):
+    class FilterSequence(FilterModule, ModuleSequence[nn.Module]):  # type: ignore
         def __init__(
             self,
             modules: Iterable[Filter] = (),
