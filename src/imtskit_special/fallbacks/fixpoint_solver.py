@@ -508,17 +508,18 @@ def fixpoint_solve(
             vjp_fn = lambda u: torch.autograd.grad(f0, z0, u, retain_graph=True)
 
         # SEC: solve u = g + (∂f/∂x)ᵀu by fixed point iteration
-        # FIXME: vjp_fn doesn't compose with while_loop when compiling.
+        # FIXME: https://github.com/pytorch/pytorch/issues/203927
+        #  vjp_fn doesn't compose with while_loop when compiling.
         #  raises UncapturedHigherOrderOpError
-        solution = _iterate_python(
+        sol = _iterate_python(
             lambda u: g + vjp_fn(u)[0],
             g,
             maxiter=t_maxiter,
             atol=t_atol,
             rtol=t_rtol,
         )
-        solution.diagnose("backward solve")
-        return solution.x
+        sol.diagnose("backward solve")
+        return sol.x
 
     # SEC: return ∂y/∂x = (∂f/∂θ)ᵀu⁎
     x_star.register_hook(backward_hook)
