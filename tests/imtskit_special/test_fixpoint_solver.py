@@ -83,26 +83,28 @@ class TestRegistration(TestOperatorRegistration):
 
     def test_opcheck(self, op: Operator, inputs: Inputs) -> None:
         r"""Check the operator that represents the solver in exported programs."""
-        (x0, *args), _ = inputs
-        options = (torch.tensor(512), x0.new_tensor(1e-6), x0.new_tensor(1e-6))
-
         if isinstance(op, AffineFlow):
+            # Same call as in `AffineFlow.forward`.
             solver = op.solver
-            zero = torch.zeros_like(x0)
-            args = (zero, *options, *solver.op.params.values(), *(zero, *args))
+            [z], _ = inputs
+            x0 = torch.zeros_like(z)
+            args = (z,)
         else:
             assert isinstance(op, FixpointSolver)
             solver = op
-            args = (x0, *options, *solver.op.params.values(), *args)
+            [x0, *args], _ = inputs
+
+        options = (torch.tensor(512), x0.new_tensor(1e-6), x0.new_tensor(1e-6))
+        op_inputs = (x0, *options, *solver.op.params.values(), *args)
 
         # PyTorch caches the schema by name, so a name must not be used twice.
         solve = _register(
             solver._solver_autograd_fn,  # noqa: SLF001
             _solve_meta,
             name=f"test_opcheck_{uuid4().hex}",
-            num_inputs=len(args),
+            num_inputs=len(op_inputs),
         )
-        torch.library.opcheck(solve, args)
+        torch.library.opcheck(solve, op_inputs)
 
     def test_compiled_backward(self, model: nn.Module, inputs: Inputs) -> None:
         r"""Like the base test, but the last combination fails due to a PyTorch bug."""
