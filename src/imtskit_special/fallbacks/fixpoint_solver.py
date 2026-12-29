@@ -233,9 +233,10 @@ class FixpointSolver:
         rtol: Relative tolerance for convergence.
 
     Warning:
-        The first differentiable call fixes the event shapes, dtypes and devices, and all
-        Python attributes that `op` reads. If such an attribute changes later, then the
-        gradients are silently wrong. Store values that change as buffers.
+        The first differentiable call fixes the event shapes, and the first one for each
+        combination of dtypes and devices fixes all Python attributes that `op` reads. If
+        such an attribute changes later, then the gradients are silently wrong. Store
+        values that change as buffers.
 
     Note:
         Create solvers outside of `torch.compile`, for example in the `__init__` of the

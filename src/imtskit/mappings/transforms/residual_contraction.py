@@ -11,10 +11,8 @@ __all__ = [
 ]
 
 import warnings
-from collections.abc import Callable
-from copy import copy
 from math import sqrt
-from typing import Any, Final, Self
+from typing import Final
 
 import torch
 from torch import Tensor, nn
@@ -84,13 +82,6 @@ class ResidualContractionBase[M: nn.Module](nn.Module, Transform):
         self.contraction = contraction
         self.gate = resolve_gate(gate)
         self.solver = FixpointSolver(self.step, maxiter=maxiter, atol=atol, rtol=rtol)
-
-    def _apply(self, fn: Callable[..., Any], recurse: bool = True) -> Self:  # ruff: ignore[FBT001, FBT002]
-        # PyTorch calls this for `to`, `cuda`, `double`, etc. A solver only supports the dtype
-        # and device of its first call, so it is replaced by a copy, which has no trace yet.
-        super()._apply(fn, recurse)
-        self.solver = copy(self.solver)
-        return self
 
     def step(self, x: Tensor, y: Tensor, /) -> Tensor:
         r"""Compute the fixed point map $x ↦ y - ρ(f(x))$ of the inverse."""

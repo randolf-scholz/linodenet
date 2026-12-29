@@ -283,7 +283,7 @@ def test_factory_reuses_trace_for_new_batches(
     module = nn.Sequential(nn.Linear(4, 4), nn.Tanh())
     factory = make(module)
     factory(torch.randn(2, 4))
-    traced = factory.split
+    traced = [*factory.splits]
 
     # New batch shapes, including another number of batch dimensions.
     for batch in ((5,), (2, 3), ()):
@@ -293,7 +293,7 @@ def test_factory_reuses_trace_for_new_batches(
         torch.testing.assert_close(y, expected_y)
         torch.testing.assert_close(apply(directions), expected(directions))
 
-    assert factory.split is traced
+    assert factory.splits == traced
 
 
 @pytest.mark.parametrize(
@@ -395,8 +395,20 @@ def test_factory_rejects_new_event_shape(make: Callable[..., Any]) -> None:
     factory = make(_residual)
     factory(torch.randn(5, 4))
 
-    with pytest.raises(ValueError, match="Only the leading batch sizes may change"):
+    with pytest.raises(ValueError, match="event shapes must not change"):
         factory(torch.randn(5, 3))
+
+
+@pytest.mark.parametrize("make", [make_jvp, make_vjp], ids=["make_jvp", "make_vjp"])
+def test_factory_keeps_one_trace_per_dtype(make: Callable[..., Any]) -> None:
+    factory = make(torch.sin)
+    for dtype in (torch.float32, torch.float64) * 2:
+        x = torch.randn(5, 4, dtype=dtype)
+        y, apply = _linearize(factory, x)
+        torch.testing.assert_close(y, x.sin())
+        torch.testing.assert_close(apply(torch.ones_like(x)), x.cos())
+
+    assert len(factory.splits) == 2
 
 
 @pytest.mark.parametrize("make", [make_jvp, make_vjp], ids=["make_jvp", "make_vjp"])
