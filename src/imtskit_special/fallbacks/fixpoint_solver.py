@@ -234,9 +234,9 @@ class FixpointSolver:
 
     Warning:
         The first differentiable call fixes the event shapes, and the first one for each
-        combination of dtypes and devices fixes all Python attributes that `op` reads. If
-        such an attribute changes later, then the gradients are silently wrong. Store
-        values that change as buffers.
+        combination of dtypes and devices fixes the `train()` or `eval()` mode and all
+        Python attributes that `op` reads. If they change later, then the gradients are
+        silently wrong. Store values that change as buffers.
 
     Note:
         Create solvers outside of `torch.compile`, for example in the `__init__` of the
@@ -341,11 +341,7 @@ class FixpointSolver:
                     with self.op.reparametrize(params):
                         # Note: The copies are needed, since `vjp_fn` can save its inputs, and
                         #   `torch.while_loop` rejects captured tensors that share memory.
-                        #   Moreover, `make_vjp` requires contiguous inputs.
-                        primals = tuple(
-                            t.clone(memory_format=torch.contiguous_format)
-                            for t in (x_star, *args)
-                        )
+                        primals = tuple(t.clone() for t in (x_star, *args))
                         _, vjp_fn = self.vjp(*primals)
 
                     # Solve u = g + (∂f/∂x)ᵀu.
@@ -399,8 +395,7 @@ class FixpointSolver:
             # backward pass also checks this, but does not run if no input requires gradients.
             # Note: Exported programs trace in the first backward pass instead, since the
             #   parameters are fake tensors during the export.
-            tensors = (t.detach().contiguous() for t in (x0, *args))
-            self.vjp.ensure_traced(*tensors)
+            self.vjp.ensure_traced(x0, *(t.detach() for t in args))
 
         # Note: `torch.while_loop` cannot capture numbers that are symbolic when compiling.
         return self.solve(

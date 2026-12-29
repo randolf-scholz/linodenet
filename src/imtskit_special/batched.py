@@ -6,8 +6,7 @@ tuple of tensors. `make_jvp` and `make_vjp` differentiate operators with any num
 tensor arguments, like `torch.func.jvp` and `torch.func.vjp`.
 
 `make_jvp` and `make_vjp` trace an operator once and reuse the trace for every
-batch, so they suit compiled loops such as fixed-point solves. They require
-per-sample operators, whose samples along the batch dimensions do not interact.
+batch, so they suit compiled loops such as fixed-point solves.
 
 ### Terminology
 
@@ -23,6 +22,43 @@ per-sample operators, whose samples along the batch dimensions do not interact.
 - **sample**: One element of the primal along its batch dimensions. Its
   trailing `event_ndim` dimensions form the event shape.
 - **state** `θ`: The parameters and buffers of the module that defines the operator.
+
+### Limitations of `make_jvp` and `make_vjp`
+
+The operator:
+
+- It must act on each sample independently. Operators that mix samples, like batch
+  normalization in training mode or attention across the batch, give wrong results
+  **without an error**.
+- It sees a single sample, without batch dimensions.
+- It must not capture tensors other than the parameters and buffers of its module.
+- It must not modify its inputs, parameters or buffers in place.
+- Neither its control flow nor its output shapes can depend on the values of tensors.
+- Random operations require `randomness="same"` or `randomness="different"`.
+
+The first call:
+
+- It fixes the number of inputs and their event shapes. Changing them raises an error.
+- For each combination of input dtypes and devices, it also fixes the `train()` or
+  `eval()` mode, all Python attributes that the operator reads, and the shapes and dtypes
+  of the parameters and buffers. Later changes are ignored **without an error**. Create a
+  new factory after such a change, or store changing values as buffers.
+
+Inputs:
+
+- They must be floating point or complex.
+- Each one has either the full batch shape or no batch dimensions. There is no general
+  broadcasting.
+- Inputs and directions that are not contiguous are copied.
+
+Compilation:
+
+- Factories must be created outside `torch.compile`, but can be called inside.
+- Batch sizes can be dynamic, but PyTorch compiles the sizes 0 and 1 separately.
+- Every new dtype, device, number of batch or direction dimensions, and choice of inputs
+  without batch dimensions compiles again. PyTorch allows 8 compilations by default, see
+  `torch._dynamo.config.recompile_limit`.
+- Traces are kept until the factory is freed.
 """
 
 __all__ = [
@@ -44,7 +80,7 @@ __all__ = [
 
 
 from collections.abc import Callable, Sequence
-from contextlib import AbstractContextManager
+from contextlib import AbstractContextManager, nullcontext
 from typing import Any, Literal, NamedTuple, Protocol, overload
 
 import torch
@@ -112,11 +148,11 @@ class JVP_Factory[*Xs, R: Tree](Protocol):
         r"""Trace the operator for inputs like `x`, unless there is a trace for them.
 
         Calling the factory does this automatically. Call it explicitly to reject
-        unsupported operators and inputs early. It does not evaluate the operator: only
-        the shapes, dtypes and devices of `x` matter, but the tensors must be contiguous.
+        unsupported operators and inputs early. Only the shapes, dtypes and devices of `x`
+        matter.
 
         Returns:
-            The signature of the trace: the event shape, dtype and device of each input.
+            The signature of the trace, with one entry per input.
 
         Raises:
             TypeError: If the operator captures tensors that are neither parameters nor
@@ -135,26 +171,18 @@ class VJP_Factory[*Xs, R: Tree](Protocol):
         ...
 
     def ensure_traced(self, *x: *Xs) -> tuple[EventSpec, ...]:
-        r"""Trace the operator for inputs like `x`, unless there is a trace for them.
-
-        Calling the factory does this automatically. Call it explicitly to reject
-        unsupported operators and inputs early. It does not evaluate the operator: only
-        the shapes, dtypes and devices of `x` matter, but the tensors must be contiguous.
-
-        Returns:
-            The signature of the trace: the event shape, dtype and device of each input.
-
-        Raises:
-            TypeError: If the operator captures tensors that are neither parameters nor
-                buffers of its module.
-            ValueError: If `x` does not match `event_ndim` or the event shapes of the first
-                call.
-        """
+        r"""Trace the operator for inputs like `x`, see `JVP_Factory.ensure_traced`."""
         ...
 
 
 class EventSpec(NamedTuple):
-    r"""What a trace fixes about one input tensor of a sample."""
+    r"""What a trace fixes about one input tensor.
+
+    Attributes:
+        event_shape: The shape of one sample, without batch dimensions.
+        dtype: The dtype of the tensor.
+        device: The device of the tensor.
+    """
 
     event_shape: tuple[int, ...]
     dtype: torch.dtype
@@ -328,18 +356,14 @@ def _fake_trace(fn: Callable[..., Any], /, *args: Any) -> GraphModule:
 class _TracedLinearization:
     r"""Shared implementation of `make_jvp` and `make_vjp`.
 
-    The first call traces the split action for a single sample. Later calls reuse
-    that trace, or add another one for new dtypes or devices, but must have the
-    same event shapes.
+    The first call traces the split action for a single sample. Later calls reuse that
+    trace, or add another one for new dtypes or devices. At runtime, one `vmap` level maps
+    both parts of the trace over the flattened batch dimensions. The parameters and
+    buffers are graph inputs, read anew on every call.
 
-    At runtime, one `vmap` level maps both parts of the trace over the flattened batch
-    dimensions. The module's parameters and buffers are graph inputs, read fresh
-    on every call.
-
-    Each input tensor is either batched, with the common batch shape, or shared,
-    without batch dimensions. Shared tensors are not mapped by `vmap`, so all
-    samples use them without a copy. If no tensor has batch dimensions, all of
-    them count as batched with the batch shape `()`.
+    Inputs without batch dimensions are shared: `vmap` does not map them, so all samples
+    use them without a copy. If no input has batch dimensions, all of them count as
+    batched with the batch shape `()`.
     """
 
     def __init__(
@@ -361,6 +385,10 @@ class _TracedLinearization:
         self.randomness: Randomness = randomness
         # One trace per combination of dtypes and devices. The event shapes are fixed.
         self.splits: dict[tuple[EventSpec, ...], _SplitTrace] = {}
+
+    def __getstate__(self) -> dict[str, Any]:
+        # Traces cannot be pickled, so copies start without them.
+        return self.__dict__ | {"splits": {}}
 
     def linearize(
         self, θ: dict[str, Tensor], x: tuple[Tensor, ...], u: Tree, /
@@ -417,10 +445,7 @@ class _TracedLinearization:
     def ensure_traced(self, *x: Any) -> tuple[EventSpec, ...]:
         r"""Return the signature of `x`, which is the key of its trace.
 
-        Traces if there is none yet, and rejects new event shapes.
-
-        Also builds the batched parts of the trace for the pattern of batched
-        and shared tensors, once per pattern.
+        Creates the trace and its batched parts if they do not exist yet.
 
         `torch.compile` runs this eagerly during capture and treats the result
         as a constant, so tracing never happens inside the captured graph.
@@ -432,11 +457,7 @@ class _TracedLinearization:
             raise RuntimeError(
                 "Create the factory outside `torch.compile`, for example in `__init__`."
             )
-        # The trace has one sample, so the per-sample slices must be contiguous
-        # like its examples. `__call__` views the inputs, so it never copies.
-        assert all(t.is_contiguous() for t in x), (
-            "Expected contiguous inputs, since they are viewed, never copied"
-        )
+        assert len(x) > 0, "Expected at least one input tensor"
         match self.event_ndim:
             case int(e):
                 event_ndims: tuple[int, ...] = (e,) * len(x)
@@ -469,7 +490,15 @@ class _TracedLinearization:
                     f"This factory was traced for {first}, got {signature}."
                     " The event shapes must not change; create a new factory."
                 )
-            self.splits[signature] = self.trace(signature)
+            # Otherwise, the trace would contain the casts of the first call. Autocast
+            # still applies when the trace runs.
+            device_type = signature[0].device.type
+            with (
+                torch.autocast(device_type, enabled=False)
+                if torch.amp.is_autocast_available(device_type)
+                else nullcontext()
+            ):
+                self.splits[signature] = self.trace(signature)
 
         # A tensor is batched if it has the most batch dimensions.
         batch_ndims = [t.ndim - e for t, e in zip(x, event_ndims, strict=True)]
@@ -499,15 +528,22 @@ class _TracedLinearization:
         return signature
 
     def __call__(self, *x: Any) -> tuple[Any, Callable[..., Any]]:
-        assert len(x) > 0, "Expected at least one input tensor"
-        split = self.splits[self.ensure_traced(*x)]
+        signature = self.ensure_traced(*x)
+        split = self.splits[signature]
+        # The trace has one contiguous sample and can contain views of it.
+        x = tuple(t.contiguous() for t in x)
 
         # Split every tensor into its batch shape and its event shape.
-        e = self.event_ndim
-        event_ndims = (e,) * len(x) if isinstance(e, int) else e
+        event_ndims = [len(s.event_shape) for s in signature]
         shapes: list[torch.Size] = [
             t.shape[: t.ndim - e] for t, e in zip(x, event_ndims, strict=True)
         ]
+        # `ensure_traced` checks this as well, but compiled code only runs it during
+        # capture. The comparison here makes a new event shape trigger a new capture.
+        assert all(
+            t.shape[len(b) :] == s.event_shape
+            for t, b, s in zip(x, shapes, signature, strict=True)
+        ), f"Expected event shapes {[s.event_shape for s in signature]}"
         batch_shape = max(shapes, key=len)
         mapped = tuple(len(s) == len(batch_shape) for s in shapes)
         assert all(not s or s == batch_shape for s in shapes), (
@@ -538,7 +574,8 @@ class _TracedLinearization:
                 u: Tree, /
             ) -> tuple[Tensor, ...]:  # [*batch, *ys] -> [*batch, *xs]
                 u_flat = tuple(
-                    t.view(batch_shape.numel(), *t.shape[NDIM:]) for t in tree_leaves(u)
+                    t.contiguous().view(batch_shape.numel(), *t.shape[NDIM:])
+                    for t in tree_leaves(u)
                 )
                 a_flat = apply(saved, u_flat)
                 # The cotangent of a shared tensor sums over the batch.
@@ -552,7 +589,9 @@ class _TracedLinearization:
 
         def action(u: tuple[Tensor, ...], /) -> Tree:  # [*batch, *xs] -> [*batch, *ys]
             u_flat = tuple(
-                t.view(batch_shape.numel(), *t.shape[NDIM:]) if m else t
+                t.contiguous().view(batch_shape.numel(), *t.shape[NDIM:])
+                if m
+                else t.contiguous()
                 for t, m in zip(u, mapped, strict=True)
             )
             a_flat = apply(saved, u_flat)
@@ -573,61 +612,32 @@ def make_jvp[*Xs, R: Tree](
 ) -> JVP_Factory[*Xs, R]:  # x ↦ ([*ys], [*us, *xs] -> [*us, *ys])
     r"""Construct a factory of batched JVP operators $Uₖ ↦ J(x)Uₖ$ with forward-mode semantics.
 
+    The first call traces the JVP of `op` for a single sample and splits it into a part
+    that computes `op(*x)` and everything else that does not depend on the direction, and
+    a part that applies the Jacobian to directions. Later calls reuse the trace with the
+    current parameters and buffers, and gradients reach them.
+
+    See the module documentation for the **limitations**.
+
     Args:
-        op: The operator to differentiate: an `nn.Module`, a method bound to one, or
-            a plain function. It takes any number of tensors and returns a tensor
-            or a tuple of tensors. It must act on each sample independently, see
-            the warning below. The parameters and buffers of the module are the
-            only tensors it may capture.
-        event_ndim: The number of trailing dimensions of each input tensor that
-            form one sample: one value for all inputs, or one per input. The
-            remaining leading dimensions are batch dimensions,
-            which may change between calls. Each tensor either has the common
-            batch shape or no batch dimensions; a tensor without them, like a
-            weight matrix with `event_ndim=2`, is shared by all samples without
-            a copy. Inputs must be contiguous, since they are viewed, never
-            copied.
-        randomness: The `vmap` policy for PyTorch random operations in the
-            batched action.
+        op: The operator $x ↦ y$: an `nn.Module`, a method bound to one, or a plain
+            function. It takes any number of tensors and returns a tensor or a tuple of
+            tensors.
+        event_ndim: The number of trailing dimensions of each input that form one sample:
+            one value for all inputs, or one per input. The leading dimensions are batch
+            dimensions, which may change between calls. An input without them, like a
+            weight matrix with `event_ndim=2`, is shared by all samples without a copy.
+        randomness: The `vmap` policy for random operations in `op`.
 
     Returns:
-        A factory. `y, jvp_fn = factory(*x)` returns `y = op(*x)` and the JVP
-        operator at `x`. `jvp_fn(*u)` takes one tangent per input, with shapes
-        `(*us, *x.shape)`, and returns tangents structured like `y`, with shapes
-        `(*us, *y.shape)`, for any leading direction shape `us`, including `()`.
-        It also works inside `torch.while_loop`.
+        A factory. `y, jvp_fn = factory(*x)` returns `y = op(*x)` and the JVP operator at
+        `x`. `jvp_fn(*u)` takes one tangent per input, with shapes `(*us, *x.shape)`, and
+        returns tangents structured like `y`, with shapes `(*us, *y.shape)`, for any
+        direction shape `us`, including `()`. It also works inside `torch.while_loop`.
 
-    Warning:
-        `op` must be a per-sample operator: applied to a batch, it must give the
-        same result as applying it to every sample separately and stacking the
-        results, so its output has the batch shape of its input. Operators that
-        mix samples, like batch normalization in training mode or attention
-        across the batch, give wrong results without an error. The trace covers
-        a single sample of event shape `x.shape[-event_ndim:]`, and `vmap` maps
-        it over the batch, so an operator that inspects the batch shape sees
-        none.
-
-    Notes:
-        The first call traces the JVP of `op` once for a single sample and
-        splits the trace into a preparation part, which computes `op(*x)` and
-        every intermediate that does not depend on the direction, and an
-        application part, which the operator evaluates on each call. Both parts
-        are mapped over the batch with `vmap`. Later calls only rerun the
-        preparation, also for new batch shapes, so under `torch.compile` a new
-        batch size neither retraces nor recompiles. The number of inputs and
-        their event shapes must match the first call. New dtypes or devices are
-        traced once and keep the previous traces. Like
-        `torch.func.jvp`, the result propagates tangents through
-        `torch.no_grad()` regions of `op`.
-
-        Create the factory once, outside `torch.compile`, for example in the
-        `__init__` of the module that uses it; calling it inside a compiled
-        region is supported. The module's parameters and buffers are inputs of
-        the trace, read anew on every call, so in-place updates are seen and
-        gradients reach them.
-        Mutation, randomness, Python control flow driven by tensor values, and
-        operations whose output shape depends on tensor values, like
-        `torch.nonzero` or boolean masking, are outside the supported scope.
+    Note:
+        Like `torch.func.jvp`, the result propagates tangents through `torch.no_grad()`
+        regions of `op`.
     """
     return _TracedLinearization(
         op,
@@ -646,56 +656,25 @@ def make_vjp[*Xs, R: Tree](
 ) -> VJP_Factory[*Xs, R]:  # x ↦ ([*ys], [*us, *ys] -> [*us, *xs])
     r"""Construct a factory of batched VJP operators $Uₖ ↦ J(x)ᵀUₖ$ with reverse-mode semantics.
 
+    Works like `make_jvp`, but applies the transposed Jacobian. See the module
+    documentation for the **limitations**.
+
     Args:
-        op: The operator to differentiate: an `nn.Module`, a method bound to one, or
-            a plain function. It takes any number of tensors and returns a tensor
-            or a tuple of tensors. It must act on each sample independently, see
-            the warning below. The parameters and buffers of the module are the
-            only tensors it may capture.
-        event_ndim: The number of trailing dimensions of each input tensor that
-            form one sample: one value for all inputs, or one per input. The
-            remaining leading dimensions are batch dimensions,
-            which may change between calls. Each tensor either has the common
-            batch shape or no batch dimensions; a tensor without them, like a
-            weight matrix with `event_ndim=2`, is shared by all samples without
-            a copy. Inputs must be contiguous, since they are viewed, never
-            copied.
-        randomness: The `vmap` policy for PyTorch random operations in the
-            batched action.
+        op: The operator $x ↦ y$: an `nn.Module`, a method bound to one, or a plain
+            function. It takes any number of tensors and returns a tensor or a tuple of
+            tensors.
+        event_ndim: The number of trailing dimensions of each input that form one sample:
+            one value for all inputs, or one per input. The leading dimensions are batch
+            dimensions, which may change between calls. An input without them, like a
+            weight matrix with `event_ndim=2`, is shared by all samples without a copy.
+        randomness: The `vmap` policy for random operations in `op`.
 
     Returns:
-        A factory. `y, vjp_fn = factory(*x)` returns `y = op(*x)` and the VJP
-        operator at `x`. `vjp_fn(u)` takes cotangents structured like `y`, with
-        shapes `(*us, *y.shape)`, and returns a tuple with one cotangent per
-        input, with shapes `(*us, *x.shape)`, for any leading direction shape
-        `us`, including `()`. It is a tuple even if there is only one input. It also works inside `torch.while_loop`.
-
-    Warning:
-        `op` must be a per-sample operator: applied to a batch, it must give the
-        same result as applying it to every sample separately and stacking the
-        results, so its output has the batch shape of its input. Operators that
-        mix samples, like batch normalization in training mode or attention
-        across the batch, give wrong results without an error. The trace covers
-        a single sample of event shape `x.shape[-event_ndim:]`, and `vmap` maps
-        it over the batch, so an operator that inspects the batch shape sees
-        none.
-
-    Notes:
-        The first call traces the VJP of `op` once for a single sample and
-        splits it like `make_jvp`. Later calls only rerun the preparation, also
-        for new batch shapes, so under `torch.compile` a new batch size neither
-        retraces nor recompiles. The number of inputs and their event
-        shapes must match the first call. New dtypes or devices are traced once
-        and keep the previous traces.
-
-        Create the factory once, outside `torch.compile`, for example in the
-        `__init__` of the module that uses it; calling it inside a compiled
-        region is supported. The module's parameters and buffers are inputs of
-        the trace, read anew on every call, so in-place updates are seen and
-        gradients reach them.
-        Mutation, randomness, Python control flow driven by tensor values, and
-        operations whose output shape depends on tensor values, like
-        `torch.nonzero` or boolean masking, are outside the supported scope.
+        A factory. `y, vjp_fn = factory(*x)` returns `y = op(*x)` and the VJP operator at
+        `x`. `vjp_fn(u)` takes cotangents structured like `y`, with shapes
+        `(*us, *y.shape)`, and returns a tuple with one cotangent per input, with shapes
+        `(*us, *x.shape)`, for any direction shape `us`, including `()`. It also works
+        inside `torch.while_loop`.
     """
     return _TracedLinearization(
         op,
@@ -755,12 +734,11 @@ def batched_jvp[X: Tree, R: Tree](
             shapes `(*us, *y.shape)`, for any leading direction shape `us`,
             including `()`.
 
-    Notes:
-        This function differentiates the reverse-mode pullback with respect to
-        its cotangent, so the pullback must support differentiation. The result
-        follows reverse-mode semantics. For example, operations inside
-        `torch.no_grad()` in `op` can contribute zero here while
-        `torch.func.jvp` still propagates tangents through them.
+    Note:
+        This function differentiates the reverse-mode pullback, which must support that,
+        and follows reverse-mode semantics. For example, operations inside
+        `torch.no_grad()` can contribute zero here, while `torch.func.jvp` still
+        propagates tangents through them.
 
     ### Derivation
 

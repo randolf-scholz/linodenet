@@ -1,5 +1,6 @@
 r"""Tests for batched Jacobian actions."""
 
+import pickle
 from collections.abc import Callable
 from typing import Any
 
@@ -358,11 +359,43 @@ def test_factory_accepts_tied_weights(
 
 
 @pytest.mark.parametrize("make", [make_jvp, make_vjp], ids=["make_jvp", "make_vjp"])
-def test_factory_rejects_non_contiguous_inputs(make: Callable[..., Any]) -> None:
-    r"""Inputs are only viewed, never copied, so they must be contiguous."""
-    op = lambda z: z.flatten(-2).tanh().unflatten(-1, (3, 2))
-    with pytest.raises(AssertionError, match="contiguous"):
-        make(op, event_ndim=2)(torch.randn(4, 2, 3).mT)
+def test_factory_accepts_non_contiguous_tensors(make: Callable[..., Any]) -> None:
+    r"""Inputs and directions are copied, since the trace can contain views of them."""
+    factory = make(lambda z: z.flatten(-2).tanh().unflatten(-1, (3, 2)), event_ndim=2)
+    x0, u0 = torch.randn(4, 5, 2, 3).mT, torch.randn(4, 5, 2, 3).mT
+    for x, u in ((x0, u0.contiguous()), (x0.contiguous(), u0), (x0, u0)):
+        y, apply = _linearize(factory, x)
+        torch.testing.assert_close(y, x.tanh())
+        torch.testing.assert_close(apply(u), u * (1 - x.tanh().square()))
+
+
+@pytest.mark.parametrize("make", [make_jvp, make_vjp], ids=["make_jvp", "make_vjp"])
+def test_factory_ignores_autocast_when_tracing(make: Callable[..., Any]) -> None:
+    r"""A first call under autocast must not affect later calls."""
+    module, x = nn.Linear(4, 4), torch.randn(5, 4)
+    factory = make(module)
+    with torch.autocast("cpu", dtype=torch.bfloat16):
+        assert factory(x)[0].dtype == torch.bfloat16
+    y, apply = _linearize(factory, x)
+    expected_y, expected = _linearize(make(module), x)
+    torch.testing.assert_close(y, expected_y)
+    torch.testing.assert_close(apply(x), expected(x))
+
+
+@pytest.mark.parametrize("make", [make_jvp, make_vjp], ids=["make_jvp", "make_vjp"])
+def test_factory_supports_meta_device(make: Callable[..., Any]) -> None:
+    x = torch.ones(5, 4, device="meta")
+    y, apply = _linearize(make(torch.sin), x)
+    assert y.shape == apply(x).shape == x.shape
+
+
+@pytest.mark.parametrize("make", [make_jvp, make_vjp], ids=["make_jvp", "make_vjp"])
+def test_factory_can_be_pickled_after_use(make: Callable[..., Any]) -> None:
+    factory, x = make(nn.Linear(4, 4)), torch.randn(5, 4)
+    y, apply = _linearize(factory, x)
+    copied_y, copied = _linearize(pickle.loads(pickle.dumps(factory)), x)
+    torch.testing.assert_close(copied_y, y)
+    torch.testing.assert_close(copied(x), apply(x))
 
 
 @pytest.mark.parametrize("make", [make_jvp, make_vjp], ids=["make_jvp", "make_vjp"])
@@ -567,6 +600,21 @@ def test_factory_new_primal_batch_compiles_once(
         torch.testing.assert_close(compiled(x), action(x))
 
     assert counter.frame_count == 1, f"Recompiled: {counter.frame_count=}"
+
+
+@pytest.mark.parametrize("make", [make_jvp, make_vjp], ids=["make_jvp", "make_vjp"])
+def test_compiled_factory_rejects_new_event_shape(make: Callable[..., Any]) -> None:
+    r"""The trace contains the event shape, so dynamic shapes must not reuse it."""
+    factory = make(lambda z: z * z.shape[-1])
+    torch.compiler.reset()
+    compiled = torch.compile(
+        lambda x: _linearize(factory, x)[1](x), backend="eager", dynamic=True
+    )
+    x = torch.ones(5, 4)
+    torch.testing.assert_close(compiled(x), 4 * x)
+
+    with pytest.raises(Exception, match="event shapes must not change"):
+        compiled(torch.ones(5, 3))
 
 
 @pytest.mark.parametrize("make", [make_jvp, make_vjp], ids=["make_jvp", "make_vjp"])

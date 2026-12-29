@@ -151,7 +151,14 @@ class TestFixpointSolver(TestSuite):
         torch.compiler.reset()
 
     def assert_exact(
-        self, flow: Any, x: Tensor, z: Tensor, /, *, scale: float = 1.0
+        self,
+        flow: Any,
+        x: Tensor,
+        z: Tensor,
+        /,
+        *,
+        scale: float = 1.0,
+        tol: float = 1e-9,
     ) -> None:
         r"""Compare with $x = (s⋅b + z)(𝕀 - s⋅A)⁻ᵀ$ and the gradients of $‖x‖²$."""
         weight, bias, z_ref = (
@@ -160,11 +167,11 @@ class TestFixpointSolver(TestSuite):
         eye = torch.eye(3, dtype=z.dtype, device=z.device)
         x_ref = torch.linalg.solve(eye - scale * weight, (z_ref + scale * bias).mT).mT
         x_ref.square().sum().backward()
-        self.assert_close(x.detach(), x_ref.detach(), atol=1e-9, rtol=1e-9)
+        self.assert_close(x.detach(), x_ref.detach(), atol=tol, rtol=tol)
         for actual, expected in [(flow.weight, weight), (flow.bias, bias), (z, z_ref)]:
             assert actual.grad is not None
             assert expected.grad is not None
-            self.assert_close(actual.grad, expected.grad, atol=1e-8, rtol=1e-8)
+            self.assert_close(actual.grad, expected.grad, atol=10 * tol, rtol=10 * tol)
 
     @pytest.mark.parametrize("device", DEVICES)
     @pytest.mark.parametrize("mode", list(Mode), ids=str)
@@ -344,6 +351,29 @@ class TestFixpointSolver(TestSuite):
         x = compiled(z)
         x.square().sum().backward()
         self.assert_exact(flow, x, z, scale=0.5)
+
+    @pytest.mark.parametrize("device", DEVICES)
+    @pytest.mark.parametrize("compiled", [False, True], ids=["eager", "compiled"])
+    def test_changing_dtype_and_device(self, compiled: bool, device: str) -> None:
+        r"""Check that a module can be moved back and forth after its first use."""
+        flow = make_flow()
+        fn = (
+            torch.compile(
+                flow, backend=SOLVER_BACKENDS[device], fullgraph=True, dynamic=False
+            )
+            if compiled
+            else flow
+        )
+        # Note: The number of moves exceeds PyTorch's limit of 8 compilations, so this also
+        #   checks that previously compiled code is reused.
+        for dtype, dev in ((torch.float64, "cpu"), (torch.float32, device)) * 5:
+            flow.to(dtype=dtype, device=dev)
+            flow.zero_grad()
+            z = torch.ones(5, 3, dtype=dtype, device=dev, requires_grad=True)
+            x = fn(z)
+            x.square().sum().backward()
+            tol = 1e-9 if dtype == torch.float64 else 1e-4
+            self.assert_exact(flow, x, z, tol=tol)
 
     def test_deepcopy(self) -> None:
         r"""Check that the copy solves with its own parameters."""
