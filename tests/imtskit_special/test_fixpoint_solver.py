@@ -10,18 +10,13 @@ from pytest_xfail import xfail
 from torch import Tensor, nn
 from torch._dynamo.compiled_autograd import _enable as enable_compiled_autograd
 from torch._dynamo.exc import UncapturedHigherOrderOpError
-from torch._ops import OpOverload
 from torch.nn import functional as F
 
-from imtskit_special.fallbacks.fixpoint_solver import FixpointSolver
+from imtskit_special.fallbacks._export import _register
+from imtskit_special.fallbacks.fixpoint_solver import FixpointSolver, _solve_meta
 from tests.testing import DEVICES, TestSuite
 
-from .fixtures import (
-    Inputs,
-    Operator,
-    TestOperatorRegistration,
-    _OperatorModule,
-)
+from .fixtures import Inputs, Operator, TestOperatorRegistration
 
 
 class Mode(StrEnum):
@@ -87,26 +82,17 @@ class TestRegistration(TestOperatorRegistration):
 
     def test_opcheck(self, op: Operator, inputs: Inputs) -> None:
         r"""Check the operator that represents the solver in exported programs."""
-        (*args,), _ = inputs
+        args, _ = inputs
         if isinstance(op, AffineFlow):
-            solver = op.solver
-            x0 = torch.zeros_like(args[0])
-        else:
-            assert isinstance(op, FixpointSolver)
-            solver = op
-            x0, *args = args
-
-        # The operator is only registered by the export.
-        program = torch.export.export(_OperatorModule(solver), (x0, *args))
-        [target] = {
-            node.target
-            for node in program.graph.nodes
-            if isinstance(node.target, OpOverload)
-            and node.target.namespace == "imtskit_special"
-        }
+            op, args = op.solver, (torch.zeros_like(args[0]), *args)
+        assert isinstance(op, FixpointSolver)
+        x0, *args = args
         options = (torch.tensor(512), x0.new_tensor(1e-6), x0.new_tensor(1e-6))
-        params = solver.vjp.state_dict.values()
-        torch.library.opcheck(target, (x0, *options, *params, *args))
+        args = (x0, *options, *op.vjp.state_dict.values(), *args)
+        solve = _register(
+            op.solver, _solve_meta, name="test_opcheck", num_inputs=len(args)
+        )
+        torch.library.opcheck(solve, args)
 
     def test_compiled_backward(self, model: nn.Module, inputs: Inputs) -> None:
         r"""Like the base test, but the last combination fails due to a PyTorch bug."""

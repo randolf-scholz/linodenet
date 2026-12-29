@@ -166,7 +166,7 @@ class FixpointSolver:
 
         del maxiter, atol, rtol, op, vjp
 
-        class Solve(torch.autograd.Function):
+        class Solver(torch.autograd.Function):
             r"""Maps `(x0, maxiter, atol, rtol, *params, *args)` to the fixed point."""
 
             @staticmethod
@@ -264,7 +264,8 @@ class FixpointSolver:
                     *(grad_args.get(i) for i in range(len(args))),
                 )
 
-        self.solver: Operator = _exportable(Solve, _solve_meta)
+        self.solver = Solver
+        self.solve: Operator = _exportable(Solver, _solve_meta)
 
     def __call__(self, x0: Tensor, /, *args: Tensor) -> Tensor:
         r"""Return the fixed point of $x ↦ f_θ(x, z)$, where $z$ is `args`, starting from `x0`."""
@@ -281,7 +282,7 @@ class FixpointSolver:
         params = self.vjp.state_dict
 
         # Note: `torch.while_loop` cannot capture numbers that are symbolic when compiling.
-        return self.solver(
+        return self.solve(
             x0,
             torch.as_tensor(self.maxiter, dtype=torch.int32, device=x0.device),
             torch.as_tensor(self.atol, dtype=x0.dtype, device=x0.device),
@@ -291,7 +292,7 @@ class FixpointSolver:
         )
 
     def __getstate__(self) -> dict[str, Any]:
-        # `Solve` and the trace belong to this instance, so copies must create their own.
+        # `Solver` and the trace belong to this instance, so copies must create their own.
         keys = ("op", "event_ndim", "maxiter", "atol", "rtol")
         return {key: getattr(self, key) for key in keys}
 
