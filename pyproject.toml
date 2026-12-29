@@ -384,7 +384,7 @@ combine-as-imports = true
 
 [tool.ty]
 # XREF: https://docs.astral.sh/ty/configuration/
-
+src.exclude = ["third_party/"]
 
 [tool.ty.environment]
 python-version = "3.15"
