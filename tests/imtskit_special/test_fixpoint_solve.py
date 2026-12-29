@@ -7,13 +7,13 @@ import pytest
 import torch
 from pytest_xfail import xfail
 from torch import Tensor, nn
+from torch._dynamo.exc import Unsupported
 from torch.nn import functional as F
 
-from imtskit_special.batched import make_vjp
-from imtskit_special.fallbacks import fixpoint_solve, fixpoint_solve_functional
-from tests.testing import DEVICES, TestSuite
+from imtskit_special.fallbacks import fixpoint_solve
+from tests.testing import TestSuite
 
-from .fixtures import Inputs, Operator, TestOperatorRegistration
+from .fixtures import SOLVER_BACKENDS, Inputs, Operator, TestOperatorRegistration
 
 
 def _solve_linear(x0: Tensor, weight: Tensor, bias: Tensor) -> Tensor:
@@ -23,6 +23,10 @@ def _solve_linear(x0: Tensor, weight: Tensor, bias: Tensor) -> Tensor:
 
 class TestRegistration(TestOperatorRegistration):
     @pytest.fixture
+    def backend(self, device: str) -> str:
+        return SOLVER_BACKENDS[device]
+
+    @pytest.fixture
     def op(self) -> Operator:
         return _solve_linear
 
@@ -31,6 +35,22 @@ class TestRegistration(TestOperatorRegistration):
         weight = x0.new_tensor([[0.5, 0.125], [0.0, 0.25]], requires_grad=True)
         bias = x0.new_tensor([1.0, -0.5], requires_grad=True)
         return (x0, weight, bias), {}
+
+    @xfail(raises=Unsupported, reason="The backward solve runs in a Python loop.")
+    def test_compiled_backward(
+        self, model: nn.Module, inputs: Inputs, backend: str
+    ) -> None:
+        super().test_compiled_backward(model, inputs, backend)
+
+    @pytest.mark.parametrize("strict", [True, False])
+    @xfail(
+        raises=(Unsupported, AssertionError),
+        reason="`torch.export` drops the hook, or fails on its Python loop if strict.",
+    )
+    def test_export_backward(
+        self, model: nn.Module, inputs: Inputs, *, strict: bool
+    ) -> None:
+        super().test_export_backward(model, inputs, strict=strict)
 
 
 class ShiftedHalfMap(nn.Module):
@@ -54,17 +74,6 @@ class LinearModule(nn.Module):
 
     def forward(self, x: Tensor, /) -> Tensor:
         return F.linear(x, self.weight, self.bias)
-
-
-class AffineStep(nn.Module):
-    r"""Fixed point map $(x, y) ↦ xAᵀ + b + y$ of a `LinearModule`."""
-
-    def __init__(self, linear: LinearModule, /) -> None:
-        super().__init__()
-        self.linear = linear
-
-    def forward(self, x: Tensor, y: Tensor, /) -> Tensor:
-        return self.linear(x) + y
 
 
 class Case(NamedTuple):
@@ -94,13 +103,13 @@ class TestFixpoint(TestSuite):
         r"""Run the solver and backpropagate a loss, returning the solution."""
 
         def forward(y0: Tensor) -> tuple[Tensor, Tensor]:
-            y_star = solver(case.fn, y0, *case.args)
-            return y_star, y_star.square().sum()
+            y = solver(case.fn, y0, *case.args)
+            return y, y.square().sum()
 
         def backward(y0: Tensor) -> Tensor:
-            y_star, loss = forward(y0)
-            loss.backward()
-            return y_star.detach()
+            y, error = forward(y0)
+            error.backward()
+            return y.detach()
 
         match mode:
             case Mode.EAGER:
@@ -161,194 +170,6 @@ class TestFixpoint(TestSuite):
         return Case(module, case.x, ())
 
 
-class TestFixpointSolveFunctional(TestFixpoint):
-    SEED = 0
-
-    @pytest.mark.parametrize("mode", list(Mode), ids=str)
-    @pytest.mark.parametrize("module", [False, True], ids=["functional", "module"])
-    def test_linear(self, mode: Mode, module: bool) -> None:
-        case = (
-            self.make_linear_module(5, 3)
-            if module
-            else self.make_linear_functional(5, 3)
-        )
-
-        def solver(fn, x, /, *args):
-            return fixpoint_solve_functional(
-                fn,
-                x,
-                args=args,
-                maxiter=128,
-                atol=1e-6,
-                rtol=1e-6,
-            )
-
-        with xfail(
-            module or mode == Mode.COMPILE_BACKWARD,
-            reason="Module parameters receive no gradient; the backward solve"
-            " in a Python loop breaks the graph.",
-        ):
-            self.run_check(mode, solver, case)
-
-    @pytest.mark.parametrize("eager", [True, False], ids=["eager", "compiled"])
-    def test_gradcheck(self, eager: bool) -> None:
-        r"""Check `fixpoint_solve_functional` gradients for a linear map."""
-        torch.manual_seed(self.SEED)
-        case = self.make_linear_functional(5, 3, dtype=torch.float64)
-        x = case.x.detach().requires_grad_()
-        weight, bias = (arg.detach().requires_grad_() for arg in case.args)
-
-        def func(y: Tensor, A: Tensor, b: Tensor) -> Tensor:
-            return fixpoint_solve_functional(
-                case.fn,
-                y,
-                args=(A, b),
-                maxiter=128,
-                atol=1e-10,
-                rtol=1e-10,
-            )
-
-        impl = func if eager else torch.compile(func)
-
-        passed = torch.autograd.gradcheck(
-            impl,
-            (x, weight, bias),
-            eps=1e-6,
-            atol=1e-6,
-            rtol=1e-6,
-            fast_mode=True,
-        )
-        assert passed
-
-    def test_cosine_forward_and_backward(self) -> None:
-        r"""Check value and gradient for the fixed point near $x = \cos(x)$."""
-
-        def fn(z: Tensor, c: Tensor) -> Tensor:
-            return torch.cos(z) + c
-
-        shift = torch.zeros((), requires_grad=True)
-        x0 = torch.zeros((), dtype=torch.float64)
-        x = fixpoint_solve_functional(
-            fn, x0, args=(shift,), maxiter=128, atol=1e-10, rtol=0.0
-        )
-        loss = x.square()
-        loss.backward()
-
-        expected_x = torch.tensor(0.7390851332151607)
-        expected_grad = 2 * expected_x.item() / (1 + math.sin(expected_x.item()))
-
-        self.assert_close(x, expected_x, atol=self.VALUE_ATOL, rtol=self.VALUE_RTOL)
-        assert shift.grad is not None
-        self.assert_close(
-            shift.grad,
-            torch.tensor(expected_grad),
-            atol=self.VALUE_ATOL,
-            rtol=self.VALUE_RTOL,
-        )
-
-    def test_fixpoint_solve_compile(self) -> None:
-        r"""Check that `fixpoint_solve` works under `torch.compile`."""
-
-        def fn(z: Tensor, c: Tensor) -> Tensor:
-            return 0.25 * torch.cos(z) + c
-
-        x0 = torch.zeros((), dtype=torch.float64)
-
-        def solve(shift: Tensor) -> Tensor:
-            return fixpoint_solve_functional(
-                fn, x0, args=(shift,), maxiter=128, atol=1e-10, rtol=0.0
-            )
-
-        eager_shift = torch.tensor(0.1, dtype=torch.float64, requires_grad=True)
-        eager_x = solve(eager_shift)
-        eager_x.square().backward()
-
-        compiled_shift = torch.tensor(0.1, dtype=torch.float64, requires_grad=True)
-        compiled_solve = torch.compile(solve)
-        compiled_x = compiled_solve(compiled_shift)
-        compiled_x.square().backward()
-
-        assert eager_shift.grad is not None
-        assert compiled_shift.grad is not None
-        self.assert_close(
-            compiled_x,
-            eager_x,
-            atol=self.VALUE_ATOL,
-            rtol=self.VALUE_RTOL,
-        )
-        self.assert_close(
-            compiled_shift.grad,
-            eager_shift.grad,
-            atol=self.VALUE_ATOL,
-            rtol=self.VALUE_RTOL,
-        )
-
-    def test_fixpoint_solve_functional_module_parameter_gradient_regression(
-        self,
-    ) -> None:
-        r"""Check that `fixpoint_solve_functional` still drops module parameter grads."""
-        module = ShiftedHalfMap(torch.tensor([0.1, -0.2], dtype=torch.float64))
-        x0 = torch.zeros(2, dtype=torch.float64)
-
-        x_star = fixpoint_solve_functional(
-            module,
-            x0,
-            maxiter=128,
-            atol=1e-12,
-            rtol=0.0,
-        )
-        loss = x_star.square().sum()
-
-        with pytest.raises(
-            RuntimeError,
-            match="does not require grad and does not have a grad_fn",
-        ):
-            loss.backward()
-
-        assert module.bias.grad is None
-
-    @pytest.mark.parametrize("device", DEVICES)
-    @pytest.mark.parametrize("eager", [True, False], ids=["eager", "compiled"])
-    def test_linear_closed_form(self, device: str, eager: bool) -> None:
-        r"""Check `fixpoint_solve_functional` against the exact linear fixed point."""
-        torch.manual_seed(self.SEED)
-        case = self.make_linear_functional(5, 3, device=device, dtype=torch.float64)
-        x = case.x.detach()
-        weight, bias = (arg.detach().requires_grad_() for arg in case.args)
-
-        def solve(y: Tensor, A: Tensor, b: Tensor) -> Tensor:
-            return fixpoint_solve_functional(
-                case.fn,
-                y,
-                args=(A, b),
-                maxiter=128,
-                atol=1e-10,
-                rtol=1e-10,
-            )
-
-        impl = solve if eager else torch.compile(solve)
-        x_star = impl(x, weight, bias)
-        loss = x_star.square().sum()
-        loss.backward()
-
-        assert weight.grad is not None
-        assert bias.grad is not None
-
-        reference_weight = weight.detach().clone().requires_grad_()
-        reference_bias = bias.detach().clone().requires_grad_()
-        eye = torch.eye(reference_weight.shape[-1], dtype=x.dtype, device=x.device)
-        reference_x = torch.linalg.solve(eye - reference_weight, reference_bias)
-        reference_x = reference_x.expand_as(x_star)
-        reference_loss = reference_x.square().sum()
-        reference_loss.backward()
-
-        assert reference_weight.grad is not None
-        assert reference_bias.grad is not None
-        self.assert_close(x_star, reference_x.detach(), atol=1e-10, rtol=1e-10)
-        self.assert_close(weight.grad, reference_weight.grad, atol=1e-9, rtol=1e-9)
-        self.assert_close(bias.grad, reference_bias.grad, atol=1e-9, rtol=1e-9)
-
-
 class TestFixpointSolve(TestFixpoint):
     SEED = 0
 
@@ -373,7 +194,8 @@ class TestFixpointSolve(TestFixpoint):
 
         with xfail(
             mode == Mode.COMPILE_BACKWARD,
-            reason="Without `vjp`, the backward solve runs in a Python loop.",
+            raises=Unsupported,
+            reason="The backward solve runs in a Python loop.",
         ):
             self.run_check(mode, solver, case)
 
@@ -494,46 +316,50 @@ class TestFixpointSolve(TestFixpoint):
         )
         assert not x_star.requires_grad
 
-    @pytest.mark.parametrize("mode", list(Mode), ids=str)
-    def test_vjp_factory(self, mode: Mode) -> None:
-        r"""Check the `make_vjp` backward against the exact linear fixed point.
+    def test_cosine_forward_and_backward(self) -> None:
+        r"""Check value and gradient for the fixed point near $x = \cos(x)$."""
 
-        The backward solve runs in `torch.while_loop`, so in compile-backward mode
-        forward and backward must compile into a single graph.
+        def fn(z: Tensor, c: Tensor) -> Tensor:
+            return torch.cos(z) + c
+
+        shift = torch.zeros((), requires_grad=True)
+        x0 = torch.zeros((), dtype=torch.float64)
+        x = fixpoint_solve(fn, x0, args=(shift,), maxiter=128, atol=1e-10, rtol=0.0)
+        loss = x.square()
+        loss.backward()
+
+        expected_x = torch.tensor(0.7390851332151607)
+        expected_grad = 2 * expected_x.item() / (1 + math.sin(expected_x.item()))
+
+        self.assert_close(x, expected_x, atol=self.VALUE_ATOL, rtol=self.VALUE_RTOL)
+        assert shift.grad is not None
+        self.assert_close(
+            shift.grad,
+            torch.tensor(expected_grad),
+            atol=self.VALUE_ATOL,
+            rtol=self.VALUE_RTOL,
+        )
+
+    def test_second_derivative_raises(self) -> None:
+        z = torch.ones(3, dtype=torch.float64, requires_grad=True)
+        x_star = fixpoint_solve(lambda x: 0.5 * x.cos() + z, torch.zeros_like(z))
+        with pytest.raises(NotImplementedError, match="second derivatives"):
+            torch.autograd.grad(x_star.square().sum(), z, create_graph=True)
+
+    def test_interacting_samples(self) -> None:
+        r"""Check an operator that `FixpointSolver` does not support.
+
+        The map $f(x) = ½(x - \bar{x}) + z$ mixes samples and captures $z$. Its fixed
+        point is $x = 2z - \bar{z}$.
         """
-        torch.manual_seed(self.SEED)
-        case = self.make_linear_module(5, 3, dtype=torch.float64)
-        assert isinstance(case.fn, LinearModule)
-        step = AffineStep(case.fn)
-        factory = make_vjp(step)
-        y = case.x.detach().requires_grad_()
-
-        def solver(fn: AffineStep, y: Tensor, /) -> Tensor:
-            return fixpoint_solve(
-                fn,
-                torch.zeros_like(y),
-                args=(y,),
-                vjp=factory,
-                maxiter=256,
-                atol=1e-12,
-                rtol=0.0,
-            )
-
-        x_star = self.run_check(mode, solver, Case(step, y, ()))
-
-        weight = case.fn.weight.detach().clone().requires_grad_()
-        bias = case.fn.bias.detach().clone().requires_grad_()
-        reference_y = y.detach().clone().requires_grad_()
-        eye = torch.eye(weight.shape[-1], dtype=weight.dtype)
-        reference_x = torch.linalg.solve(eye - weight, (reference_y + bias).mT).mT
-        reference_x.square().sum().backward()
-
-        self.assert_close(x_star, reference_x.detach(), atol=1e-10, rtol=1e-10)
-        for actual, expected in [
-            (case.fn.weight.grad, weight.grad),
-            (case.fn.bias.grad, bias.grad),
-            (y.grad, reference_y.grad),
-        ]:
-            assert actual is not None
-            assert expected is not None
-            self.assert_close(actual, expected, atol=1e-9, rtol=1e-9)
+        z = torch.arange(6.0, dtype=torch.float64).view(3, 2).requires_grad_()
+        x_star = fixpoint_solve(
+            lambda x: 0.5 * (x - x.mean(0)) + z,
+            torch.zeros_like(z),
+            atol=1e-12,
+            rtol=0.0,
+        )
+        self.assert_close(x_star, 2 * z - z.mean(0), atol=1e-10, rtol=0.0)
+        (actual,) = torch.autograd.grad(x_star.square().sum(), z)
+        (expected,) = torch.autograd.grad((2 * z - z.mean(0)).square().sum(), z)
+        self.assert_close(actual, expected, atol=1e-10, rtol=0.0)

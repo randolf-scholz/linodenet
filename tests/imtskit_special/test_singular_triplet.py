@@ -124,13 +124,15 @@ class TestRegistration(TestOperatorRegistration):
         )
 
     @pytest.mark.usefixtures("selected_outputs")
-    def test_compiled_backward(self, model: nn.Module, inputs: Inputs) -> None:
+    def test_compiled_backward(
+        self, model: nn.Module, inputs: Inputs, backend: str
+    ) -> None:
         r"""Check individual and joint VJPs for singular values 5 and 2.
 
         For a perturbation H, du₂ = (5H₂₁ + 2H₁₂)/21,
         dv₂ = (2H₂₁ + 5H₁₂)/21 and dv₃ = H₁₃/5.
         """
-        super().test_compiled_backward(model, inputs)
+        super().test_compiled_backward(model, inputs, backend)
         (A,), _ = inputs
         expected = torch.zeros_like(A)
         if "σ" in self.selected:

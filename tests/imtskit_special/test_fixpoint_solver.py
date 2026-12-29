@@ -17,7 +17,7 @@ from imtskit_special.fallbacks._export import _register
 from imtskit_special.fallbacks.fixpoint_solver import FixpointSolver, _solve_meta
 from tests.testing import DEVICES, TestSuite
 
-from .fixtures import Inputs, Operator, TestOperatorRegistration
+from .fixtures import SOLVER_BACKENDS, Inputs, Operator, TestOperatorRegistration
 
 
 class Mode(StrEnum):
@@ -61,6 +61,10 @@ def make_input(*, device: str = "cpu") -> Tensor:
 
 
 class TestRegistration(TestOperatorRegistration):
+    @pytest.fixture
+    def backend(self, device: str) -> str:
+        return SOLVER_BACKENDS[device]
+
     @pytest.fixture(params=["function", "method"])
     def op(self, request: pytest.FixtureRequest, device: str) -> Operator:
         match request.param:
@@ -106,12 +110,14 @@ class TestRegistration(TestOperatorRegistration):
         )
         torch.library.opcheck(solve, op_inputs)
 
-    def test_compiled_backward(self, model: nn.Module, inputs: Inputs) -> None:
+    def test_compiled_backward(
+        self, model: nn.Module, inputs: Inputs, backend: str
+    ) -> None:
         r"""Like the base test, but the last combination fails due to a PyTorch bug."""
         expected = self._backward(model, inputs)
-        compiled = torch.compile(model, fullgraph=True)
+        compiled = torch.compile(model, backend=backend, fullgraph=True)
         torch.testing.assert_close(self._backward(compiled, inputs), expected)
-        with enable_compiled_autograd(torch.compile(fullgraph=True)):
+        with enable_compiled_autograd(torch.compile(backend=backend, fullgraph=True)):
             torch.testing.assert_close(self._backward(model, inputs), expected)
             # Compiled autograd cannot trace a `torch.while_loop` in the backward graph of
             # a compiled model, since PyTorch generates the code of its body lazily.
@@ -139,6 +145,11 @@ class TestFixpointSolver(TestSuite):
     # Trace `loss.backward()`, so that forward and backward compile into one graph.
     DYNAMO_OPTIONS = {"trace_autograd_ops": True, "compiled_autograd": False}
 
+    @pytest.fixture(autouse=True)
+    def reset_compiler(self) -> None:
+        r"""Avoid the recompile limit, since the tests compile the same functions."""
+        torch.compiler.reset()
+
     def assert_exact(
         self, flow: Any, x: Tensor, z: Tensor, /, *, scale: float = 1.0
     ) -> None:
@@ -159,7 +170,8 @@ class TestFixpointSolver(TestSuite):
     @pytest.mark.parametrize("mode", list(Mode), ids=str)
     def test_closed_form(self, mode: Mode, device: str) -> None:
         flow = make_flow(device=device)
-        z = make_input(device=device)
+        z0 = make_input(device=device)
+        backend = SOLVER_BACKENDS[device]
 
         def forward_backward(z: Tensor) -> Tensor:
             x = flow(z)
@@ -168,14 +180,16 @@ class TestFixpointSolver(TestSuite):
 
         match mode:
             case Mode.EAGER:
-                x = forward_backward(z)
+                y = forward_backward(z0)
             case Mode.COMPILE_FORWARD:
-                x = torch.compile(flow, fullgraph=True)(z)
-                x.square().sum().backward()
+                y = torch.compile(flow, backend=backend, fullgraph=True)(z0)
+                y.square().sum().backward()
             case Mode.COMPILE_BACKWARD:
                 with torch._dynamo.config.patch(self.DYNAMO_OPTIONS):
-                    x = torch.compile(forward_backward, fullgraph=True)(z)
-        self.assert_exact(flow, x, z)
+                    y = torch.compile(
+                        forward_backward, backend=backend, fullgraph=True
+                    )(z0)
+        self.assert_exact(flow, y, z0)
 
     @pytest.mark.parametrize("eager", [True, False], ids=["eager", "compiled"])
     def test_gradcheck(self, eager: bool) -> None:
@@ -195,12 +209,13 @@ class TestFixpointSolver(TestSuite):
     def test_nonlinear(self) -> None:
         r"""Check the solution of $x = \cos(x) + z$ and $∂x/∂z = 1/(1 + \sin(x))$."""
         solver = FixpointSolver(lambda x, z: x.cos() + z, atol=1e-12, rtol=0.0)
-        z = torch.zeros(1, dtype=torch.float64, requires_grad=True)
-        x = solver(torch.zeros_like(z), z)
-        x.sum().backward()
-        assert z.grad is not None
-        self.assert_close(x.detach(), 0.7390851332151607, atol=1e-10, rtol=0.0)
-        self.assert_close(z.grad, 1 / (1 + x.detach().sin()), atol=1e-10, rtol=0.0)
+        z0 = torch.zeros(1, dtype=torch.float64, requires_grad=True)
+        x_star = solver(torch.zeros_like(z0), z0)
+        x_star.sum().backward()
+        x_star = x_star.detach()
+        assert z0.grad is not None
+        self.assert_close(x_star, 0.7390851332151607, atol=1e-10, rtol=0.0)
+        self.assert_close(z0.grad, 1 / (1 + x_star.sin()), atol=1e-10, rtol=0.0)
 
     @pytest.mark.parametrize("name", ["weight", "bias", "scale", "solution"])
     def test_in_place_change_raises(self, name: str) -> None:
@@ -213,17 +228,50 @@ class TestFixpointSolver(TestSuite):
         with pytest.raises(RuntimeError, match="inplace operation"):
             loss.backward()
 
-    @pytest.mark.parametrize("dynamic", [None, True], ids=["auto", "dynamic"])
-    def test_dynamic_batch_size(self, dynamic: bool | None) -> None:
+    @pytest.mark.parametrize("device", DEVICES)
+    @pytest.mark.parametrize(
+        "dynamic", [None, True, False], ids=["auto", "dynamic", "static"]
+    )
+    def test_batch_sizes(self, dynamic: bool | None, device: str) -> None:
         r"""Check that a compiled solver supports different batch sizes."""
-        flow = make_flow()
-        compiled = torch.compile(flow, fullgraph=True, dynamic=dynamic)
-        for batch_size in (5, 7, 2):
-            z = torch.ones(batch_size, 3, dtype=torch.float64, requires_grad=True)
+        flow = make_flow(device=device)
+        compiled = torch.compile(
+            flow, backend=SOLVER_BACKENDS[device], fullgraph=True, dynamic=dynamic
+        )
+        with xfail(
+            device == "cuda" and dynamic is not False,
+            raises=RuntimeError,
+            match="must match the size",
+            reason="The `cudagraphs` backend does not support dynamic shapes.",
+        ):
+            # Note: CUDA graphs are recorded in the second call and replayed in the third.
+            for batch_size in (5, 7, 2) * 3:
+                z = flow.bias.new_ones(batch_size, 3, requires_grad=True)
+                flow.zero_grad()
+                x = compiled(z)
+                x.square().sum().backward()
+                self.assert_exact(flow, x, z)
+
+    @pytest.mark.skipif("cuda" not in DEVICES, reason="Requires CUDA.")
+    def test_no_synchronization(self) -> None:
+        r"""Check that `cudagraphs` runs both solves without waiting for the GPU."""
+        flow = make_flow(device="cuda")
+        z = make_input(device="cuda")
+        compiled = torch.compile(flow, backend="cudagraphs", fullgraph=True)
+
+        def step() -> Tensor:
             flow.zero_grad()
-            x = compiled(z)
-            x.square().sum().backward()
-            self.assert_exact(flow, x, z)
+            z.grad = None
+            return compiled(z).square().sum().backward()
+
+        for _ in range(3):  # Recording the graphs synchronizes.
+            step()
+        torch.cuda.set_sync_debug_mode("error")
+        try:
+            x = step()
+        finally:
+            torch.cuda.set_sync_debug_mode("default")
+        self.assert_exact(flow, x, z)
 
     def test_x0_receives_no_gradient(self) -> None:
         flow = make_flow()
@@ -233,57 +281,64 @@ class TestFixpointSolver(TestSuite):
 
     def test_no_grad_dependencies(self) -> None:
         solver = FixpointSolver(lambda x: torch.full_like(x, 0.25))
-        x = solver(torch.zeros(3))
-        self.assert_close(x, 0.25, atol=0.0, rtol=0.0)
-        assert not x.requires_grad
+        x_star = solver(torch.zeros(3))
+        self.assert_close(x_star, 0.25, atol=0.0, rtol=0.0)
+        assert not x_star.requires_grad
 
-    def test_solvers_share_compiled_function(self) -> None:
+    @pytest.mark.parametrize("device", DEVICES)
+    def test_solvers_share_compiled_function(self, device: str) -> None:
         r"""Check that a compiled function does not mix up different solvers."""
 
-        @torch.compile(fullgraph=True)
-        def solve(solver: FixpointSolver, z: Tensor) -> Tensor:
-            return solver(torch.zeros_like(z), z)
+        @torch.compile(backend=SOLVER_BACKENDS[device], fullgraph=True)
+        def solve(solver: FixpointSolver, x: Tensor) -> Tensor:
+            return solver(torch.zeros_like(x), x)
 
         for scale in (1.0, 0.5, 0.25):
-            flow = make_flow()
+            flow = make_flow(device=device)
             flow.scale.fill_(scale)
-            z = make_input()
-            x = solve(flow.solver, z)
-            x.square().sum().backward()
-            self.assert_exact(flow, x, z, scale=scale)
+            x0 = make_input(device=device)
+            x_star = solve(flow.solver, x0)
+            x_star.square().sum().backward()
+            self.assert_exact(flow, x_star, x0, scale=scale)
 
     @pytest.mark.parametrize("closure", [False, True], ids=["argument", "closure"])
     def test_compiled_module_op(self, closure: bool) -> None:
         r"""Check the parameter gradients if `op` is a module instead of a method."""
 
         class Step(nn.Module):
-            def __init__(self, flow: AffineFlow, /) -> None:
+            def __init__(self, fn: AffineFlow, /) -> None:
                 super().__init__()
-                self.flow = flow
+                self.flow = fn
 
             def forward(self, x: Tensor, z: Tensor, /) -> Tensor:
                 return self.flow.step(x, z)
 
         flow = make_flow()
         solver = FixpointSolver(Step(flow), maxiter=512, atol=1e-12, rtol=0.0)
-        z = make_input()
-        x = (
-            torch.compile(lambda z: solver(torch.zeros_like(z), z), fullgraph=True)(z)
+        z0 = make_input()
+        x_star = (
+            torch.compile(lambda z: solver(torch.zeros_like(z), z), fullgraph=True)(z0)
             if closure
-            else torch.compile(solver.__call__, fullgraph=True)(torch.zeros_like(z), z)
+            else torch.compile(solver.__call__, fullgraph=True)(
+                torch.zeros_like(z0), z0
+            )
         )
-        x.square().sum().backward()
-        self.assert_exact(flow, x, z)
+        x_star.square().sum().backward()
+        self.assert_exact(flow, x_star, z0)
 
-    def test_buffer_and_parameter_updates(self) -> None:
+    @pytest.mark.parametrize("device", DEVICES)
+    def test_buffer_and_parameter_updates(self, device: str) -> None:
         r"""Check that compiled code uses the current state of the module."""
-        flow = make_flow()
-        compiled = torch.compile(flow, fullgraph=True)
-        compiled(make_input())
+        flow = make_flow(device=device)
+        compiled = torch.compile(flow, backend=SOLVER_BACKENDS[device], fullgraph=True)
+        for _ in range(3):  # CUDA graphs are recorded in the second call.
+            x = compiled(make_input(device=device))
+            x.sum().backward()
+            flow.zero_grad()
         flow.scale.fill_(0.5)
         with torch.no_grad():
             flow.bias.mul_(3)
-        z = make_input()
+        z = make_input(device=device)
         x = compiled(z)
         x.square().sum().backward()
         self.assert_exact(flow, x, z, scale=0.5)
@@ -392,10 +447,10 @@ class TestFixpointSolver(TestSuite):
         r"""Check that a module keeps its tensors if a submodule is registered twice."""
 
         class Step(nn.Module):
-            def __init__(self, flow: AffineFlow, /) -> None:
+            def __init__(self, module: AffineFlow, /) -> None:
                 super().__init__()
-                self.flow = flow
-                self.again = nn.ModuleList([flow])
+                self.flow = module
+                self.again = nn.ModuleList([module])
 
             def forward(self, x: Tensor, z: Tensor, /) -> Tensor:
                 return self.flow.step(x, z)
@@ -404,11 +459,11 @@ class TestFixpointSolver(TestSuite):
         solver = FixpointSolver(Step(flow), maxiter=512, atol=1e-12, rtol=0.0)
         fn = torch.compile(solver.__call__, fullgraph=True) if compiled else solver
         state = dict(flow.named_parameters()) | dict(flow.named_buffers())
-        z = make_input()
-        x = fn(torch.zeros_like(z), z)
-        x.square().sum().backward()
+        z0 = make_input()
+        x_star = fn(torch.zeros_like(z0), z0)
+        x_star.square().sum().backward()
         assert all(getattr(flow, name) is t for name, t in state.items())
-        self.assert_exact(flow, x, z)
+        self.assert_exact(flow, x_star, z0)
 
     def test_captured_tensor_raises(self) -> None:
         c = torch.ones(2, requires_grad=True)
