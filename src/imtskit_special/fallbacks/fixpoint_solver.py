@@ -207,10 +207,9 @@ class FixpointSolver:
                 x_star, maxiter_t, atol_t, rtol_t, *inputs = ctx.saved_tensors
                 [grad] = outer
 
-                names = list(self.vjp.state_dict)
-                num_args = len(inputs) - len(names)
+                num_args = len(inputs) - len(self.vjp.state_dict)
                 args = inputs[:num_args]
-                params = dict(zip(names, inputs[num_args:], strict=True))
+                params = dict(zip(self.vjp.state_dict, inputs[num_args:], strict=True))
 
                 with torch.no_grad():
                     # Solve u = g + (∂f/∂x)ᵀu.
@@ -238,16 +237,16 @@ class FixpointSolver:
                     needs_grad = ctx.needs_input_grad[4:]
                     active = {i: t for i, t in enumerate(inputs) if needs_grad[i]}
 
-                    def partial(active: dict[int, Tensor], /) -> Tensor:
-                        full = [active.get(i, t) for i, t in enumerate(inputs)]
-                        args = full[:num_args]
-                        params = dict(zip(names, full[num_args:], strict=True))
+                    def partial(actives: dict[int, Tensor], /) -> Tensor:
+                        full = [actives.get(i, t) for i, t in enumerate(inputs)]
                         # Note: Call `op` through the module. Otherwise, Dynamo can miss
                         #   the replaced parameters, which yields zero gradients.
                         return torch.func.functional_call(
                             self.module,
-                            params,
-                            ((x_star, *args),),
+                            dict(
+                                zip(self.vjp.state_dict, full[num_args:], strict=True)
+                            ),
+                            ((x_star, *full[:num_args]),),
                             tie_weights=True,
                         )
 
