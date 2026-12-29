@@ -166,10 +166,11 @@ class FixpointSolver:
         self.atol = atol
         self.rtol = rtol
         self.module = _UnpackArgs(op)
-        self.vjp: _TracedLinearization = make_vjp(
-            self.module, event_ndim=self.event_ndim
-        )
-        del maxiter, atol, rtol, op
+        vjp = make_vjp(self.module, event_ndim=self.event_ndim)
+        assert isinstance(vjp, _TracedLinearization)
+        self.vjp = vjp
+
+        del maxiter, atol, rtol, op, vjp
 
         class Solve(torch.autograd.Function):
             r"""Maps `(x0, maxiter, atol, rtol, *args, *params)` to the fixed point."""
@@ -235,13 +236,10 @@ class FixpointSolver:
 
                     # Compute (∂f/∂z)ᵀu and (∂f/∂θ)ᵀu for all inputs that require gradients.
                     needs_grad = ctx.needs_input_grad[4:]
+                    active = {i: t for i, t in enumerate(inputs) if needs_grad[i]}
 
-                    def partial(*active: Tensor) -> Tensor:
-                        it = iter(active)
-                        full = [
-                            next(it) if needed else t
-                            for t, needed in zip(inputs, needs_grad, strict=True)
-                        ]
+                    def partial(active: dict[int, Tensor], /) -> Tensor:
+                        full = [active.get(i, t) for i, t in enumerate(inputs)]
                         args = full[:num_args]
                         params = dict(zip(names, full[num_args:], strict=True))
                         # Note: Call `op` through the module. Otherwise, Dynamo can miss
@@ -253,18 +251,13 @@ class FixpointSolver:
                             tie_weights=True,
                         )
 
-                    active = (
-                        t
-                        for t, needed in zip(inputs, needs_grad, strict=True)
-                        if needed
-                    )
-
-                    _, vjp_fn, *_ = torch.func.vjp(partial, *active)
-                    grads = iter(vjp_fn(u_star))
+                    # Note: Do not reuse the name `vjp_fn`, the lambda above captures it.
+                    _, pullback, *_ = torch.func.vjp(partial, active)
+                    [grads] = pullback(u_star)
 
                 return (
                     *(None, None, None, None),
-                    *(next(grads) if needed else None for needed in needs_grad),
+                    *(grads.get(i) for i in range(len(inputs))),
                 )
 
         self._solve = Solve.apply
