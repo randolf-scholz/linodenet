@@ -2,9 +2,10 @@ import datetime as dt
 import itertools
 import math
 from collections import defaultdict
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
-from functools import cached_property
+from functools import cached_property, partial
+from typing import Any
 
 import matplotlib as mpl
 import matplotlib.pyplot as plt
@@ -16,10 +17,22 @@ from torch.linalg import matrix_norm
 from imtskit_special.trace_estimation import (
     ExactTrace,
     HutchinsonEstimator,
+    HutchPP_Estimator,
     LogAbsDetEstimators as L,
     LogabsdetSeriesEstimator,
+    OrthSampler,
+    SphereSampler,
+    TraceEstimator,
     TraceEstimators,
+    XTraceEstimator,
     exact_logabsdet,
+    exact_powers,
+    exact_trace,
+    hutchinson_estimator,
+    hutchpp_estimator,
+    xtrace_estimator,
+    xtrace_estimator_matlab,
+    xtrace_naive_estimator,
 )
 from tests.testing import (
     DEVICES,
@@ -56,6 +69,104 @@ def test_hutchinson_forward_matches_complex_trace(mode: str) -> None:
     torch.testing.assert_close(estimate, diagonal.sum().expand(x.shape[:-1]))
 
 
+def _basis(
+    shape: tuple[int, ...], num: int, *, dtype: torch.dtype, device: str | torch.device
+) -> Tensor:
+    r"""Sample the standard basis, for which every estimator below is exact."""
+    n = shape[-1]
+    return torch.eye(n, num, dtype=dtype, device=device).expand(*shape, num)
+
+
+@pytest.mark.parametrize("mode", ["forward", "reverse"])
+@pytest.mark.parametrize(
+    ("estimator", "kwargs"),
+    [
+        (exact_trace, {}),
+        (hutchinson_estimator, {"num_matvecs": 3, "sampler": OrthSampler()}),
+        (hutchpp_estimator, {"num_matvecs": 9, "sampler": OrthSampler()}),
+        (xtrace_estimator, {"num_matvecs": 6, "sampler": _basis}),
+        (xtrace_naive_estimator, {"num_matvecs": 6, "sampler": _basis}),
+        (
+            xtrace_estimator_matlab,
+            {"num_matvecs": 6, "sampler": _basis, "renormalize": True},
+        ),
+    ],
+)
+def test_estimators_match_complex_trace(
+    estimator: Callable[..., Tensor], kwargs: dict[str, Any], mode: str
+) -> None:
+    r"""The reverse mode must not return the conjugate of the trace."""
+    diagonal = torch.tensor([1 + 2j, -0.5j, 2 + 0j], dtype=torch.complex128)
+    x = torch.zeros(2, 4, 3, dtype=diagonal.dtype)
+
+    estimate = estimator(lambda z: diagonal * z, x, mode=mode, **kwargs)
+
+    torch.testing.assert_close(estimate, diagonal.sum().expand(x.shape[:-1]))
+
+
+@pytest.mark.parametrize(
+    "powers",
+    [
+        pytest.param(partial(exact_powers, mode="forward"), id="exact-forward"),
+        pytest.param(partial(exact_powers, mode="reverse"), id="exact-reverse"),
+        *(
+            pytest.param(estimator.powers, id=f"{type(estimator).__name__}-{mode}")
+            for mode in ("forward", "reverse", "symmetric")
+            for estimator in (
+                HutchinsonEstimator(3, mode=mode, sampler="orth"),
+                HutchPP_Estimator(9, mode=mode, sampler="orth"),
+            )
+        ),
+    ],
+)
+def test_powers_match_complex_traces(powers: Callable[..., Iterator[Tensor]]) -> None:
+    matrix = torch.randn(3, 3, dtype=torch.complex128)
+    x = torch.zeros(3, dtype=matrix.dtype)
+
+    actual = torch.stack(list(powers(lambda z: matrix @ z, x, 4)))
+
+    expected = [torch.linalg.matrix_power(matrix, k).trace() for k in range(1, 5)]
+    torch.testing.assert_close(actual, torch.stack(expected))
+
+
+@pytest.mark.parametrize("renormalize", [False, True])
+@pytest.mark.parametrize("mode", ["forward", "reverse"])
+@pytest.mark.parametrize("variant", [xtrace_naive_estimator, xtrace_estimator_matlab])
+def test_xtrace_variants_agree(
+    variant: Callable[..., Tensor], mode: str, renormalize: bool
+) -> None:
+    r"""All variants agree for the same probes, with fewer probes than dimensions."""
+    matrix = torch.randn(8, 8, dtype=torch.float64)
+    x = torch.zeros(8, dtype=matrix.dtype)
+    probes = SphereSampler()((8,), 3, dtype=x.dtype, device=x.device)
+    kwargs: dict[str, Any] = {
+        "sampler": lambda *_, **__: probes,
+        "mode": mode,
+        "renormalize": renormalize,
+    }
+
+    actual = variant(lambda z: matrix @ z, x, 6, **kwargs)
+
+    expected = xtrace_estimator(lambda z: matrix @ z, x, 6, **kwargs)
+    torch.testing.assert_close(actual, expected)
+
+
+@pytest.mark.parametrize(
+    ("estimator", "mode"),
+    [
+        (HutchinsonEstimator, "sideways"),
+        (HutchPP_Estimator, "sideways"),
+        (XTraceEstimator, "sideways"),
+        (XTraceEstimator, "symmetric"),
+    ],
+)
+def test_estimators_reject_unsupported_modes(
+    estimator: Callable[..., TraceEstimator], mode: str
+) -> None:
+    with pytest.raises(ValueError, match=mode):
+        estimator(6, mode=mode)
+
+
 @pytest.mark.parametrize("mode", ["forward", "reverse", "symmetric"])
 def test_hutchinson_forward_matches_powers_without_grad(mode: str) -> None:
     r"""Regions without gradients contribute zero to single traces and to powers."""
@@ -81,9 +192,10 @@ def test_exact_logabsdet_forward_shares_primal_randomness() -> None:
     torch.testing.assert_close(logabsdet, y.log1p().sum())
 
 
-def test_hutchinson_logabsdet_series_compiles_fullgraph() -> None:
+@pytest.mark.parametrize("mode", ["forward", "reverse", "symmetric"])
+def test_hutchinson_logabsdet_series_compiles_fullgraph(mode: str) -> None:
     estimator = L.new(
-        "hutchinson", num_matvecs=2, num_terms=3, sampler="sign", mode="forward"
+        "hutchinson", num_matvecs=2, num_terms=3, sampler="sign", mode=mode
     )
     compiled = torch.compile(estimator, backend="eager", fullgraph=True)
     x = torch.ones(3)

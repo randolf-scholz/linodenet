@@ -6,6 +6,7 @@ __all__ = [
     "AbstractTraceEstimator",
     "AbstractLogAbsDetEstimator",
     # Enums
+    "Modes",
     "Samplers",
     "TraceEstimators",
     "LogAbsDetEstimators",
@@ -37,8 +38,9 @@ __all__ = [
 import logging
 import math
 from abc import abstractmethod
-from collections.abc import Callable as Fn, Iterator
+from collections.abc import Callable as Fn, Iterator, Mapping
 from enum import StrEnum
+from itertools import cycle, islice
 from typing import Any, Final, Protocol, overload
 
 import torch
@@ -53,6 +55,19 @@ logging.basicConfig(level=logging.WARNING)
 __logger__ = logging.getLogger(__package__)
 
 
+class AbstractSampler(Protocol):
+    r"""Abstract probe vector sampler for stochastic trace estimators."""
+
+    def __call__(
+        self,
+        shape: tuple[int, ...],
+        num: int,
+        *,
+        dtype: torch.dtype,
+        device: str | torch.device,
+    ) -> Tensor: ...
+
+
 class Samplers(StrEnum):
     r"""Enum of the provided probe vector samplers for stochastic trace estimators."""
 
@@ -64,8 +79,9 @@ class Samplers(StrEnum):
     @classmethod
     def new(cls, sampler: str | AbstractSampler, /) -> AbstractSampler:
         r"""Construct a built-in sampler or forward a custom sampler as-is."""
-        if callable(sampler):
-            assert not isinstance(sampler, str)
+        if not isinstance(sampler, str):
+            if not callable(sampler):
+                raise TypeError(f"Expected a callable sampler, got {sampler!r}")
             return sampler
 
         match Samplers(sampler):
@@ -79,6 +95,68 @@ class Samplers(StrEnum):
                 return OrthSampler()
             case _:
                 raise ValueError
+
+
+class Modes(StrEnum):
+    r"""Enum of the Jacobian actions that an estimator uses, for $A = 𝐃f(x)$.
+
+    Attributes:
+        FORWARD: Apply $V ↦ AV$.
+        REVERSE: Apply $V ↦ AᴴV$.
+        SYMMETRIC: Alternate between the forward and the reverse mode. This limits the
+            growth of the sensitivities, which is exponential in the number of
+            consecutive actions of the same kind.
+    """
+
+    FORWARD = "forward"
+    REVERSE = "reverse"
+    SYMMETRIC = "symmetric"
+
+    @property
+    def steps(self) -> tuple[Modes, ...]:
+        r"""The modes to cycle through when applying the Jacobian repeatedly."""
+        return (Modes.FORWARD, Modes.REVERSE) if self is Modes.SYMMETRIC else (self,)
+
+
+def _make_column_batched_op(
+    op: Fn[[Tensor], Tensor], x: Tensor, /, *, mode: str
+) -> tuple[Tensor, Fn[[Tensor], Tensor]]:
+    r"""Adapt a leading-direction Jacobian action to probe matrices.
+
+    The action can be applied repeatedly without reevaluating `op`. The forward mode
+    transposes the reverse mode, so `op` must be twice differentiable, and operations
+    inside `torch.no_grad()` contribute zero in both modes.
+
+    For complex operators, the reverse mode applies $Aᴴ$, whose trace is the complex
+    conjugate of $\tr(A)$.
+    """
+    y, apply = make_batched_op(op, x, mode=mode)
+
+    def apply_columns(probes: Tensor, /) -> Tensor:
+        return apply(probes.movedim(-1, 0)).movedim(0, -1)
+
+    return y, apply_columns
+
+
+def _iterate_powers(
+    actions: Mapping[Modes, Fn[[Tensor], Tensor]],
+    probes: Tensor,
+    max_power: int,
+) -> Iterator[tuple[Tensor, Tensor]]:
+    r"""Yield $(L, R)$ with $LᴴR = VᴴAᵏV$ for the probes $V$ and $k$ up to `max_power`.
+
+    Each step cycles to the next action and applies it to one side.
+    """
+    left = right = probes
+    for mode, apply in islice(cycle(actions.items()), max_power):
+        match mode:
+            case Modes.FORWARD:
+                right = apply(right)  # R ← AR
+            case Modes.REVERSE:
+                left = apply(left)  # L ← AᴴL
+            case _:
+                raise ValueError(f"Expected a single action, got {mode!r}")
+        yield left, right
 
 
 class TraceEstimators(StrEnum):
@@ -142,7 +220,7 @@ class LogAbsDetEstimators(StrEnum):
         num_matvecs: int,
         num_terms: int,
         sampler: str | AbstractSampler = "sphere",
-        mode: str = "reverse",
+        mode: str = Modes.REVERSE,
     ) -> ExactLogabsdet | LogabsdetSeriesEstimator:
         match e := LogAbsDetEstimators(estimator):
             case LogAbsDetEstimators.EXACT:
@@ -156,19 +234,6 @@ class LogAbsDetEstimators(StrEnum):
                     sampler=sampler,
                     mode=mode,
                 )
-
-
-class AbstractSampler(Protocol):
-    r"""Abstract probe vector sampler for stochastic trace estimators."""
-
-    def __call__(
-        self,
-        shape: tuple[int, ...],
-        num: int,
-        *,
-        dtype: torch.dtype,
-        device: str | torch.device,
-    ) -> Tensor: ...
 
 
 class AbstractTraceEstimator(Protocol):
@@ -267,26 +332,9 @@ class OrthSampler(nn.Module):
         return math.sqrt(n) * q
 
 
-def _make_column_batched_op(
-    op: Fn[[Tensor], Tensor], x: Tensor, /, *, mode: str
-) -> tuple[Tensor, Fn[[Tensor], Tensor]]:
-    r"""Adapt a leading-direction Jacobian action to probe matrices.
-
-    The action can be applied repeatedly without reevaluating `op`. The forward mode
-    transposes the reverse mode, so `op` must be twice differentiable, and operations
-    inside `torch.no_grad()` contribute zero in both modes.
-    """
-    y, apply = make_batched_op(op, x, mode=mode)
-
-    def apply_columns(probes: Tensor, /) -> Tensor:
-        return apply(probes.movedim(-1, 0)).movedim(0, -1)
-
-    return y, apply_columns
-
-
 @signature("[{(..., d) -> (..., d)}, (..., d)] -> (...)")
 def exact_trace(
-    op: Fn[[Tensor], Tensor], x: Tensor, /, *, mode: str = "reverse"
+    op: Fn[[Tensor], Tensor], x: Tensor, /, *, mode: str = Modes.REVERSE
 ) -> Tensor:
     r"""Estimate $\tr(𝐃f(x))$ by explicitly materializing the Jacobian.
 
@@ -301,19 +349,19 @@ def exact_trace(
     dim = x.shape[-1]
     eye = torch.eye(dim, device=x.device, dtype=x.dtype).expand(*x.shape, dim)
     _, apply = _make_column_batched_op(op, x, mode=mode)
-    matrix = apply(eye)
-    return torch.einsum("...ii -> ...", matrix)
+    trace = torch.einsum("...ii -> ...", apply(eye))
+    return trace.conj() if mode == Modes.REVERSE else trace
 
 
 @signature("[{(..., d) -> (..., d)}, (..., d)] -> (...)")
 def exact_powers(
-    op: Fn[[Tensor], Tensor], x: Tensor, /, max_power: int, *, mode: str = "reverse"
+    op: Fn[[Tensor], Tensor], x: Tensor, /, max_power: int, *, mode: str = Modes.REVERSE
 ) -> Iterator[Tensor]:
     r"""Yield $\tr(𝐃f(x)ᵏ)$ for powers from one through `max_power`."""
     dim = x.shape[-1]
     eye = torch.eye(dim, device=x.device, dtype=x.dtype).expand(*x.shape, dim)
     _, apply = _make_column_batched_op(op, x, mode=mode)
-    matrix = apply(eye)
+    matrix = apply(eye).mH if mode == Modes.REVERSE else apply(eye)
     eigenvalues = torch.linalg.eigvals(matrix)
     for power in range(1, max_power + 1):
         trace_power = eigenvalues.pow(power).sum(dim=-1)
@@ -322,7 +370,7 @@ def exact_powers(
 
 @signature("[{(..., d) -> (..., d)}, (..., d)] -> (...)")
 def exact_logabsdet(
-    op: Fn[[Tensor], Tensor], x: Tensor, /, *, mode: str = "reverse"
+    op: Fn[[Tensor], Tensor], x: Tensor, /, *, mode: str = Modes.REVERSE
 ) -> tuple[Tensor, Tensor]:
     r"""Compute $\log|\det(𝕀 + 𝐃f(x))|$ by materializing the Jacobian matrix.
 
@@ -403,7 +451,7 @@ def hutchinson_estimator(
     num_matvecs: int,
     *,
     sampler: AbstractSampler,
-    mode: str = "reverse",
+    mode: str = Modes.REVERSE,
 ) -> Tensor:
     r"""Estimate $\tr(𝐃f(x))$ with Hutchinson's estimator.
 
@@ -417,18 +465,13 @@ def hutchinson_estimator(
         num_matvecs: Number of matrix-vector products,
             equal to the number of probe vectors. Must be at least one.
         sampler: Callable that produces probe vectors.
-        mode: Whether to apply forward or reverse Jacobian actions.
+        mode: Whether to apply forward, reverse or alternating Jacobian actions.
 
     Returns:
         A Hutchinson estimate of $\tr(𝐃f(x))$.
     """
-    if num_matvecs < 1:
-        raise ValueError("num_samples must be at least 1")
-
-    probes = sampler(x.shape, num_matvecs, dtype=x.dtype, device=x.device)
-    _, apply = _make_column_batched_op(op, x, mode=mode)
-    estimate = vecdot(probes, apply(probes), dim=-2).mean(dim=-1)
-    return estimate
+    estimator = HutchinsonEstimator(num_matvecs, sampler=sampler, mode=mode)
+    return estimator(op, x)
 
 
 @signature("[{(..., d) -> (..., d)}, (..., d)] -> (...)")
@@ -439,7 +482,7 @@ def hutchpp_estimator(
     num_matvecs: int,
     *,
     sampler: AbstractSampler,
-    mode: str = "reverse",
+    mode: str = Modes.REVERSE,
 ) -> Tensor:
     r"""Estimate $\tr(𝐃f(x))$ with Hutch++.
 
@@ -450,29 +493,13 @@ def hutchpp_estimator(
         x: Evaluation point. Its shape, dtype, and device define the domain.
         num_matvecs: Total matrix-vector product budget.
         sampler: Callable that produces probe vectors.
-        mode: Whether to apply forward or reverse Jacobian actions.
+        mode: Whether to apply forward, reverse or alternating Jacobian actions.
 
     Returns:
         A Hutch++ estimate of $\tr(𝐃f(x))$.
     """
-    if num_matvecs < 3:
-        raise ValueError("num_matvecs must be at least 3")
-
-    num_samples = num_matvecs // 3
-    samples = sampler(x.shape, num_samples, device=x.device, dtype=x.dtype)
-    residual_samples = sampler(x.shape, num_samples, device=x.device, dtype=x.dtype)
-
-    _, batched_op = _make_column_batched_op(op, x, mode=mode)
-    sketch = batched_op(samples)
-    q, _ = qr(sketch, mode="reduced")  # (...dr)
-
-    residual_samples = residual_samples - q @ (q.mH @ residual_samples)
-    low_rank_q = batched_op(q)
-    residual_action = batched_op(residual_samples)
-    low_rank = vecdot(q, low_rank_q, dim=-2).sum(dim=-1)
-    residual = vecdot(residual_samples, residual_action, dim=-2).mean(dim=-1)
-    estimate = low_rank + residual
-    return estimate.real if not estimate.is_complex() else estimate
+    estimator = HutchPP_Estimator(num_matvecs, sampler=sampler, mode=mode)
+    return estimator(op, x)
 
 
 @signature("[{(..., d) -> (..., d)}, (..., d)] -> (...)")
@@ -483,7 +510,7 @@ def xtrace_naive_estimator(
     num_matvecs: int,
     *,
     sampler: AbstractSampler,
-    mode: str = "reverse",
+    mode: str = Modes.REVERSE,
     renormalize: bool = True,
 ) -> Tensor:
     r"""Naive XTrace estimate of $\tr(𝐃f(x))$ for debugging."""
@@ -511,9 +538,9 @@ def xtrace_naive_estimator(
     μ = torch.cat(mus, dim=-1)
     μ_norm_sq = vecdot(μ, μ, dim=-2)
     scale = 1.0 - renormalize * (1.0 - (N - k + 1) / μ_norm_sq)
-    μ = μ * scale.unsqueeze(-2)
-    residual = vecdot(μ, batched_op(μ), dim=-2).mean(dim=-1)
-    return tr / k + residual
+    residual = (scale * vecdot(μ, batched_op(μ), dim=-2)).mean(dim=-1)
+    estimate = tr / k + residual
+    return estimate.conj() if mode == Modes.REVERSE else estimate
 
 
 @signature("[{(..., d) -> (..., d)}, (..., d)] -> (...)")
@@ -524,7 +551,7 @@ def xtrace_estimator(
     num_matvecs: int,
     *,
     sampler: AbstractSampler,
-    mode: str = "reverse",
+    mode: str = Modes.REVERSE,
     renormalize: bool = True,
 ) -> Tensor:
     r"""Estimate $\tr(𝐃f(x))$ with the fast XTrace estimator.
@@ -582,7 +609,7 @@ def xtrace_estimator(
     trs = -shs + scale * (term1 + term2 + term3)
 
     estimate = H.diagonal(dim1=-2, dim2=-1).sum(dim=-1) + trs.mean(dim=-1)
-    return estimate
+    return estimate.conj() if mode == Modes.REVERSE else estimate
 
 
 @signature("[{(..., d) -> (..., d)}, (..., d), int] -> (...)")
@@ -593,7 +620,7 @@ def xtrace_estimator_matlab(
     num_matvecs: int,
     *,
     sampler: AbstractSampler,
-    mode: str = "reverse",
+    mode: str = Modes.REVERSE,
     renormalize: bool = False,
 ) -> Tensor:
     r"""Estimate the trace of a matrix using the original XTrace MATLAB algorithm.
@@ -610,11 +637,11 @@ def xtrace_estimator_matlab(
     # MATLAB: Om = sqrt(N) * cnormc(randn(N, m))
     # Here we reuse the provided probes as the m columns of Ω.
     # Omega: (..., d, m)
-    omega = d**0.5 * samples.mH / vector_norm(samples.mH, dim=-2, keepdim=True)
+    omega = d**0.5 * samples / vector_norm(samples, dim=-2, keepdim=True)
 
     # MATLAB: Y = A * Om
     # Y: (..., d, m)
-    y = batched_op(omega.mH).mH
+    y = batched_op(omega)
     # MATLAB: [Q, R] = qr(Y, 0)
     # Q: (..., d, m), R: (..., m, m)
     q, r = qr(y, mode="reduced")
@@ -640,7 +667,7 @@ def xtrace_estimator_matlab(
 
     # MATLAB: Z = A * Q
     # Z: (..., d, m)
-    z = batched_op(q.mH).mH
+    z = batched_op(q)
     # MATLAB: H = Q' * Z
     # H: (..., m, m)
     h = torch.einsum("...dm, ...dn -> ...mn", q.conj(), z)
@@ -681,7 +708,8 @@ def xtrace_estimator_matlab(
     )
 
     # MATLAB: t = mean(ests)
-    return ests.mean(dim=-1)
+    estimate = ests.mean(dim=-1)
+    return estimate.conj() if mode == Modes.REVERSE else estimate
 
 
 class TraceEstimator(nn.Module):
@@ -791,11 +819,9 @@ class HutchinsonEstimator(TraceEstimator):
             products, or a symmetric alternating scheme.
     """
 
-    MODES: Final[frozenset[str]] = frozenset({"forward", "reverse", "symmetric"})
-
     num_matvecs: Final[int]
     num_samples: Final[int]
-    mode: Final[str]
+    mode: Final[Modes]
     sampler: Final[AbstractSampler]
 
     @overload
@@ -812,7 +838,7 @@ class HutchinsonEstimator(TraceEstimator):
         *,
         num_samples: int | None = None,
         sampler: str | AbstractSampler = Samplers.SPHERE,
-        mode: str = "reverse",
+        mode: str = Modes.REVERSE,
     ) -> None:
         match num_samples, num_matvecs:
             case None, None:
@@ -825,13 +851,13 @@ class HutchinsonEstimator(TraceEstimator):
                 num_samples = n
             case _:
                 raise ValueError("Expected one of num_samples or num_matvecs")
-        if mode not in self.MODES:
-            raise ValueError(f"mode must be one of {self.MODES}, got {mode!r}")
+        if num_matvecs < 1:
+            raise ValueError("num_matvecs must be at least 1")
 
         super().__init__()
         self.num_matvecs = num_matvecs
         self.num_samples = num_samples
-        self.mode = mode
+        self.mode = Modes(mode)
         self.sampler = Samplers.new(sampler)
 
     @signature("[{(..., d) -> (..., d)}, (..., d)] -> (...)")
@@ -842,24 +868,7 @@ class HutchinsonEstimator(TraceEstimator):
             op: Function $f$ whose Jacobian trace should be estimated at $x$.
             x: Evaluation point. Its shape, dtype, and device define the domain.
         """
-        probes = self.sampler(x.shape, self.num_samples, dtype=x.dtype, device=x.device)
-
-        match self.mode:
-            case "forward" | "symmetric":
-                # The symmetric scheme starts with a forward Jacobian action.
-                _, apply = _make_column_batched_op(op, x, mode="forward")
-                estimates = vecdot(probes, apply(probes), dim=-2)
-
-            case "reverse":
-                _, apply = _make_column_batched_op(op, x, mode="reverse")
-                actions = apply(probes)
-                # vecdot conjugates its first argument.
-                estimates = vecdot(actions, probes, dim=-2)
-
-            case _:
-                raise ValueError(f"invalid mode {self.mode!r}")
-
-        return estimates.mean(dim=-1)
+        return next(self.powers(op, x, 1))
 
     @signature("[{(..., d) -> (..., d)}, (..., d)] -> (...)")
     def powers(
@@ -872,51 +881,18 @@ class HutchinsonEstimator(TraceEstimator):
             x: Evaluation point. Its shape, dtype, and device define the domain.
             max_power: Largest Jacobian power to estimate.
         """
-        right_samples = self.sampler(
+        actions = {
+            mode: _make_column_batched_op(op, x, mode=mode)[1]
+            for mode in self.mode.steps[:max_power]
+        }
+        probes = self.sampler(
             x.shape,
             self.num_samples,
-            device=x.device,
             dtype=x.dtype,
+            device=x.device,
         )
-        left_samples = right_samples.clone()
-
-        match self.mode:
-            case "forward":
-                # use x ↦ Ax only
-                _, batched_jvp_fn = _make_column_batched_op(op, x, mode="forward")
-
-                for _ in range(max_power):
-                    right_samples = batched_jvp_fn(right_samples)
-                    yield vecdot(left_samples, right_samples, dim=-2).mean(dim=-1)
-
-            case "reverse":
-                # use x ↦ Aᵀx only
-                _, batched_vjp_fn = _make_column_batched_op(op, x, mode="reverse")
-
-                for _ in range(max_power):
-                    left_samples = batched_vjp_fn(left_samples)
-                    yield vecdot(left_samples, right_samples, dim=-2).mean(dim=-1)
-
-            case "symmetric":
-                # alternate between Ax and Aᵀx, which is good for forward sensitivity.
-                # as it grows exponentially in the number of matvecs.
-                _, batched_jvp_fn = _make_column_batched_op(op, x, mode="forward")
-                _, batched_vjp_fn = _make_column_batched_op(op, x, mode="reverse")
-
-                power = 0
-                while power < max_power:
-                    right_samples = batched_jvp_fn(right_samples)
-                    power += 1
-                    yield vecdot(left_samples, right_samples, dim=-2).mean(dim=-1)
-
-                    if power == max_power:
-                        break
-
-                    left_samples = batched_vjp_fn(left_samples)
-                    power += 1
-                    yield vecdot(left_samples, right_samples, dim=-2).mean(dim=-1)
-            case _:
-                raise ValueError(f"invalid mode {self.mode!r}")
+        for left, right in _iterate_powers(actions, probes, max_power):
+            yield vecdot(left, right, dim=-2).mean(dim=-1)
 
 
 class HutchPP_Estimator(TraceEstimator):
@@ -943,11 +919,9 @@ class HutchPP_Estimator(TraceEstimator):
           <https://doi.org/10.1137/1.9781611976496.16>
     """
 
-    MODES: Final[frozenset[str]] = frozenset({"forward", "reverse", "symmetric"})
-
     num_matvecs: Final[int]
     num_samples: Final[int]
-    mode: Final[str]
+    mode: Final[Modes]
     sampler: Final[AbstractSampler]
 
     @overload
@@ -964,7 +938,7 @@ class HutchPP_Estimator(TraceEstimator):
         *,
         num_samples: int | None = None,
         sampler: str | AbstractSampler = Samplers.SPHERE,
-        mode: str = "reverse",
+        mode: str = Modes.REVERSE,
     ) -> None:
         match num_samples, num_matvecs:
             case None, None:
@@ -979,13 +953,11 @@ class HutchPP_Estimator(TraceEstimator):
                 raise ValueError("Expected one of num_samples or num_matvecs")
         if num_matvecs < 3:
             raise ValueError("num_matvecs must be at least 3")
-        if mode not in self.MODES:
-            raise ValueError(f"mode must be one of {self.MODES}, got {mode!r}")
 
         super().__init__()
         self.num_matvecs = num_matvecs
         self.num_samples = num_samples
-        self.mode = mode
+        self.mode = Modes(mode)
         self.sampler = Samplers.new(sampler)
 
     @signature("[{(..., d) -> (..., d)}, (..., d)] -> (...)")
@@ -1009,102 +981,40 @@ class HutchPP_Estimator(TraceEstimator):
             x: Evaluation point. Its shape, dtype, and device define the domain.
             max_power: Largest Jacobian power to estimate.
         """
+        actions = {
+            mode: _make_column_batched_op(op, x, mode=mode)[1]
+            for mode in self.mode.steps
+        }
         samples = self.sampler(
-            x.shape,
-            self.num_samples,
-            device=x.device,
-            dtype=x.dtype,
+            x.shape, self.num_samples, dtype=x.dtype, device=x.device
         )
         residual_samples = self.sampler(
-            x.shape,
-            self.num_samples,
-            device=x.device,
-            dtype=x.dtype,
+            x.shape, self.num_samples, dtype=x.dtype, device=x.device
         )
 
         match self.mode:
-            case "forward":
-                _, batched_jvp_fn = _make_column_batched_op(op, x, mode="forward")
-                sketch = batched_jvp_fn(samples)
-                Q, _ = qr(sketch, mode="reduced")  # (...dr)
+            case Modes.SYMMETRIC:
+                # Sketch the ranges of both Aᴴ and A.
+                left, right = samples.tensor_split(2, dim=-1)
+                sketches = (
+                    actions[Modes.REVERSE](left),
+                    actions[Modes.FORWARD](right),
+                )
+                sketch = torch.cat(sketches, dim=-1)
+            case mode:
+                sketch = actions[mode](samples)
 
-                projected_samples = Q
-                projected_l = projected_samples.clone()
-                projected_r = projected_samples.clone()
-                residual_samples = residual_samples - Q @ (Q.mH @ residual_samples)
-                residual_l = residual_samples.clone()
-                residual_r = residual_samples.clone()
+        # Hutch++ uses a fixed projector P = QQᴴ and the exact split
+        #   tr(Aᵏ) = tr(QᴴAᵏQ) + tr((𝕀-P)Aᵏ(𝕀-P)).
+        Q, _ = qr(sketch, mode="reduced")  # (...dr)
+        residual_samples = residual_samples - Q @ (Q.mH @ residual_samples)
 
-                for _ in range(max_power):
-                    projected_r = batched_jvp_fn(projected_r)
-                    residual_r = batched_jvp_fn(residual_r)
-
-                    low_rank = vecdot(projected_l, projected_r, dim=-2).sum(dim=-1)
-                    residual = vecdot(residual_l, residual_r, dim=-2).mean(dim=-1)
-                    yield low_rank + residual
-
-            case "reverse":
-                _, batched_vjp_fn = _make_column_batched_op(op, x, mode="reverse")
-                sketch = batched_vjp_fn(samples)
-                Q, _ = qr(sketch, mode="reduced")  # (...dr)
-
-                projected_samples = Q
-                projected_l = projected_samples.clone()
-                projected_r = projected_samples.clone()
-                residual_samples = residual_samples - Q @ (Q.mH @ residual_samples)
-                residual_l = residual_samples.clone()
-                residual_r = residual_samples.clone()
-
-                for _ in range(max_power):
-                    projected_l = batched_vjp_fn(projected_l)
-                    residual_l = batched_vjp_fn(residual_l)
-
-                    low_rank = vecdot(projected_l, projected_r, dim=-2).sum(dim=-1)
-                    residual = vecdot(residual_l, residual_r, dim=-2).mean(dim=-1)
-                    yield low_rank + residual
-
-            case "symmetric":
-                _, batched_jvp_fn = _make_column_batched_op(op, x, mode="forward")
-                _, batched_vjp_fn = _make_column_batched_op(op, x, mode="reverse")
-
-                # Hutch++ uses a fixed projector P = QQᵀ and the exact split
-                #   tr(Aᵏ) = tr(Qᵀ Aᵏ Q) + tr((I-P) Aᵏ (I-P)).
-                left_sketch, right_sketch = torch.tensor_split(samples, 2, dim=-1)
-                left_sketch = batched_vjp_fn(left_sketch)
-                right_sketch = batched_jvp_fn(right_sketch)
-                sketch = torch.cat([left_sketch, right_sketch], dim=-1)
-                Q, _ = qr(sketch, mode="reduced")  # (...dr)
-
-                projected_samples = Q
-                projected_l = projected_samples.clone()
-                projected_r = projected_samples.clone()
-                residual_samples = residual_samples - Q @ (Q.mH @ residual_samples)
-                residual_l = residual_samples.clone()
-                residual_r = residual_samples.clone()
-
-                power = 0
-                while power < max_power:
-                    projected_r = batched_jvp_fn(projected_r)
-                    residual_r = batched_jvp_fn(residual_r)
-                    power += 1
-
-                    low_rank = vecdot(projected_l, projected_r, dim=-2).sum(dim=-1)
-                    residual = vecdot(residual_l, residual_r, dim=-2).mean(dim=-1)
-                    yield low_rank + residual
-
-                    if power == max_power:
-                        break
-
-                    projected_l = batched_vjp_fn(projected_l)
-                    residual_l = batched_vjp_fn(residual_l)
-                    power += 1
-
-                    low_rank = vecdot(projected_l, projected_r, dim=-2).sum(dim=-1)
-                    residual = vecdot(residual_l, residual_r, dim=-2).mean(dim=-1)
-                    yield low_rank + residual
-
-            case _:
-                raise ValueError(f"invalid mode {self.mode!r}")
+        # Apply the actions to both parts at once.
+        probes = torch.cat([Q, residual_samples], dim=-1)
+        for left, right in _iterate_powers(actions, probes, max_power):
+            products = vecdot(left, right, dim=-2)
+            low_rank, residual = products.tensor_split([Q.shape[-1]], dim=-1)
+            yield low_rank.sum(dim=-1) + residual.mean(dim=-1)
 
 
 class XTraceEstimator(TraceEstimator):
@@ -1160,14 +1070,12 @@ class XTraceEstimator(TraceEstimator):
         The actual probe distribution is selected by `sampler`.
     """
 
-    MODES: Final[frozenset[str]] = frozenset({"forward", "reverse"})
-
     num_matvecs: Final[int]
     num_samples: Final[int]
     renormalize: Final[bool]
     r"""Whether to apply the renormalization from Section 2.3 of the XTrace paper."""
     sampler: Final[AbstractSampler]
-    mode: Final[str]
+    mode: Final[Modes]
 
     @overload
     def __init__(
@@ -1193,7 +1101,7 @@ class XTraceEstimator(TraceEstimator):
         *,
         num_samples: int | None = None,
         sampler: str | AbstractSampler = Samplers.SPHERE,
-        mode: str = "reverse",
+        mode: str = Modes.REVERSE,
         renormalize: bool = True,
     ) -> None:
         match num_samples, num_matvecs:
@@ -1209,14 +1117,14 @@ class XTraceEstimator(TraceEstimator):
                 raise ValueError("Expected one of num_samples or num_matvecs")
         if num_matvecs < 2:
             raise ValueError("num_matvecs must be at least 2")
-        if mode not in self.MODES:
-            raise ValueError(f"mode must be one of {self.MODES}, got {mode!r}")
+        if mode == Modes.SYMMETRIC:
+            raise ValueError("XTraceEstimator does not support the symmetric mode")
 
         super().__init__()
         self.num_matvecs = num_matvecs
         self.num_samples = num_samples
         self.renormalize = renormalize
-        self.mode = mode
+        self.mode = Modes(mode)
         self.sampler = Samplers.new(sampler)
 
     @signature("[{(..., d) -> (..., d)}, (..., d)] -> (...)")
@@ -1295,7 +1203,7 @@ class LogabsdetSeriesEstimator(nn.Module):
         num_matvecs: int,
         num_terms: int,
         sampler: str | AbstractSampler = "sphere",
-        mode: str = "reverse",
+        mode: str = Modes.REVERSE,
     ) -> None:
         super().__init__()
         self.num_matvecs = num_matvecs
