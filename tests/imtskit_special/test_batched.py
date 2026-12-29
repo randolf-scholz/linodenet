@@ -713,7 +713,7 @@ def test_factory_broadcasts_batch_shapes(
 
 @pytest.mark.parametrize("make", [make_jvp, make_vjp], ids=["make_jvp", "make_vjp"])
 def test_factory_rejects_incompatible_batch_shapes(make: Callable[..., Any]) -> None:
-    with pytest.raises(AssertionError, match="broadcastable"):
+    with pytest.raises(RuntimeError, match="broadcastable"):
         make(_unpack(_coupled))(torch.ones(2, 4), torch.ones(3, 4))
 
 

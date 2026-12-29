@@ -509,21 +509,13 @@ class _TracedLinearization:
         ), f"Expected event shapes {events}"
 
         shapes = [t.shape[: t.ndim - len(e)] for t, e in zip(x, events, strict=True)]
-        NDIM = max(len(s) for s in shapes)
-        # Broadcast the batch shapes, padded with leading ones to the same length.
-        padded = [(1,) * (NDIM - len(s)) + tuple(s) for s in shapes]
-        batch = tuple(
-            next((n for n in ns if n != 1), 1) for ns in zip(*padded, strict=True)
-        )
-        assert all(
-            n in (1, m) for s in padded for n, m in zip(s, batch, strict=True)
-        ), f"Expected broadcastable batch shapes, got {shapes}"
+        batch = torch.broadcast_shapes(*shapes)
         # `vmap` does not map inputs whose batch dimensions all have size 1, so all samples
         # share them. The others are expanded to the full batch shape.
         in_dims = tuple(
-            None if s != batch and all(n == 1 for n in s) else 0 for s in padded
+            None if s != batch and all(n == 1 for n in s) else 0 for s in shapes
         )
-        numel = torch.Size(batch).numel()
+        numel = batch.numel()
 
         # Flatten the batch dimensions of tensors structured like `x` into one `vmap` axis.
         # The trace has one contiguous sample and can contain views of it.
@@ -538,7 +530,8 @@ class _TracedLinearization:
         # Restore the batch dimensions and the structure of `y`.
         def unflatten(ts: tuple[Tensor, ...], /) -> Tree:
             return tree_unflatten(
-                [t.view((*batch, *t.shape[1:])) for t in ts], split.y_spec
+                [t.view((*batch, *t.shape[1:])) for t in ts],
+                split.y_spec,
             )
 
         # Saved values that depend only on the module state, like a weight matrix, are the
@@ -550,36 +543,42 @@ class _TracedLinearization:
             randomness=self.randomness,
         )(self.op.params, flatten(x))
         y = unflatten(y_flat)
-        apply = vmap(
-            split.apply,
-            # Directions of the reverse mode are structured like `y`, which has the full
-            # batch shape.
-            in_dims=(split.saved_dims, 0 if self.reverse else in_dims),
-            randomness=self.randomness,
-        )
 
         if self.reverse:
+            # Directions of the reverse mode are structured like `y`, which has the full batch shape.
+            apply = vmap(
+                split.apply,
+                in_dims=(split.saved_dims, 0),
+                randomness=self.randomness,
+            )
 
             def action(u: Tree, /) -> tuple[Tensor, ...]:  # [*batch, *ys] -> [*xs]
                 u_flat = tuple(
-                    t.contiguous().view(numel, *t.shape[NDIM:]) for t in tree_leaves(u)
+                    t.contiguous().view(numel, *t.shape[len(batch) :])
+                    for t in tree_leaves(u)
                 )
+                actions = apply(saved, u_flat)
                 # The cotangent of a broadcast input sums over the broadcast dimensions.
                 return tuple(
-                    a.view((*batch, *e)).sum_to_size((*p, *e)).view((*s, *e))
-                    for a, e, p, s in zip(
-                        apply(saved, u_flat), events, padded, shapes, strict=True
-                    )
+                    a.view((*batch, *e)).sum_to_size((*s, *e))
+                    for a, e, s in zip(actions, events, shapes, strict=True)
                 )
 
             # Map over directions only. All of them share the saved values.
             return y, _vectorize(action, y, randomness=self.randomness)
 
-        def action(u: tuple[Tensor, ...], /) -> Tree:  # [*xs] -> [*batch, *ys]
-            return unflatten(apply(saved, flatten(u)))
+        else:  # ruff: ignore[RET505]
+            apply = vmap(
+                split.apply,
+                in_dims=(split.saved_dims, in_dims),
+                randomness=self.randomness,
+            )
 
-        batched_action = _vectorize(action, x, randomness=self.randomness)
-        return y, lambda *u: batched_action(u)
+            def action(u: tuple[Tensor, ...], /) -> Tree:  # [*xs] -> [*batch, *ys]
+                return unflatten(apply(saved, flatten(u)))
+
+            batched_action = _vectorize(action, x, randomness=self.randomness)
+            return y, lambda *u: batched_action(u)
 
 
 def make_jvp[*Xs, R: Tree](
