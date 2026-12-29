@@ -68,17 +68,24 @@ type Randomness = Literal["error", "same", "different"]
 class Lambda[**P, R](nn.Module):
     r"""Wrap a function as a module.
 
-    If `func` is a method bound to a module, then that module is registered as a
-    submodule, so the wrapper has the parameters and buffers that `func` uses.
+    If `func` is a module or a method bound to one, then that module is registered as a
+    submodule, so the wrapper has the parameters and buffers that `func` uses. Wrapping
+    another `Lambda` wraps its function instead, so wrappers are never nested.
     """
 
+    func: Callable[P, R]
     owner: nn.Module | None
 
     def __init__(self, func: Callable[P, R], /) -> None:
         super().__init__()
-        self.func = func
-        owner = getattr(func, "__self__", None)
+        self.func = func.func if isinstance(func, Lambda) else func
+        owner = getattr(self.func, "__self__", None)
         self.owner = owner if isinstance(owner, nn.Module) else None
+
+    @property
+    def params(self) -> dict[str, Tensor]:
+        r"""The current parameters and buffers, by name."""
+        return dict(self.named_parameters()) | dict(self.named_buffers())
 
     def forward(self, *args: P.args, **kwargs: P.kwargs) -> R:
         return self.func(*args, **kwargs)
@@ -296,7 +303,7 @@ class _TracedLinearization:
         event_ndim = event_ndim if isinstance(event_ndim, int) else tuple(event_ndim)
         if min(event_ndim if isinstance(event_ndim, tuple) else (event_ndim,)) < 0:
             raise ValueError(f"event_ndim must be non-negative, got {event_ndim}")
-        self.op: nn.Module = op if isinstance(op, nn.Module) else Lambda(op)
+        self.op = Lambda(op)
         self.reverse = reverse
         self.event_ndim: int | tuple[int, ...] = event_ndim
         self.randomness: Randomness = randomness
@@ -307,11 +314,6 @@ class _TracedLinearization:
         self.batched: dict[
             tuple[bool, ...], tuple[Callable[..., Any], Callable[..., Any]]
         ] = {}
-
-    @property
-    def state_dict(self) -> dict[str, Tensor]:
-        r"""The current parameters and buffers of the module, by name."""
-        return dict(self.op.named_parameters()) | dict(self.op.named_buffers())
 
     def linearize(
         self, θ: dict[str, Tensor], x: tuple[Tensor, ...], u: Tree, /
@@ -334,7 +336,7 @@ class _TracedLinearization:
         # explicitly, since PyTorch may change the default.
         with FakeTensorMode(allow_non_fake_inputs=False) as fake_mode:  # pyright: ignore[reportCallIssue]
             θ: dict[str, Tensor] = {
-                k: fake_mode.from_tensor(v) for k, v in self.state_dict.items()
+                k: fake_mode.from_tensor(v) for k, v in self.op.params.items()
             }
             x = tuple(
                 torch.empty(s.event_shape, dtype=s.dtype, device=s.device)
@@ -475,7 +477,7 @@ class _TracedLinearization:
             t.view(batch_shape.numel(), *t.shape[NDIM:]) if m else t
             for t, m in zip(x, mapped, strict=True)
         )
-        y_flat, saved = setup(self.state_dict, x_flat)
+        y_flat, saved = setup(self.op.params, x_flat)
         y: Tree = tree_unflatten(
             [t.view(*batch_shape, *t.shape[1:]) for t in y_flat], y_spec
         )

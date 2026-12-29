@@ -2,14 +2,14 @@ r"""Fixed point solver with implicit differentiation."""
 
 __all__ = ["FixpointSolver"]
 
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from typing import Any, Concatenate, NamedTuple
 
 import torch
 from torch import Tensor
 from torch.nn.utils.stateless import _reparametrize_module
 
-from imtskit_special.batched import _TracedLinearization, make_vjp
+from imtskit_special.batched import Lambda, _TracedLinearization, make_vjp
 
 from ._export import _exportable
 
@@ -133,7 +133,7 @@ class FixpointSolver:
         Second derivatives are not supported.
     """
 
-    op: Operator
+    op: Lambda[Concatenate[Tensor, ...], Tensor]
     event_ndim: int | tuple[int, ...]
     maxiter: int
     atol: float
@@ -159,8 +159,8 @@ class FixpointSolver:
         self.maxiter = maxiter
         self.atol = atol
         self.rtol = rtol
-        self.op = op
-        vjp = make_vjp(op, event_ndim=self.event_ndim)
+        self.op = Lambda(op)
+        vjp = make_vjp(self.op, event_ndim=self.event_ndim)
         assert isinstance(vjp, _TracedLinearization)
         self.vjp = vjp
 
@@ -168,6 +168,14 @@ class FixpointSolver:
 
         class Solver(torch.autograd.Function):
             r"""Maps `(x0, maxiter, atol, rtol, *params, *args)` to the fixed point."""
+
+            @staticmethod
+            def evaluate(
+                x: Tensor, params: dict[str, Tensor], args: Iterable[Tensor]
+            ) -> Tensor:
+                r"""Evaluate `op` with the given parameters instead of the module's own."""
+                with _reparametrize_module(self.op, params, tie_weights=True):
+                    return self.op(x, *args)
 
             @staticmethod
             def forward(
@@ -179,22 +187,19 @@ class FixpointSolver:
             ) -> Tensor:
                 # Note: Exported programs own copies of the parameters, so `op` must use
                 #   the given ones instead of those of the module.
-                n = len(self.vjp.state_dict)
-                params = dict(zip(self.vjp.state_dict, inputs[:n], strict=True))
+                n = len(self.op.params)
+                params = dict(zip(self.op.params, inputs[:n], strict=True))
                 args = inputs[n:]
-                with torch.no_grad():
-                    return _iterate(
-                        lambda x: self.vjp.forward(params, x, *args),
-                        x0=x0,
-                        maxiter=maxiter_t,
-                        atol=atol_t,
-                        rtol=rtol_t,
-                    )
+                return _iterate(
+                    lambda x: Solver.evaluate(x, params, args),
+                    x0=x0,
+                    maxiter=maxiter_t,
+                    atol=atol_t,
+                    rtol=rtol_t,
+                )
 
             @staticmethod
-            def setup_context(
-                ctx: Any, inputs: tuple[Tensor, ...], output: Tensor
-            ) -> None:
+            def setup_context(ctx, inputs: tuple[Tensor, ...], output: Tensor) -> None:
                 ctx.save_for_backward(output, *inputs[1:])
 
             @staticmethod
@@ -207,8 +212,8 @@ class FixpointSolver:
                 x_star, maxiter_t, atol_t, rtol_t, *inputs = ctx.saved_tensors
                 [grad] = outer
 
-                n = len(self.vjp.state_dict)
-                params = dict(zip(self.vjp.state_dict, inputs[:n], strict=True))
+                n = len(self.op.params)
+                params = dict(zip(self.op.params, inputs[:n], strict=True))
                 args = inputs[n:]
 
                 # Note: Only matters for second derivatives with compiled autograd, which skip the
@@ -223,9 +228,7 @@ class FixpointSolver:
                         for t in (x_star, *args)
                     )
 
-                    with _reparametrize_module(
-                        self.vjp.module, params, tie_weights=True
-                    ):
+                    with _reparametrize_module(self.op, params, tie_weights=True):
                         _, vjp_fn = self.vjp(*primals)
 
                     u_star = _iterate(
@@ -246,12 +249,13 @@ class FixpointSolver:
                     active_args = {
                         i: t for i, t in enumerate(args) if needs_grad[n + i]
                     }
+
                     # Note: Do not reuse the name `vjp_fn`, the lambda above captures it.
                     _, pullback, *_ = torch.func.vjp(
-                        lambda θ, z: self.vjp.forward(
-                            params | θ,
+                        lambda θ, z: Solver.evaluate(
                             x_star,
-                            *(dict(enumerate(args)) | z).values(),
+                            params | θ,
+                            (dict(enumerate(args)) | z).values(),
                         ),
                         active_params,
                         active_args,
@@ -279,15 +283,13 @@ class FixpointSolver:
             tensors = (t.detach().contiguous() for t in (x0, *args))
             self.vjp.ensure_traced(*tensors)
 
-        params = self.vjp.state_dict
-
         # Note: `torch.while_loop` cannot capture numbers that are symbolic when compiling.
         return self.solve(
             x0,
             torch.as_tensor(self.maxiter, dtype=torch.int32, device=x0.device),
             torch.as_tensor(self.atol, dtype=x0.dtype, device=x0.device),
             torch.as_tensor(self.rtol, dtype=x0.dtype, device=x0.device),
-            *params.values(),
+            *self.op.params.values(),
             *args,
         )
 

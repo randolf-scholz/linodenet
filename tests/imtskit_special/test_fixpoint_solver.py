@@ -2,6 +2,7 @@ import gc
 from copy import deepcopy
 from enum import StrEnum
 from typing import Any
+from uuid import uuid4
 from weakref import ref
 
 import pytest
@@ -88,9 +89,13 @@ class TestRegistration(TestOperatorRegistration):
         assert isinstance(op, FixpointSolver)
         x0, *args = args
         options = (torch.tensor(512), x0.new_tensor(1e-6), x0.new_tensor(1e-6))
-        args = (x0, *options, *op.vjp.state_dict.values(), *args)
+        args = (x0, *options, *op.op.params.values(), *args)
+        # PyTorch caches the schema by name, so a name must not be used twice.
         solve = _register(
-            op.solver, _solve_meta, name="test_opcheck", num_inputs=len(args)
+            op.solver,
+            _solve_meta,
+            name=f"test_opcheck_{uuid4().hex}",
+            num_inputs=len(args),
         )
         torch.library.opcheck(solve, args)
 
