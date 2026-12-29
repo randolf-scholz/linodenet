@@ -6,7 +6,7 @@ __all__ = ["FixpointSolver"]
 
 from collections.abc import Callable, Iterator, Sequence
 from itertools import count
-from typing import Any, Concatenate, Final
+from typing import Any, Concatenate, Final, NamedTuple
 from weakref import WeakValueDictionary, ref
 
 import torch
@@ -38,6 +38,12 @@ class _UnpackArgs(nn.Module):
         return self.op(*xs)
 
 
+class State(NamedTuple):
+    budget: Tensor
+    converged: Tensor
+    x: Tensor
+
+
 @torch.no_grad()
 def _iterate(
     fn: Callable[[Tensor], Tensor],
@@ -50,21 +56,24 @@ def _iterate(
 ) -> Tensor:
     r"""Iterate $x ← f(x)$ until the elementwise change is within the tolerance."""
 
-    def cond_fn(x: Tensor, residual: Tensor, budget: Tensor) -> Tensor:
-        return (budget > 0) & (residual > rtol * x.abs() + atol).any()
+    def cond_fn(state: State, /) -> Tensor:
+        return (state.budget > 0) & ~state.converged
 
-    def body_fn(
-        x_prev: Tensor, _: Tensor, budget: Tensor
-    ) -> tuple[Tensor, Tensor, Tensor]:
-        x = fn(x_prev).contiguous()
-        return x, (x - x_prev).abs(), budget - 1
+    def body_fn(state: State, /) -> State:
+        x = fn(state.x).contiguous()
+        residual = (x - state.x).abs()
+        converged = (residual <= rtol * x.abs() + atol).all()
+        return State(state.budget - 1, converged, x)
 
-    # Note: The clone is needed in case fn uses x0, which leads to an alias error. The
-    #   memory format must match the output of `body_fn`.
-    x0 = x0.clone(memory_format=torch.contiguous_format)
-    initial_state = (x0, torch.full_like(x0, torch.inf), maxiter)
-    x, _, _ = torch.while_loop(cond_fn, body_fn, initial_state)
-    return x
+    initial_state = State(
+        budget=maxiter,
+        converged=torch.zeros((), dtype=torch.bool, device=x0.device),
+        # Note: The clone is needed in case fn uses x0, which leads to an alias error.
+        #   The memory format must match the output of `body_fn`.
+        x=x0.clone(memory_format=torch.contiguous_format),
+    )
+    final_state: State = torch.while_loop(cond_fn, body_fn, (initial_state,))
+    return final_state.x
 
 
 class FixpointSolver:
