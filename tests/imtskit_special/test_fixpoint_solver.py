@@ -387,6 +387,29 @@ class TestFixpointSolver(TestSuite):
             x.square().sum().backward()
             self.assert_exact(flow, x, z, scale=scale)
 
+    @pytest.mark.parametrize("compiled", [False, True], ids=["eager", "compiled"])
+    def test_shared_submodule(self, compiled: bool) -> None:
+        r"""Check that a module keeps its tensors if a submodule is registered twice."""
+
+        class Step(nn.Module):
+            def __init__(self, flow: AffineFlow, /) -> None:
+                super().__init__()
+                self.flow = flow
+                self.again = nn.ModuleList([flow])
+
+            def forward(self, x: Tensor, z: Tensor, /) -> Tensor:
+                return self.flow.step(x, z)
+
+        flow = make_flow()
+        solver = FixpointSolver(Step(flow), maxiter=512, atol=1e-12, rtol=0.0)
+        fn = torch.compile(solver.__call__, fullgraph=True) if compiled else solver
+        state = dict(flow.named_parameters()) | dict(flow.named_buffers())
+        z = make_input()
+        x = fn(torch.zeros_like(z), z)
+        x.square().sum().backward()
+        assert all(getattr(flow, name) is t for name, t in state.items())
+        self.assert_exact(flow, x, z)
+
     def test_captured_tensor_raises(self) -> None:
         c = torch.ones(2, requires_grad=True)
         solver = FixpointSolver(lambda x: 0.5 * x + c)
