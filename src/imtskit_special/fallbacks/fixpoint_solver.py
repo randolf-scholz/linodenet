@@ -13,7 +13,7 @@ from imtskit_special.batched import _TracedLinearization, make_vjp
 
 
 class _UnpackArgs(nn.Module):
-    r"""Adapt $f(x, θ)$ to `make_vjp`, which requires a module with a single input."""
+    r"""Adapt $f(x, z)$ to `make_vjp`, which requires a module with a single input."""
 
     def __init__(self, op: Callable[Concatenate[Tensor, ...], Tensor], /) -> None:
         super().__init__()
@@ -22,8 +22,9 @@ class _UnpackArgs(nn.Module):
         if isinstance(owner, nn.Module):
             self.owner = owner  # registers the parameters used by a bound method.
 
-    def forward(self, xs: tuple[Tensor, ...], /) -> Tensor:
-        return self.op(*xs)
+    def forward(self, inputs: tuple[Tensor, ...], /) -> Tensor:
+        x, *args = inputs
+        return self.op(x, *args)
 
 
 class State(NamedTuple):
@@ -71,17 +72,24 @@ def _iterate(
 
 
 class FixpointSolver:
-    r"""Solve $x = f(x, θ)$ by fixed point iteration with implicit differentiation.
+    r"""Solve $x = f_θ(x, z)$ by fixed point iteration with implicit differentiation.
 
-    The forward pass iterates $x ← f(x, θ)$. For an upstream cotangent $g$, the backward
+    There are three kinds of variables:
+
+    - $x$: The tensor that is iterated. The caller provides the initial guess `x0`.
+    - $z$: Any number of additional tensors `args`, which the caller provides as well.
+    - $θ$: The parameters and buffers `params` of the module that `op` belongs to. The
+      module is captured by `__init__`, and each call uses its current parameters.
+
+    The forward pass iterates $x ← f_θ(x, z)$. For an upstream cotangent $g$, the backward
     pass solves the following equation by the same kind of iteration:
 
     $$ u = g + (∂f/∂x)ᵀu $$
 
-    and returns the gradients $(∂f/∂θ)ᵀu$ for the extra arguments and for the parameters
-    of the module. The starting point `x0` receives no gradient. Both iterations converge
-    if $f$ is a contraction in $x$. They stop when the elementwise change is at most
-    $\mathrm{atol} + \mathrm{rtol}|x|$, or after `maxiter` steps.
+    and returns the gradients $(∂f/∂z)ᵀu$ and $(∂f/∂θ)ᵀu$. The initial guess `x0` receives
+    no gradient. Both iterations converge if $f$ is a contraction in $x$. They stop when
+    the elementwise change is at most $\mathrm{atol} + \mathrm{rtol}|x|$, or after
+    `maxiter` steps.
 
     Both iterations use `torch.while_loop`, so that `torch.compile` captures them. The
     backward iteration evaluates $(∂f/∂x)ᵀu$ with `make_vjp`, which traces `op` once.
@@ -93,17 +101,17 @@ class FixpointSolver:
             self.contraction = contraction
             self.solver = FixpointSolver(self.step)
 
-        def step(self, x: Tensor, y: Tensor) -> Tensor:
-            return y - self.contraction(x)
+        def step(self, x: Tensor, z: Tensor) -> Tensor:
+            return z - self.contraction(x)
 
         def decode(self, y: Tensor) -> Tensor:
-            return self.solver(y, y)
+            return self.solver(y, y)  # x0 = y, z = y
     ```
 
     Args:
-        op: The map $f$: an `nn.Module`, a method bound to one, or a pure function. It
-            takes $x$ followed by any number of tensors, and returns a tensor with the
-            shape and dtype of $x$. It must act on each sample independently and must not
+        op: The map $f_θ$: an `nn.Module`, a method bound to one, or a pure function. It
+            is called as `op(x, *args)` and returns a tensor with the shape and dtype of
+            $x$. It must act on each sample independently and must not
             modify the parameters or buffers of the module. Tensors must either belong to
             the module or be passed as arguments, `op` must not capture any others.
         event_ndim: The number of trailing dimensions of each input that form one sample:
@@ -163,7 +171,7 @@ class FixpointSolver:
         self._vjp = vjp
 
         class Solve(torch.autograd.Function):
-            r"""Maps `(x0, maxiter, atol, rtol, *args, *state)` to the fixed point."""
+            r"""Maps `(x0, maxiter, atol, rtol, *args, *params)` to the fixed point."""
 
             @staticmethod
             def forward(
@@ -172,10 +180,10 @@ class FixpointSolver:
                 maxiter: Tensor,
                 atol: Tensor,
                 rtol: Tensor,
-                *theta: Tensor,
+                *inputs: Tensor,
             ) -> Tensor:
-                # The state is only passed to receive gradients, `op` accesses it directly.
-                args = theta[: len(theta) - len(vjp.state_dict)]
+                # `params` are only passed to receive gradients, `op` reads them directly.
+                args = inputs[: len(inputs) - len(vjp.state_dict)]
                 with torch.no_grad():
                     x = _iterate(
                         lambda x: op(x, *args),
@@ -184,7 +192,7 @@ class FixpointSolver:
                         atol=atol,
                         rtol=rtol,
                     )
-                ctx.save_for_backward(x, maxiter, atol, rtol, *theta)
+                ctx.save_for_backward(x, maxiter, atol, rtol, *inputs)
                 return x
 
             @staticmethod
@@ -194,21 +202,21 @@ class FixpointSolver:
                         "FixpointSolver has no second derivatives."
                     )
                 (g,) = outer
-                x, maxiter, atol, rtol, *theta = ctx.saved_tensors
+                x, maxiter, atol, rtol, *inputs = ctx.saved_tensors
                 names = list(vjp.state_dict)
-                n = len(theta) - len(names)
+                num_args = len(inputs) - len(names)
+                args = inputs[:num_args]
+                params = dict(zip(names, inputs[num_args:], strict=True))
 
                 with torch.no_grad():
                     # Solve u = g + (∂f/∂x)ᵀu.
                     # Note: `torch.while_loop` rejects captured tensors that share memory.
                     primals = tuple(
                         t.clone(memory_format=torch.contiguous_format)
-                        for t in (x, *theta[:n])
+                        for t in (x, *args)
                     )
-                    state = {
-                        k: t.clone() for k, t in zip(names, theta[n:], strict=True)
-                    }
-                    with _reparametrize_module(module, state, tie_weights=True):
+                    params_copy = {name: t.clone() for name, t in params.items()}
+                    with _reparametrize_module(module, params_copy, tie_weights=True):
                         _, vjp_fn = vjp(primals)
                     u = _iterate(
                         lambda u: g + vjp_fn(u)[0],
@@ -218,26 +226,27 @@ class FixpointSolver:
                         rtol=rtol,
                     )
 
-                    # Compute (∂f/∂θ)ᵀu for all inputs that require gradients.
+                    # Compute (∂f/∂z)ᵀu and (∂f/∂θ)ᵀu for all inputs that require gradients.
                     needs_grad = ctx.needs_input_grad[4:]
 
                     def partial(*active: Tensor) -> Tensor:
                         it = iter(active)
                         full = [
                             next(it) if needed else t
-                            for t, needed in zip(theta, needs_grad, strict=True)
+                            for t, needed in zip(inputs, needs_grad, strict=True)
                         ]
+                        args = full[:num_args]
+                        params = dict(zip(names, full[num_args:], strict=True))
                         # Note: Call `op` through the module. Otherwise, Dynamo can miss
-                        #   the replaced state, which yields zero gradients.
+                        #   the replaced parameters, which yields zero gradients.
                         return torch.func.functional_call(
-                            module,
-                            dict(zip(names, full[n:], strict=True)),
-                            ((x, *full[:n]),),
-                            tie_weights=True,
+                            module, params, ((x, *args),), tie_weights=True
                         )
 
                     active = (
-                        t for t, needed in zip(theta, needs_grad, strict=True) if needed
+                        t
+                        for t, needed in zip(inputs, needs_grad, strict=True)
+                        if needed
                     )
                     grads = iter(torch.func.vjp(partial, *active)[1](u))
                 return (
@@ -256,13 +265,14 @@ class FixpointSolver:
         self.__init__(state.pop("op"), **state)
 
     def __call__(self, x0: Tensor, /, *args: Tensor) -> Tensor:
-        r"""Return the fixed point of $x ↦ f(x, θ)$, starting from `x0`."""
+        r"""Return the fixed point of $x ↦ f_θ(x, z)$, where $z$ is `args`, starting from `x0`."""
         x0 = x0.detach()
         if torch.is_grad_enabled():
             # Trace before the backward pass, which compilers run on fake tensors. This
             # also raises if `op` captures tensors, which would not receive gradients.
             tensors = (t.detach().contiguous() for t in (x0, *args))
             self._vjp.ensure_traced(*tensors, is_tuple=True)
+        params = self._vjp.state_dict
         # Note: `torch.while_loop` cannot capture numbers that are symbolic when compiling.
         return self._solve(
             x0,
@@ -270,5 +280,5 @@ class FixpointSolver:
             torch.as_tensor(self.atol, dtype=x0.dtype, device=x0.device),
             torch.as_tensor(self.rtol, dtype=x0.dtype, device=x0.device),
             *args,
-            *self._vjp.state_dict.values(),
+            *params.values(),
         )
