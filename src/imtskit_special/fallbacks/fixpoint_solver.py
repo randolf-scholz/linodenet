@@ -197,15 +197,16 @@ class FixpointSolver:
 
                 with torch.no_grad():
                     # Solve u = g + (∂f/∂x)ᵀu.
-                    # Note: `torch.while_loop` rejects captured tensors that share memory.
+                    # Note: The copies are needed, since `vjp_fn` can save its inputs, and
+                    #   `torch.while_loop` rejects captured tensors that share memory.
+                    #   Moreover, `make_vjp` requires contiguous inputs.
                     primals = tuple(
                         t.clone(memory_format=torch.contiguous_format)
                         for t in (x_star, *args)
                     )
-                    params_copy = {name: t.clone() for name, t in params.items()}
 
                     with _reparametrize_module(
-                        self.vjp.module, params_copy, tie_weights=True
+                        self.vjp.module, params, tie_weights=True
                     ):
                         _, vjp_fn = self.vjp(*primals)
 
