@@ -11,6 +11,7 @@ from torch._dynamo.exc import Unsupported
 from torch.nn import functional as F
 
 from imtskit_special.fallbacks import fixpoint_solve
+from imtskit_special.fallbacks.fixpoint_solver import _iterate, _iterate_python
 from tests.testing import TestSuite
 
 from .fixtures import SOLVER_BACKENDS, Inputs, Operator, TestOperatorRegistration
@@ -363,3 +364,21 @@ class TestFixpointSolve(TestFixpoint):
         (actual,) = torch.autograd.grad(x_star.square().sum(), z)
         (expected,) = torch.autograd.grad((2 * z - z.mean(0)).square().sum(), z)
         self.assert_close(actual, expected, atol=1e-10, rtol=0.0)
+
+
+@pytest.mark.parametrize("iterate", [_iterate, _iterate_python])
+@pytest.mark.parametrize("value", [torch.nan, torch.inf])
+def test_non_finite_elements(iterate: Callable[..., Tensor], value: float) -> None:
+    r"""Check that non-finite elements stop early, but only after the others converged."""
+    bias = torch.tensor([1.0, value], dtype=torch.float64)
+    x_star = iterate(
+        lambda x: 0.5 * x + bias,
+        torch.zeros_like(bias),
+        maxiter=torch.tensor(256),
+        atol=torch.tensor(1e-3, dtype=torch.float64),
+        rtol=torch.tensor(0.0, dtype=torch.float64),
+    )
+    assert not x_star[1].isfinite()
+    # The first element halves its distance to 2 in each step, so the error shows when the
+    # iteration stopped.
+    assert 1e-5 < (x_star[0] - 2).abs() < 1e-3
