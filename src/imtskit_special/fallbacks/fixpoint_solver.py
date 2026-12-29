@@ -230,7 +230,9 @@ class FixpointSolver:
                     # Note: Do not reuse the name `vjp_fn`, the lambda above captures it.
                     _, pullback, *_ = torch.func.vjp(
                         lambda θ, z: self.vjp.forward(
-                            params | θ, x_star, *(dict(enumerate(args)) | z).values()
+                            params | θ,
+                            x_star,
+                            *(dict(enumerate(args)) | z).values(),
                         ),
                         active_params,
                         active_args,
