@@ -7,9 +7,8 @@ from typing import Any, Concatenate, NamedTuple
 
 import torch
 from torch import Tensor
-from torch.nn.utils.stateless import _reparametrize_module
 
-from imtskit_special.batched import Lambda, _TracedLinearization, make_vjp
+from imtskit_special.batched import Lambda, make_vjp
 
 from ._export import _exportable
 
@@ -158,11 +157,9 @@ class FixpointSolver:
         self.atol = atol
         self.rtol = rtol
         self.op = Lambda(op)
-        vjp = make_vjp(self.op, event_ndim=self.event_ndim)
-        assert isinstance(vjp, _TracedLinearization)
-        self.vjp = vjp
+        self.vjp = make_vjp(self.op, event_ndim=self.event_ndim)
 
-        del maxiter, atol, rtol, op, vjp
+        del maxiter, atol, rtol, op
 
         class Solver(torch.autograd.Function):
             r"""Maps `(x0, maxiter, atol, rtol, *params, *args)` to the fixed point."""
@@ -172,7 +169,7 @@ class FixpointSolver:
                 x: Tensor, params: dict[str, Tensor], args: Iterable[Tensor]
             ) -> Tensor:
                 r"""Evaluate `op` with the given parameters instead of the module's own."""
-                with _reparametrize_module(self.op, params, tie_weights=True):
+                with self.op.reparametrize(params):
                     return self.op(x, *args)
 
             @staticmethod
@@ -217,7 +214,7 @@ class FixpointSolver:
                 # Note: Only matters for second derivatives with compiled autograd, which skip the
                 #   check above. Without it, they would be silently wrong instead of raising an error.
                 with torch.no_grad():
-                    with _reparametrize_module(self.op, params, tie_weights=True):
+                    with self.op.reparametrize(params):
                         # Note: The copies are needed, since `vjp_fn` can save its inputs, and
                         #   `torch.while_loop` rejects captured tensors that share memory.
                         #   Moreover, `make_vjp` requires contiguous inputs.
@@ -278,7 +275,7 @@ class FixpointSolver:
             # Note: Exported programs trace in the first backward pass instead, since the
             #   parameters are fake tensors during the export.
             tensors = (t.detach().contiguous() for t in (x0, *args))
-            self.vjp.ensure_traced(*tensors)
+            self.vjp.ensure_traced(*tensors)  # type: ignore
 
         # Note: `torch.while_loop` cannot capture numbers that are symbolic when compiling.
         return self.solve(
