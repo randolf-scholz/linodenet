@@ -103,7 +103,7 @@ class TestRegistration(TestOperatorRegistration):
 
         # PyTorch caches the schema by name, so a name must not be used twice.
         solve = _register(
-            solver._solver_autograd_fn,  # noqa: SLF001
+            solver._solver_autograd_fn,  # ruff: ignore[SLF001]
             _solve_meta,
             name=f"test_opcheck_{uuid4().hex}",
             num_inputs=len(op_inputs),

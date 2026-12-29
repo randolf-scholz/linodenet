@@ -299,7 +299,7 @@ class ParametrizationList(nn.ModuleList, metaclass=_post_init_hook):
     @_jit_export
     def _has_right_inverse(self) -> bool:
         # NOTE: JIT does not support generator expressions.
-        for parametrization in self:  # noqa: SIM110
+        for parametrization in self:  # ruff: ignore[SIM110]
             if not hasattr(parametrization, "right_inverse"):
                 return False
         return True
