@@ -37,6 +37,13 @@ def _iterate(
     as constants.
     """
     with torch.no_grad():
+        # Note: Compilers merge equal constants, but `torch.while_loop` rejects capturing
+        #   the same tensor twice, so `atol` and `rtol` must share one tensor.
+        tols = torch.stack([atol, rtol])
+        # Note: The clone is needed in case fn uses x0, which leads to an alias error.
+        #   The memory format must match the output of `body_fn`.
+        x0 = x0.clone(memory_format=torch.contiguous_format)
+        converged0 = torch.zeros((), dtype=torch.bool, device=x0.device)
 
         def cond_fn(state: State, /) -> Tensor:
             return (state.budget > 0) & ~state.converged
@@ -44,16 +51,10 @@ def _iterate(
         def body_fn(state: State, /) -> State:
             x = fn(state.x).contiguous()
             residual = (x - state.x).abs()
-            converged = (residual <= rtol * x.abs() + atol).all()
+            converged = (residual <= tols[1] * x.abs() + tols[0]).all()
             return State(state.budget - 1, converged, x)
 
-        initial_state = State(
-            budget=maxiter,
-            converged=torch.zeros((), dtype=torch.bool, device=x0.device),
-            # Note: The clone is needed in case fn uses x0, which leads to an alias error.
-            #   The memory format must match the output of `body_fn`.
-            x=x0.clone(memory_format=torch.contiguous_format),
-        )
+        initial_state = State(budget=maxiter, converged=converged0, x=x0)
         final_state: State = torch.while_loop(cond_fn, body_fn, (initial_state,))
 
     # Evaluate `fn` once more with gradient tracking.
@@ -233,7 +234,7 @@ class FixpointSolver:
 
                     u_star = _iterate(
                         lambda u: grad + vjp_fn(u)[0],
-                        x0=grad,
+                        x0=torch.zeros_like(grad),  # not `grad`, which `fn` captures
                         maxiter=maxiter_t,
                         atol=atol_t,
                         rtol=rtol_t,
