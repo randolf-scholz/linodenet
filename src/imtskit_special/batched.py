@@ -43,6 +43,7 @@ __all__ = [
 
 
 from collections.abc import Callable, Sequence
+from contextlib import AbstractContextManager
 from typing import Any, Literal, NamedTuple, Protocol, overload
 
 import torch
@@ -86,6 +87,14 @@ class Lambda[**P, R](nn.Module):
     def params(self) -> dict[str, Tensor]:
         r"""The current parameters and buffers, by name."""
         return dict(self.named_parameters()) | dict(self.named_buffers())
+
+    def reparametrize(
+        self, params: dict[str, Tensor], /
+    ) -> AbstractContextManager[None]:
+        r"""Temporarily replace the parameters and buffers."""
+        # Note: Without `stack_weights`, PyTorch does not restore the original tensors of
+        #   modules that are registered more than once.
+        return _reparametrize_module(self, params, tie_weights=True, stack_weights=True)
 
     def forward(self, *args: P.args, **kwargs: P.kwargs) -> R:
         return self.func(*args, **kwargs)
@@ -319,7 +328,7 @@ class _TracedLinearization:
         self, θ: dict[str, Tensor], x: tuple[Tensor, ...], u: Tree, /
     ) -> tuple[Tree, Tree]:
         r"""Evaluate the operator and its action on `u`, with the module state `θ`."""
-        with _reparametrize_module(self.op, θ, tie_weights=True):
+        with self.op.reparametrize(θ):
             if self.reverse:
                 y, vjp_fn, *_ = vjp(self.op, *x)
                 action = vjp_fn(u)
@@ -346,7 +355,7 @@ class _TracedLinearization:
             try:
                 # Run the plain forward pass first, since AD can fail on captured
                 # tensors less clearly.
-                with _reparametrize_module(self.op, θ, tie_weights=True):
+                with self.op.reparametrize(θ):
                     y = self.op(*x)
             except AssertionError as e:
                 if "FakeTensor" not in str(e):
