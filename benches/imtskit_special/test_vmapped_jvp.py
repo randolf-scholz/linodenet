@@ -99,7 +99,8 @@ def make_jvp_action(op: Residual, x: Tensor) -> Operator:
 
 def make_vjp_action(op: Residual, x: Tensor) -> Operator:
     # The factory lives on the module, which acts on each row independently.
-    return op.vjp_factory(x)[1]
+    _, vjp_fn = op.vjp_factory(x)
+    return lambda u: vjp_fn(u)[0]
 
 
 def jvp_vjp_vmap(op: Operator, x: Tensor) -> Operator:
@@ -172,12 +173,12 @@ def _benchmark(
     benchmark(run)
 
 
+def jvp_vmap(op: Operator, x: Tensor) -> Operator:
+    return vmap(lambda direction: torch.func.jvp(op, (x,), (direction,))[1])
+
+
 def baseline_forward(op: Operator, x: Tensor) -> Operator:
     return make_batched_op(op, x, mode="forward")[1]
-
-
-def baseline_unsafe(op: Operator, x: Tensor) -> Operator:
-    return make_batched_op(op, x, mode="forward", safe=False)[1]
 
 
 def baseline_reverse(op: Operator, x: Tensor) -> Operator:
@@ -201,9 +202,8 @@ class TestSuite:
     FORWARD_IMPLEMENTATIONS: dict[str, Implementation] = {
         "analytic": partial(Residual.analytic_action, reverse=False),
         "make_jvp": make_jvp_action,
-        "baseline": baseline_forward,  # jvp + vmap
-        "baseline_unsafe": baseline_unsafe,  # double vjp
-        # "jvp_vmap": jvp_vmap,
+        "baseline": baseline_forward,  # double vjp
+        "jvp_vmap": jvp_vmap,
         # "linearize_vmap": linearize_vmap,  # broken.
     }
     REVERSE_IMPLEMENTATIONS: dict[str, Implementation] = {
