@@ -142,7 +142,7 @@ def compute_linode_error(
 
     sol = solve_ivp(
         func,
-        [t0, t1],
+        [float(t0), float(t1)],
         y0=x0,
         t_eval=t_span,
         vectorized=True,
@@ -163,7 +163,7 @@ def compute_linode_error(
     flow.to(dtype=torch_dtype, device=device)
     # assert model.cell.scalar == 1.0
 
-    Xhat = flow.forecast(T_torch, x0_torch, t0=t0)
+    Xhat = flow.forecast(T_torch, x0_torch, t0=float(t0))
     Xhat = Xhat.clone().detach().cpu()
 
     residual = (X - Xhat).abs()
