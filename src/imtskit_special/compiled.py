@@ -38,6 +38,8 @@ from .interfaces import (
     KnownFunctions,
 )
 
+_LOGGER = logging.getLogger(__name__)
+
 # constants
 _LIB_NAME: Final[str] = "libimtskit_special"
 r"""The name of the custom library."""
@@ -66,9 +68,6 @@ _OPERATOR_SOURCE_FILES: Final[dict[str, str]] = {
 r"""Mapping from exported operator names to their translation units."""
 
 assert _SOURCE_DIR.is_dir(), f"{_SOURCE_DIR} is not a directory!"
-
-logging.basicConfig(level=logging.WARNING)
-__logger__ = logging.getLogger(__package__)
 
 
 def _cache_dir_warning() -> str:
@@ -132,7 +131,7 @@ def _compile_fns() -> KnownFunctions:
             + _cache_dir_warning()
             + f"\n{'-' * 80}\n"
         )
-        __logger__.warning("%s", message)
+        _LOGGER.warning("%s", message)
 
     return cast(
         "KnownFunctions",
@@ -166,13 +165,13 @@ def _compile_lib_imtskit() -> KnownFunctions:
     try:
         return _load_prebuilt()
     except Exception as exc:
-        __logger__.warning("Could not load packaged custom binaries: %r", exc)
+        _LOGGER.warning("Could not load packaged custom binaries: %r", exc)
 
     if _DEV_LIB_FILE.is_file():
         try:
             torch.ops.load_library(_DEV_LIB_FILE)
         except Exception as exc:
-            __logger__.warning(
+            _LOGGER.warning(
                 "Could not load development custom binaries from %s: %r",
                 _DEV_LIB_FILE,
                 exc,

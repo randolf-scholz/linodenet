@@ -27,8 +27,7 @@ from typing import Any, Final
 from . import compiled as CPP, fallbacks as PY
 from .interfaces import Kernels, KnownFunctions
 
-logging.basicConfig(level=logging.WARNING)
-__logger__ = logging.getLogger(__package__)
+_LOGGER = logging.getLogger(__name__)
 
 
 def _select_fns() -> Kernels:
@@ -47,10 +46,11 @@ def _select_fns() -> Kernels:
             )
 
     if compiled_missing:
-        __logger__.warning(
+        _LOGGER.warning(
             "Missing compiled versions of the following kernels:"
-            f"\n\t- {'\n\t- '.join(compiled_missing)}"
-            "\nUsing pure python fallbacks for these functions."
+            "\n\t- %s"
+            "\nUsing pure python fallbacks for these functions.",
+            "\n\t- ".join(compiled_missing),
         )
 
     return Kernels(**impls)

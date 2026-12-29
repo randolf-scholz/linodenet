@@ -19,7 +19,7 @@ from torch import Tensor
 
 from .base import DomainEnum, ScalarDomain
 
-__logger__ = logging.getLogger(__name__)
+_LOGGER = logging.getLogger(__name__)
 
 
 class RealDomain(ScalarDomain):
@@ -121,7 +121,7 @@ class Interval(RealDomain):
         match lower_or_interval:
             case str(s):
                 if (interval := Interval.parse(s)) is None:
-                    __logger__.debug("Failed to parse interval string %r", s)
+                    _LOGGER.debug("Failed to parse interval string %r", s)
                     raise ValueError(f"Invalid interval string: {s}")
                 return interval
 
@@ -182,7 +182,7 @@ class Interval(RealDomain):
     @staticmethod
     def _parse_string(s: str, /) -> Interval | None:
         if not (s := s.strip()):
-            __logger__.debug(f"Failed to parse interval string {s!r}: empty string")
+            _LOGGER.debug("Failed to parse interval string %r: empty string", s)
             return None
 
         match s[0]:
@@ -191,8 +191,8 @@ class Interval(RealDomain):
             case "(":
                 lower_inclusive = False
             case _:
-                __logger__.debug(
-                    f"Failed to parse interval string {s!r}: invalid lower bracket"
+                _LOGGER.debug(
+                    "Failed to parse interval string %r: invalid lower bracket", s
                 )
                 return None
 
@@ -202,8 +202,8 @@ class Interval(RealDomain):
             case ")":
                 upper_inclusive = False
             case _:
-                __logger__.debug(
-                    f"Failed to parse interval string {s!r}: invalid upper bracket"
+                _LOGGER.debug(
+                    "Failed to parse interval string %r: invalid upper bracket", s
                 )
                 return None
 
@@ -211,8 +211,8 @@ class Interval(RealDomain):
             case left, right:
                 pass
             case _:
-                __logger__.debug(
-                    f"Failed to parse interval string {s!r}: expected two bounds"
+                _LOGGER.debug(
+                    "Failed to parse interval string %r: expected two bounds", s
                 )
                 return None
 
@@ -225,8 +225,8 @@ class Interval(RealDomain):
                 try:
                     lower = float(left)
                 except ValueError:
-                    __logger__.debug(
-                        f"Failed to parse interval string {s!r}: invalid lower bound"
+                    _LOGGER.debug(
+                        "Failed to parse interval string %r: invalid lower bound", s
                     )
                     return None
 
@@ -239,8 +239,8 @@ class Interval(RealDomain):
                 try:
                     upper = float(right)
                 except ValueError:
-                    __logger__.debug(
-                        f"Failed to parse interval string {s!r}: invalid upper bound"
+                    _LOGGER.debug(
+                        "Failed to parse interval string %r: invalid upper bound", s
                     )
                     return None
 
@@ -524,7 +524,7 @@ class IntervalUnion(RealDomain, Collection[Interval]):
                 intervals: list[Interval] = []
                 for part in string.split("|"):
                     if (interval := Interval.parse(part)) is None:
-                        __logger__.debug(
+                        _LOGGER.debug(
                             "Failed to parse real domain string %r: invalid interval %r",
                             string,
                             part,
@@ -533,7 +533,7 @@ class IntervalUnion(RealDomain, Collection[Interval]):
                     intervals.append(interval)
                 return IntervalUnion(*intervals)
             case _:
-                __logger__.debug("Failed to unknown type %r", type(other))
+                _LOGGER.debug("Failed to unknown type %r", type(other))
                 return None
 
     def __init__(self, *intervals: RealDomain | str) -> None:

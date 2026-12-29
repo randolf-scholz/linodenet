@@ -51,8 +51,7 @@ from signatures import signature
 
 from .batched import make_batched_op
 
-logging.basicConfig(level=logging.WARNING)
-__logger__ = logging.getLogger(__package__)
+_LOGGER = logging.getLogger(__name__)
 
 
 class AbstractSampler(Protocol):
@@ -185,7 +184,7 @@ class TraceEstimators(StrEnum):
     ) -> TraceEstimator:
         match TraceEstimators(estimator):
             case TraceEstimators.EXACT:
-                __logger__.warning("Estimator 'exact' was chosen, ignoring passed args")
+                _LOGGER.warning("Estimator 'exact' was chosen, ignoring passed args")
                 return ExactTrace()
             case TraceEstimators.HUTCH:
                 return HutchinsonEstimator(num_matvecs, sampler=sampler, mode=mode)
@@ -224,7 +223,7 @@ class LogAbsDetEstimators(StrEnum):
     ) -> ExactLogabsdet | LogabsdetSeriesEstimator:
         match e := LogAbsDetEstimators(estimator):
             case LogAbsDetEstimators.EXACT:
-                __logger__.warning("Estimator 'exact' was chosen, ignoring passed args")
+                _LOGGER.warning("Estimator 'exact' was chosen, ignoring passed args")
                 return ExactLogabsdet()
             case _:
                 return LogabsdetSeriesEstimator(

@@ -41,7 +41,7 @@ from .core import (
 )
 from .torch import is_model_blueprint
 
-__logger__ = logging.getLogger(__name__)
+_LOGGER = logging.getLogger(__name__)
 
 
 class CONFIG:
@@ -174,16 +174,16 @@ def _infer_module_version(arg: str | ModuleType, /) -> str | None:
 
     try:
         return metadata.version(root_name)
-    except Exception as exc:
-        __logger__.exception(exc)
+    except Exception:
+        _LOGGER.exception("Could not read the installed version of %r", root_name)
 
     if isinstance(arg, ModuleType):
         module = arg
     else:
         try:
             module = __import__(arg)
-        except Exception as exc:
-            __logger__.exception(exc)
+        except Exception:
+            _LOGGER.exception("Could not import %r to infer its version", arg)
             return None
 
     version = getattr(module, "__version__", None)
@@ -209,8 +209,8 @@ def write_environment(archive: ZipFile, filename: str, /) -> None:
     """
     try:
         requirements = _collect_environment_requirements()
-    except Exception as exc:
-        __logger__.exception(exc)
+    except Exception:
+        _LOGGER.exception("Could not collect the environment requirements")
         return
     if not requirements:
         return
@@ -263,8 +263,8 @@ def serialize_model[M: nn.Module | ExportedProgram](
         case None:
             try:
                 hp = blueprint_to_json(infer_blueprint(model))
-            except Exception as exc:
-                __logger__.exception(exc)
+            except Exception:
+                _LOGGER.exception("Could not infer a blueprint for the model")
                 hp = {}
         case {**kwargs}:
             hp = {"__args__": [], "__kwargs__": dict(kwargs)}
