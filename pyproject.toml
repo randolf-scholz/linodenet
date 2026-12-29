@@ -163,7 +163,6 @@ test = [
     "pygal>=3.1.3",
     "pytest-benchmark[histogram]>=5.3.1",
     "pytest-cov>=7.1.0",
-    "pytest-xdist>=3.9.0",
     "pytest-xfail>=0.2.0",
     "pytest>=9.2.0",
     "pyyaml>=6.0.5",

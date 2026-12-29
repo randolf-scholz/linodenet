@@ -74,6 +74,10 @@ Project conventions for automated agents contributing to `imtskit`.
   `ty`.
 - Skip benchmark tests. Always run tests with a timeout like so:
   `timeout 30s uv run pytest <tests>`
+- Do not use `pytest-xdist`. It does not pin workers to CPUs, so PyTorch and BLAS threads oversubscribe the CPU, which
+  can make tests slower. See <https://github.com/pytest-dev/pytest-xdist/issues/1479>.
+- To run tests in parallel, start separate `pytest` processes for disjoint test files and pin each one to its own CPUs:
+  `OMP_NUM_THREADS=4 timeout 30s taskset -c 0-3 uv run pytest <tests>`
 
 ## Shell commands and approvals
 
