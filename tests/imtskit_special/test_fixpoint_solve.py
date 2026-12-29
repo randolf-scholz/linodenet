@@ -1,4 +1,5 @@
 import math
+import warnings
 from collections.abc import Callable
 from enum import StrEnum
 from typing import Concatenate, NamedTuple
@@ -11,7 +12,12 @@ from torch._dynamo.exc import Unsupported
 from torch.nn import functional as F
 
 from imtskit_special.fallbacks import fixpoint_solve
-from imtskit_special.fallbacks.fixpoint_solver import _iterate, _iterate_python
+from imtskit_special.fallbacks.fixpoint_solver import (
+    FixpointSolution,
+    FixpointSolver,
+    _iterate,
+    _iterate_python,
+)
 from tests.testing import TestSuite
 
 from .fixtures import SOLVER_BACKENDS, Inputs, Operator, TestOperatorRegistration
@@ -368,17 +374,45 @@ class TestFixpointSolve(TestFixpoint):
 
 @pytest.mark.parametrize("iterate", [_iterate, _iterate_python])
 @pytest.mark.parametrize("value", [torch.nan, torch.inf])
-def test_non_finite_elements(iterate: Callable[..., Tensor], value: float) -> None:
+def test_non_finite_elements(
+    iterate: Callable[..., FixpointSolution], value: float
+) -> None:
     r"""Check that non-finite elements stop early, but only after the others converged."""
     bias = torch.tensor([1.0, value], dtype=torch.float64)
-    x_star = iterate(
+    solution = iterate(
         lambda x: 0.5 * x + bias,
         torch.zeros_like(bias),
         maxiter=torch.tensor(256),
         atol=torch.tensor(1e-3, dtype=torch.float64),
         rtol=torch.tensor(0.0, dtype=torch.float64),
     )
+    x_star = solution.x
     assert not x_star[1].isfinite()
+    assert not solution.converged
     # The first element halves its distance to 2 in each step, so the error shows when the
     # iteration stopped.
     assert 1e-5 < (x_star[0] - 2).abs() < 1e-3
+    assert solution.steps < 20
+    with pytest.warns(RuntimeWarning, match="1 elements are not finite"):
+        solution.diagnose("solve")
+
+
+@pytest.mark.parametrize("solver", ["fixpoint_solve", "FixpointSolver"])
+def test_convergence_warnings(solver: str) -> None:
+    r"""Check that both solves warn if they run out of iterations, but only then."""
+
+    def solve(z: Tensor, maxiter: int) -> Tensor:
+        fn = lambda x, z: 0.5 * x + z
+        x0 = torch.zeros_like(z)
+        if solver == "FixpointSolver":
+            return FixpointSolver(fn, maxiter=maxiter)(x0, z)
+        return fixpoint_solve(fn, x0, args=(z,), maxiter=maxiter)
+
+    z = torch.ones(3, requires_grad=True)
+    with pytest.warns(RuntimeWarning, match="forward solve did not converge after 4"):
+        x_star = solve(z, maxiter=4)
+    with pytest.warns(RuntimeWarning, match="backward solve did not converge after 4"):
+        x_star.sum().backward()
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        solve(z, maxiter=256).sum().backward()
