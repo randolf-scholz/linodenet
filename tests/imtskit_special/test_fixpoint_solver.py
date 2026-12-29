@@ -262,16 +262,18 @@ class TestFixpointSolver(TestSuite):
         def step() -> Tensor:
             flow.zero_grad()
             z.grad = None
-            return compiled(z).square().sum().backward()
+            x = compiled(z)
+            x.square().sum().backward()
+            return x
 
         for _ in range(3):  # Recording the graphs synchronizes.
             step()
         torch.cuda.set_sync_debug_mode("error")
         try:
-            x = step()
+            x_star = step()
         finally:
             torch.cuda.set_sync_debug_mode("default")
-        self.assert_exact(flow, x, z)
+        self.assert_exact(flow, x_star, z)
 
     def test_x0_receives_no_gradient(self) -> None:
         flow = make_flow()

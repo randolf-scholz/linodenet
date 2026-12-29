@@ -29,8 +29,7 @@ __all__ = [
     "spectral_norm_native",
 ]
 
-from .fixpoint_iteration import fixpoint_solve
-from .fixpoint_solver import FixpointSolver
+from .fixpoint_solver import FixpointSolver, fixpoint_solve
 from .gaussian_transport import (
     bimodal_to_gaussian,
     bimodal_to_gaussian_value_and_grad,
