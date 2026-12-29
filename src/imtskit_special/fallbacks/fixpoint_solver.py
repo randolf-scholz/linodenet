@@ -13,6 +13,8 @@ from imtskit_special.batched import _TracedLinearization, make_vjp
 
 from ._export import _exportable
 
+type Operator = Callable[Concatenate[Tensor, ...], Tensor]
+
 
 class State(NamedTuple):
     budget: Tensor
@@ -131,7 +133,7 @@ class FixpointSolver:
         Second derivatives are not supported.
     """
 
-    op: Callable[Concatenate[Tensor, ...], Tensor]
+    op: Operator
     event_ndim: int | tuple[int, ...]
     maxiter: int
     atol: float
@@ -139,7 +141,7 @@ class FixpointSolver:
 
     def __init__(
         self,
-        op: Callable[Concatenate[Tensor, ...], Tensor],
+        op: Operator,
         /,
         *,
         event_ndim: int | Sequence[int] = 1,
@@ -262,7 +264,7 @@ class FixpointSolver:
                     *(grad_args.get(i) for i in range(len(args))),
                 )
 
-        self._solve = _exportable(Solve, _solve_meta)
+        self.solver: Operator = _exportable(Solve, _solve_meta)
 
     def __call__(self, x0: Tensor, /, *args: Tensor) -> Tensor:
         r"""Return the fixed point of $x ↦ f_θ(x, z)$, where $z$ is `args`, starting from `x0`."""
@@ -279,7 +281,7 @@ class FixpointSolver:
         params = self.vjp.state_dict
 
         # Note: `torch.while_loop` cannot capture numbers that are symbolic when compiling.
-        return self._solve(
+        return self.solver(
             x0,
             torch.as_tensor(self.maxiter, dtype=torch.int32, device=x0.device),
             torch.as_tensor(self.atol, dtype=x0.dtype, device=x0.device),
