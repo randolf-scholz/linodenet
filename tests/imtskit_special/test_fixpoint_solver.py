@@ -25,7 +25,7 @@ class Mode(StrEnum):
 
 
 class AffineFlow(nn.Module):
-    r"""Owns a solver for $x = xAᵀ + b + y$ that is bound to its own method."""
+    r"""Owns a solver for $x = xAᵀ + b + z$ that is bound to its own method."""
 
     steps: Tensor
     scale: Tensor
@@ -38,12 +38,12 @@ class AffineFlow(nn.Module):
         self.register_buffer("scale", torch.ones_like(bias))
         self.solver = FixpointSolver(self.step, maxiter=512, atol=1e-12, rtol=0.0)
 
-    def step(self, x: Tensor, y: Tensor, /) -> Tensor:
-        return self.scale * F.linear(x, self.weight, self.bias) + self.steps * y
+    def step(self, x: Tensor, z: Tensor, /) -> Tensor:
+        return self.scale * F.linear(x, self.weight, self.bias) + self.steps * z
 
     # Note: Strict export does not support positional-only arguments.
-    def forward(self, y: Tensor) -> Tensor:
-        return self.solver(torch.zeros_like(y), y)
+    def forward(self, z: Tensor) -> Tensor:
+        return self.solver(torch.zeros_like(z), z)
 
 
 def make_flow(*, device: str = "cpu") -> AffineFlow:
@@ -110,17 +110,17 @@ class TestFixpointSolver(TestSuite):
     DYNAMO_OPTIONS = {"trace_autograd_ops": True, "compiled_autograd": False}
 
     def assert_exact(
-        self, flow: Any, x: Tensor, y: Tensor, /, *, scale: float = 1.0
+        self, flow: Any, x: Tensor, z: Tensor, /, *, scale: float = 1.0
     ) -> None:
-        r"""Compare with $x = (s⋅b + y)(𝕀 - s⋅A)⁻ᵀ$ and the gradients of $‖x‖²$."""
-        weight, bias, y_ref = (
-            t.detach().clone().requires_grad_() for t in (flow.weight, flow.bias, y)
+        r"""Compare with $x = (s⋅b + z)(𝕀 - s⋅A)⁻ᵀ$ and the gradients of $‖x‖²$."""
+        weight, bias, z_ref = (
+            t.detach().clone().requires_grad_() for t in (flow.weight, flow.bias, z)
         )
-        eye = torch.eye(3, dtype=y.dtype, device=y.device)
-        x_ref = torch.linalg.solve(eye - scale * weight, (y_ref + scale * bias).mT).mT
+        eye = torch.eye(3, dtype=z.dtype, device=z.device)
+        x_ref = torch.linalg.solve(eye - scale * weight, (z_ref + scale * bias).mT).mT
         x_ref.square().sum().backward()
         self.assert_close(x.detach(), x_ref.detach(), atol=1e-9, rtol=1e-9)
-        for actual, expected in [(flow.weight, weight), (flow.bias, bias), (y, y_ref)]:
+        for actual, expected in [(flow.weight, weight), (flow.bias, bias), (z, z_ref)]:
             assert actual.grad is not None
             assert expected.grad is not None
             self.assert_close(actual.grad, expected.grad, atol=1e-8, rtol=1e-8)
@@ -129,23 +129,23 @@ class TestFixpointSolver(TestSuite):
     @pytest.mark.parametrize("mode", list(Mode), ids=str)
     def test_closed_form(self, mode: Mode, device: str) -> None:
         flow = make_flow(device=device)
-        y = make_input(device=device)
+        z = make_input(device=device)
 
-        def forward_backward(y: Tensor) -> Tensor:
-            x = flow(y)
+        def forward_backward(z: Tensor) -> Tensor:
+            x = flow(z)
             x.square().sum().backward()
             return x.detach()
 
         match mode:
             case Mode.EAGER:
-                x = forward_backward(y)
+                x = forward_backward(z)
             case Mode.COMPILE_FORWARD:
-                x = torch.compile(flow, fullgraph=True)(y)
+                x = torch.compile(flow, fullgraph=True)(z)
                 x.square().sum().backward()
             case Mode.COMPILE_BACKWARD:
                 with torch._dynamo.config.patch(self.DYNAMO_OPTIONS):
-                    x = torch.compile(forward_backward, fullgraph=True)(y)
-        self.assert_exact(flow, x, y)
+                    x = torch.compile(forward_backward, fullgraph=True)(z)
+        self.assert_exact(flow, x, z)
 
     @pytest.mark.parametrize("eager", [True, False], ids=["eager", "compiled"])
     def test_gradcheck(self, eager: bool) -> None:
@@ -162,14 +162,14 @@ class TestFixpointSolver(TestSuite):
         )
 
     def test_nonlinear(self) -> None:
-        r"""Check the solution of $x = \cos(x) + c$ and $∂x/∂c = 1/(1 + \sin(x))$."""
-        solver = FixpointSolver(lambda x, c: x.cos() + c, atol=1e-12, rtol=0.0)
-        c = torch.zeros(1, dtype=torch.float64, requires_grad=True)
-        x = solver(torch.zeros_like(c), c)
+        r"""Check the solution of $x = \cos(x) + z$ and $∂x/∂z = 1/(1 + \sin(x))$."""
+        solver = FixpointSolver(lambda x, z: x.cos() + z, atol=1e-12, rtol=0.0)
+        z = torch.zeros(1, dtype=torch.float64, requires_grad=True)
+        x = solver(torch.zeros_like(z), z)
         x.sum().backward()
-        assert c.grad is not None
+        assert z.grad is not None
         self.assert_close(x.detach(), 0.7390851332151607, atol=1e-10, rtol=0.0)
-        self.assert_close(c.grad, 1 / (1 + x.detach().sin()), atol=1e-10, rtol=0.0)
+        self.assert_close(z.grad, 1 / (1 + x.detach().sin()), atol=1e-10, rtol=0.0)
 
     @pytest.mark.parametrize("name", ["weight", "bias", "scale", "solution"])
     def test_in_place_change_raises(self, name: str) -> None:
@@ -188,11 +188,11 @@ class TestFixpointSolver(TestSuite):
         flow = make_flow()
         compiled = torch.compile(flow, fullgraph=True, dynamic=dynamic)
         for batch_size in (5, 7, 2):
-            y = torch.ones(batch_size, 3, dtype=torch.float64, requires_grad=True)
+            z = torch.ones(batch_size, 3, dtype=torch.float64, requires_grad=True)
             flow.zero_grad()
-            x = compiled(y)
+            x = compiled(z)
             x.square().sum().backward()
-            self.assert_exact(flow, x, y)
+            self.assert_exact(flow, x, z)
 
     def test_x0_receives_no_gradient(self) -> None:
         flow = make_flow()
@@ -210,16 +210,16 @@ class TestFixpointSolver(TestSuite):
         r"""Check that a compiled function does not mix up different solvers."""
 
         @torch.compile(fullgraph=True)
-        def solve(solver: FixpointSolver, y: Tensor) -> Tensor:
-            return solver(torch.zeros_like(y), y)
+        def solve(solver: FixpointSolver, z: Tensor) -> Tensor:
+            return solver(torch.zeros_like(z), z)
 
         for scale in (1.0, 0.5, 0.25):
             flow = make_flow()
             flow.scale.fill_(scale)
-            y = make_input()
-            x = solve(flow.solver, y)
+            z = make_input()
+            x = solve(flow.solver, z)
             x.square().sum().backward()
-            self.assert_exact(flow, x, y, scale=scale)
+            self.assert_exact(flow, x, z, scale=scale)
 
     @pytest.mark.parametrize("closure", [False, True], ids=["argument", "closure"])
     def test_compiled_module_op(self, closure: bool) -> None:
@@ -230,19 +230,19 @@ class TestFixpointSolver(TestSuite):
                 super().__init__()
                 self.flow = flow
 
-            def forward(self, x: Tensor, y: Tensor, /) -> Tensor:
-                return self.flow.step(x, y)
+            def forward(self, x: Tensor, z: Tensor, /) -> Tensor:
+                return self.flow.step(x, z)
 
         flow = make_flow()
         solver = FixpointSolver(Step(flow), maxiter=512, atol=1e-12, rtol=0.0)
-        y = make_input()
+        z = make_input()
         x = (
-            torch.compile(lambda y: solver(torch.zeros_like(y), y), fullgraph=True)(y)
+            torch.compile(lambda z: solver(torch.zeros_like(z), z), fullgraph=True)(z)
             if closure
-            else torch.compile(solver.__call__, fullgraph=True)(torch.zeros_like(y), y)
+            else torch.compile(solver.__call__, fullgraph=True)(torch.zeros_like(z), z)
         )
         x.square().sum().backward()
-        self.assert_exact(flow, x, y)
+        self.assert_exact(flow, x, z)
 
     def test_buffer_and_parameter_updates(self) -> None:
         r"""Check that compiled code uses the current state of the module."""
@@ -252,10 +252,10 @@ class TestFixpointSolver(TestSuite):
         flow.scale.fill_(0.5)
         with torch.no_grad():
             flow.bias.mul_(3)
-        y = make_input()
-        x = compiled(y)
+        z = make_input()
+        x = compiled(z)
         x.square().sum().backward()
-        self.assert_exact(flow, x, y, scale=0.5)
+        self.assert_exact(flow, x, z, scale=0.5)
 
     def test_deepcopy(self) -> None:
         r"""Check that the copy solves with its own parameters."""
@@ -263,10 +263,10 @@ class TestFixpointSolver(TestSuite):
         clone = deepcopy(flow)
         with torch.no_grad():
             clone.bias.mul_(3)
-        y = make_input()
-        x = clone(y)
+        z = make_input()
+        x = clone(z)
         x.square().sum().backward()
-        self.assert_exact(clone, x, y)
+        self.assert_exact(clone, x, z)
         assert flow.bias.grad is None
         assert flow.state_dict().keys() == {"weight", "bias", "steps", "scale"}
 
@@ -283,8 +283,8 @@ class TestFixpointSolver(TestSuite):
     def test_backward_after_solver_is_deleted(self) -> None:
         r"""Check that the autograd graph keeps the solver alive."""
         flow = make_flow()
-        bias, y = flow.bias, make_input()
-        x = flow(y)
+        bias, z = flow.bias, make_input()
+        x = flow(z)
         del flow
         gc.collect()
         x.sum().backward()
@@ -308,10 +308,10 @@ class TestFixpointSolver(TestSuite):
 
     def test_non_contiguous_input(self) -> None:
         flow = make_flow()
-        y = torch.arange(15.0, dtype=torch.float64).view(3, 5).mT.requires_grad_()
-        x = flow(y)
+        z = torch.arange(15.0, dtype=torch.float64).view(3, 5).mT.requires_grad_()
+        x = flow(z)
         x.square().sum().backward()
-        self.assert_exact(flow, x, y)
+        self.assert_exact(flow, x, z)
 
     def test_captured_tensor_raises(self) -> None:
         c = torch.ones(2, requires_grad=True)
@@ -320,7 +320,7 @@ class TestFixpointSolver(TestSuite):
             solver(torch.zeros(2))
 
     def test_shape_mismatch_raises(self) -> None:
-        solver = FixpointSolver(lambda x, y: 0.5 * x + y)
+        solver = FixpointSolver(lambda x, z: 0.5 * x + z)
         with pytest.raises(UncapturedHigherOrderOpError, match="same metadata"):
             solver(torch.zeros(3), torch.ones(2, 3))
 
