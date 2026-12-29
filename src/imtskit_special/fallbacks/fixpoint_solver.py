@@ -21,20 +21,12 @@ class FixpointSolution(NamedTuple):
     r"""Fixed point solution."""
 
     x: Tensor
-    residual: Tensor
+    converged: Tensor
     budget: int
 
     maxiter: int
     atol: float
     rtol: float
-
-
-class _LoopState(NamedTuple):
-    r"""Loop state for forward fixed-point iteration."""
-
-    x: Tensor
-    residual: Tensor
-    budget: Tensor
 
 
 class State(NamedTuple):
@@ -54,6 +46,9 @@ def _iterate(
 ) -> Tensor:
     r"""Iterate $x ← f(x)$ until the elementwise change is within the tolerance.
 
+    Elements that are NaN or infinite count as converged, so that they do not use up the
+    budget, while the other samples still converge.
+
     Only the last evaluation of `fn` is differentiable, the iterates before it are treated
     as constants.
     """
@@ -69,7 +64,8 @@ def _iterate(
         def body_fn(state: State, /) -> State:
             x = fn(state.x).contiguous()
             residual = (x - state.x).abs()
-            converged = (residual <= rtol * x.abs() + atol).all()
+            # Note: Unlike `(residual <= tolerance).all()`, this stops for NaN and inf.
+            converged = ~(residual > rtol * x.abs() + atol).any()
             return State(state.budget - 1, converged, x)
 
         initial_state = State(budget=maxiter, converged=converged0, x=x0)
@@ -77,6 +73,37 @@ def _iterate(
 
     # Evaluate `fn` once more with gradient tracking.
     return fn(final_state.x)
+
+
+def _iterate_python(
+    fn: Callable[[Tensor], Tensor],
+    /,
+    x0: Tensor,
+    *,
+    maxiter: Tensor,
+    atol: Tensor,
+    rtol: Tensor,
+) -> Tensor:
+    r"""Like `_iterate`, but with a Python loop, so `fn` can use `torch.autograd.grad`."""
+    with torch.no_grad():
+        converged0 = torch.zeros((), dtype=torch.bool, device=x0.device)
+
+        def cond_fn(s: State, /) -> Tensor:
+            return (s.budget > 0) & ~s.converged
+
+        def body_fn(s: State, /) -> State:
+            x = fn(s.x)
+            residual = (x - s.x).abs()
+            # Note: Unlike `(residual <= tolerance).all()`, this stops for NaN and inf.
+            converged = ~(residual > rtol * x.abs() + atol).any()
+            return State(s.budget - 1, converged, x)
+
+        state = State(budget=maxiter, converged=converged0, x=x0)
+        while cond_fn(state):
+            state = body_fn(state)
+
+    # Evaluate `fn` once more with gradient tracking.
+    return fn(state.x)
 
 
 def _solve_meta(x0: Tensor, *_: Tensor) -> Tensor:
@@ -101,7 +128,7 @@ class FixpointSolver:
     and returns the gradients $(∂f/∂z)ᵀu$ and $(∂f/∂θ)ᵀu$. The initial guess `x0` receives
     no gradient. Both iterations converge if $f$ is a contraction in $x$. They stop when
     the elementwise change is at most $\mathrm{atol} + \mathrm{rtol}|x|$, or after
-    `maxiter` steps.
+    `maxiter` steps. Elements that become NaN or infinite count as converged.
 
     Both iterations use `torch.while_loop`, so that `torch.compile` captures them. The
     backward iteration evaluates $(∂f/∂x)ᵀu$ with `make_vjp`, which traces `op` once.
@@ -338,75 +365,6 @@ class FixpointSolver:
         self.__init__(state.pop("op"), **state)
 
 
-def _python_while_loop(
-    cond_fn: Callable[[_LoopState], Tensor | bool],
-    body_fn: Callable[[_LoopState], _LoopState],
-    state: _LoopState,
-    /,
-) -> _LoopState:
-    while cond_fn(state):
-        state = body_fn(state)
-    return state
-
-
-@torch.no_grad()
-def _fixpoint_solve_impl(
-    fn: Callable[[Tensor], Tensor],
-    x0: Tensor,
-    /,
-    maxiter: Tensor,
-    atol: Tensor,
-    rtol: Tensor,
-) -> _LoopState:
-    def cond_fn(state: _LoopState, /) -> Tensor:
-        x, residual, budget = state
-        tolerance = rtol * x.abs() + atol
-        return (budget > 0) & (residual > tolerance).any()
-
-    def body_fn(state: _LoopState, /) -> _LoopState:
-        x_prev, _, budget = state
-        x = fn(x_prev)
-        r = (x - x_prev).abs()
-        return _LoopState(x, r, budget - 1)
-
-    r0 = torch.full_like(x0, torch.inf)
-    # Note: x0.clone() needed in case fn uses x0 which leads to alias error.
-    initial_state = _LoopState(x0.clone(), r0, maxiter)
-
-    return torch.while_loop(cond_fn, body_fn, (initial_state,))
-
-
-@torch.no_grad()
-def _fallback_solve_impl(
-    fn: Callable[[Tensor], Tensor],
-    x0: Tensor,
-    /,
-    *,
-    maxiter: Tensor,
-    atol: Tensor,
-    rtol: Tensor,
-) -> _LoopState:
-    def cond_fn(state: _LoopState, /) -> Tensor:
-        x, residual, budget = state
-        tolerance = rtol * x.abs() + atol
-        return (budget > 0) & (residual > tolerance).any()
-
-    def body_fn(state: _LoopState, /) -> _LoopState:
-        x_prev, _, budget = state
-        x = fn(x_prev)
-        r = (x - x_prev).abs()
-        return _LoopState(x, r, budget - 1)
-
-    r0 = torch.full_like(x0, torch.inf)
-    initial_state = _LoopState(x0, r0, maxiter)
-    final_state: _LoopState = _python_while_loop(
-        cond_fn,
-        body_fn,
-        initial_state,
-    )
-    return final_state
-
-
 def fixpoint_solve(
     fn: Callable[Concatenate[Tensor, ...], Tensor] | nn.Module,
     x0: Tensor,
@@ -421,6 +379,7 @@ def fixpoint_solve(
     Convergence requires suitable conditions on `fn`, such as contraction.
     The forward iteration stops when the elementwise change is at most
     $\mathrm{atol} + \mathrm{rtol}|x|$, or the iteration budget is exhausted.
+    Elements that become NaN or infinite count as converged.
     The returned value includes one additional evaluation of `fn` so that
     gradients reach tensor arguments and module parameters. A backward hook
     applies implicit differentiation at the approximate fixed point.
@@ -452,26 +411,26 @@ def fixpoint_solve(
     t_atol = torch.as_tensor(atol, dtype=x0.dtype, device=x0.device)
     t_rtol = torch.as_tensor(rtol, dtype=x0.dtype, device=x0.device)
 
-    sol = _fixpoint_solve_impl(
-        lambda z: fn(z, *args),
+    # Note: The last evaluation of fn picks up gradients from args and parameters.
+    x_star = _iterate(
+        lambda x: fn(x, *args),
         x0,
         maxiter=t_maxiter,
         atol=t_atol,
         rtol=t_rtol,
     )
 
-    # Note: sol.x has no gradients, add one more pass through fn,
-    #   to pick up gradients from parameters if fn is a nn.Module
-    x_star = fn(sol.x, *args)
-
     # FIXME: raises NotImplementedError in torch.compile
     # x_star, vjp_fn, *_ = torch.func.vjp(
     #     lambda z: fn(z, *args),
-    #     sol.x.clone().detach().requires_grad_(True),
+    #     x_star.clone().detach().requires_grad_(True),
     # )
 
     if not x_star.requires_grad:
         return x_star
+
+    # Note: The hook must not refer to x_star, which would create a reference cycle.
+    x_ref = x_star.detach().clone()
 
     def backward_hook(g: Tensor | None, /) -> Tensor | None:
         if g is None:
@@ -485,20 +444,20 @@ def fixpoint_solve(
             # FIXME: https://github.com/pytorch/pytorch/issues/179510
             #  cant use torch.func.vjp due to torch.compile bug.
             # we also need ∂f/∂x for the backward pass
-            z0 = sol.x.clone().detach().requires_grad_(True)
+            z0 = x_ref.clone().requires_grad_(True)
             f0 = fn(z0, *args)
             vjp_fn = lambda u: torch.autograd.grad(f0, z0, u, retain_graph=True)
 
         # SEC: solve u = g + (∂f/∂x)ᵀu by fixed point iteration
         # FIXME: vjp_fn doesn't compose with while_loop when compiling.
         #  raises UncapturedHigherOrderOpError
-        return _fallback_solve_impl(
+        return _iterate_python(
             lambda u: g + vjp_fn(u)[0],
             g,
             maxiter=t_maxiter,
             atol=t_atol,
             rtol=t_rtol,
-        ).x
+        )
 
     # SEC: return ∂y/∂x = (∂f/∂θ)ᵀu⁎
     x_star.register_hook(backward_hook)
