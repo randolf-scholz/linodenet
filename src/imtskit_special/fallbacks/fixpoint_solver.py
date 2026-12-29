@@ -270,12 +270,12 @@ class FixpointSolver:
         x0 = x0.detach()
 
         if torch.is_grad_enabled() and not torch.compiler.is_exporting():
-            # Trace before the backward pass, which compilers run on fake tensors. This
-            # also raises if `op` captures tensors, which would not receive gradients.
+            # Raise early if `op` captures tensors, which would not receive gradients. The
+            # backward pass also checks this, but does not run if no input requires gradients.
             # Note: Exported programs trace in the first backward pass instead, since the
             #   parameters are fake tensors during the export.
             tensors = (t.detach().contiguous() for t in (x0, *args))
-            self.vjp.ensure_traced(*tensors)  # type: ignore
+            self.vjp.ensure_traced(*tensors)
 
         # Note: `torch.while_loop` cannot capture numbers that are symbolic when compiling.
         return self.solve(

@@ -107,12 +107,40 @@ class JVP_Factory[*Xs, R: Tree](Protocol):
         r"""Return `op(*x)` and the action $U ↦ J(x)U$ over any leading direction shape."""
         ...
 
+    def ensure_traced(self, *x: *Xs) -> None:
+        r"""Trace the operator for inputs like `x`, or check that they match the existing trace.
+
+        Calling the factory does this automatically. Call it explicitly to reject
+        unsupported operators and inputs early. It does not evaluate the operator: only
+        the shapes, dtypes and devices of `x` matter, but the tensors must be contiguous.
+
+        Raises:
+            TypeError: If the operator captures tensors that are neither parameters nor
+                buffers of its module.
+            ValueError: If `x` does not match `event_ndim` or the existing trace.
+        """
+        ...
+
 
 class VJP_Factory[*Xs, R: Tree](Protocol):
     r"""Linearizes a fixed operator at any point and returns its batched VJP."""
 
     def __call__(self, *x: *Xs) -> tuple[R, Callable[[R], tuple[*Xs]]]:
         r"""Return `op(*x)` and the action $U ↦ J(x)ᵀU$ over any leading direction shape."""
+        ...
+
+    def ensure_traced(self, *x: *Xs) -> None:
+        r"""Trace the operator for inputs like `x`, or check that they match the existing trace.
+
+        Calling the factory does this automatically. Call it explicitly to reject
+        unsupported operators and inputs early. It does not evaluate the operator: only
+        the shapes, dtypes and devices of `x` matter, but the tensors must be contiguous.
+
+        Raises:
+            TypeError: If the operator captures tensors that are neither parameters nor
+                buffers of its module.
+            ValueError: If `x` does not match `event_ndim` or the existing trace.
+        """
         ...
 
 
@@ -376,7 +404,7 @@ class _TracedLinearization:
         )
 
     @torch.compiler.assume_constant_result
-    def ensure_traced(self, *x: Tensor) -> None:
+    def ensure_traced(self, *x: Any) -> None:
         r"""Trace on the first call; reject a different signature later.
 
         Also builds the batched parts of the trace for the pattern of batched
