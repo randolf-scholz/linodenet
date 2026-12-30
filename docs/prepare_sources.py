@@ -2,6 +2,7 @@ r"""Prepare Zensical sources: stage content and assets, and generate API Markdow
 # ruff: file-ignore[INP001]
 
 import ast
+import hashlib
 import posixpath
 import shutil
 import tomllib
@@ -61,6 +62,7 @@ class Module:
     is_package: bool
     kinds: Mapping[str, str]
     nodes: Sequence[ast.stmt]
+    digest: str
 
 
 def write_page(
@@ -70,6 +72,7 @@ def write_page(
     output_dir: Path,
     nav_parts: tuple[str, ...],
     symbol_type: str,
+    digest: str,
     members: Sequence[str] = (),
     nav: Navigation,
     documented_identifiers: set[str],
@@ -85,8 +88,11 @@ def write_page(
     output_path.parent.mkdir(parents=True, exist_ok=True)
     with output_path.open("w", encoding="utf-8") as file:
         title = identifier.rsplit(".", 1)[-1]
+        # Zensical caches pages by their Markdown, which does not contain docstrings.
+        # The digest of the module's source invalidates the cache when they change.
         file.write(
-            f"---\ntitle: {title}\nsymbol_type: {symbol_type}\n---\n\n"
+            f"---\ntitle: {title}\nsymbol_type: {symbol_type}\n"
+            f"source_digest: {digest}\n---\n\n"
             f"::: {identifier}\n"
         )
         if members:
@@ -188,6 +194,7 @@ def get_modules(source_dir: Path, /) -> dict[str, Module]:
             is_package=is_package,
             kinds=get_kinds(tree.body, exports),
             nodes=tree.body,
+            digest=hashlib.sha256(source.encode()).hexdigest(),
         )
     return modules
 
@@ -365,6 +372,7 @@ def document_module_definitions(
             output_dir=output_dir,
             nav_parts=(*module.identifier.split("."), node.name),
             symbol_type=symbol_type,
+            digest=module.digest,
             members=members,
             nav=nav,
             documented_identifiers=documented_identifiers,
@@ -400,6 +408,7 @@ def main() -> None:
             output_dir=staging_dir,
             nav_parts=tuple(module.identifier.split(".")),
             symbol_type="module",
+            digest=module.digest,
             nav=nav,
             documented_identifiers=documented_identifiers,
         )
