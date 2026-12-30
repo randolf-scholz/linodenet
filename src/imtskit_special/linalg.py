@@ -20,33 +20,33 @@ def principal_eigenvector3(A: Tensor, /) -> Tensor:  # [..., 3, 3] -> [..., 3]
     r"""Unit eigenvector for the largest eigenvalue of a real symmetric 3×3 matrix.
 
     The sign is arbitrary. If the largest eigenvalue is repeated, some unit vector
-    of its eigenspace is returned (for A = c*I, a canonical basis vector).
+    of its eigenspace is returned (for A = c⋅I, a canonical basis vector).
     """
     I = torch.eye(3, dtype=A.dtype, device=A.device)
     tiny = torch.finfo(A.dtype).tiny  # avoids 0/0
 
-    # Remove the scalar part and rescale to max|B| = 1. Afterwards B = 0 iff A = c*I.
+    # Remove the scalar part and rescale to max|B| = 1. Afterwards B = 0 iff A = c⋅I.
     B = A - A[..., :1, :1] * I
     scale = B.abs().amax(dim=(-2, -1), keepdim=True)
     B = B / scale.clamp_min(tiny)
 
-    # Normalize such that tr(B) = 0 and tr(B^2) = 6. The characteristic polynomial
-    # becomes x^3 - 3x - 2r with r = det(B) / 2.
+    # Normalize such that tr(B) = 0 and tr(B²) = 6. The characteristic polynomial
+    # becomes x³ - 3x - 2r with r = det(B) / 2.
     B = B - B.diagonal(dim1=-2, dim2=-1).mean(-1)[..., None, None] * I
     p = vector_norm(B, dim=(-2, -1), keepdim=True) / 6**0.5
     B = B / p.clamp_min(tiny)
 
-    # The most isolated eigenvalue is the largest if r >= 0, else the smallest.
+    # The most isolated eigenvalue is the largest if r≥0, else the smallest.
     # Flip the sign in the latter case, so that it is always the largest one of S.
     b0, b1, b2 = B.unbind(-2)
     r = vecdot(b0, cross(b1, b2)) / 2
     flip = r < 0
     S = torch.where(flip[..., None, None], -B, B)
-    lam = 2 * torch.cos(torch.acos(r.abs().clamp(max=1)) / 3)  # in [sqrt(3), 2]
+    λ = 2 * torch.cos(torch.acos(r.abs().clamp(max=1)) / 3)  # in [√3, 2]
 
-    # Cross products of the rows of M = S - lam*I give adj(M) = g * w w^T with g in [6, 9].
-    # Its largest row has norm >= g / sqrt(3), so the normalization is always safe.
-    M = S - lam[..., None, None] * I
+    # Cross products of the rows of M = S - λ*I give adj(M) = g ⋅ w wᵀ with g∈[6, 9].
+    # Its largest row has norm ≥ g/√3, so the normalization is always safe.
+    M = S - λ[..., None, None] * I
     C = cross(M.roll(-1, dims=-2), M.roll(-2, dims=-2))
     k = C.diagonal(dim1=-2, dim2=-1).argmax(-1)
     w = C.take_along_dim(k[..., None, None], dim=-2).squeeze(-2)
@@ -59,12 +59,12 @@ def principal_eigenvector3(A: Tensor, /) -> Tensor:  # [..., 3, 3] -> [..., 3]
     u = u / vector_norm(u, dim=-1, keepdim=True)
     v = cross(w, u)
 
-    # If flipped, B w = -lam w, and the answer is the top eigenvector of B restricted
-    # to span(u, v), i.e. of [[a, b], [b, lam - a]] (the trace is lam as tr(B) = 0).
+    # If flipped, B w = -λ⋅w, and the answer is the top eigenvector of B restricted
+    # to span(u, v), i.e. of [[a, b], [b, λ - a]] (the trace is λ as tr(B) = 0).
     Bu = vecdot(B, u[..., None, :])  # unlike `B @ u`, this can be fused.
     a = vecdot(u, Bu)
     b = vecdot(v, Bu)
-    theta = torch.atan2(2 * b, 2 * a - lam)[..., None] / 2
+    theta = torch.atan2(2 * b, 2 * a - λ)[..., None] / 2
     x = torch.cos(theta) * u + torch.sin(theta) * v
 
     return torch.where(flip[..., None], x, w)
