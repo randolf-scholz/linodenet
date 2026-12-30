@@ -46,3 +46,6 @@
 [submodule "third_party/t-PatchGNN"]
 	path = third_party/t-PatchGNN
 	url = https://github.com/usail-hkust/t-PatchGNN.git
+[submodule "third_party/extension-cpp"]
+	path = third_party/extension-cpp
+	url = https://github.com/pytorch/extension-cpp.git
