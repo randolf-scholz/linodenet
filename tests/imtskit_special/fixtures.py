@@ -54,7 +54,7 @@ class TestOperatorRegistration(ABC):
 
     ```python
     @pytest.fixture(
-        params=[torch.ops.imtskit_special.spectral_norm.default, spectral_norm_py],
+        params=[torch.ops.imtskit_special.hard_bend.default, hard_bend_py],
         ids=["cpp", "python"],
     )
     def op(self, request: pytest.FixtureRequest) -> Operator:

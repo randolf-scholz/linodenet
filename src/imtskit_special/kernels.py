@@ -10,7 +10,6 @@ __all__ = [
     "hard_bend",
     "ndtri_exp",
     "singular_triplet",
-    "spectral_norm",
     "bimodal_to_gaussian",
     "bimodal_to_gaussian_value_and_grad",
     "gaussian_to_bimodal",
@@ -59,7 +58,6 @@ def _select_fns() -> Kernels:
 FALLBACKS: Final[Kernels] = Kernels(
     ndtri_exp=PY.ndtri_exp,
     singular_triplet=PY.singular_triplet,
-    spectral_norm=PY.spectral_norm,
     hard_bend=PY.hard_bend,
     bimodal_to_gaussian=PY.bimodal_to_gaussian,
     bimodal_to_gaussian_value_and_grad=PY.bimodal_to_gaussian_value_and_grad,
@@ -74,7 +72,6 @@ FALLBACKS: Final[Kernels] = Kernels(
 COMPILED: Final[Kernels] = Kernels(
     ndtri_exp=CPP.ndtri_exp,
     singular_triplet=CPP.singular_triplet,
-    spectral_norm=CPP.spectral_norm,
     hard_bend=CPP.hard_bend,
     bimodal_to_gaussian=CPP.bimodal_to_gaussian,
     bimodal_to_gaussian_value_and_grad=CPP.bimodal_to_gaussian_value_and_grad,
@@ -91,7 +88,6 @@ KERNELS: Final[Kernels] = _select_fns()
 hard_bend: Final            = KERNELS.hard_bend
 ndtri_exp: Final            = KERNELS.ndtri_exp
 singular_triplet: Final     = KERNELS.singular_triplet
-spectral_norm: Final        = KERNELS.spectral_norm
 bimodal_to_gaussian: Final  = KERNELS.bimodal_to_gaussian
 gaussian_to_bimodal: Final  = KERNELS.gaussian_to_bimodal
 gaussian_to_mixture: Final  = KERNELS.gaussian_to_mixture

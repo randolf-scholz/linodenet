@@ -43,7 +43,7 @@ _gaussian_to_mixture_cases = {
     ),
 }
 
-_spectral_norm_cases = {
+_singular_triplet_cases = {
     "matrix": (
         (torch.randn(4, 3),),
         {
@@ -80,8 +80,7 @@ EXAMPLE_ARGS: dict[str, dict[str, tuple[tuple, dict]]] = {
         "vector": ((-torch.rand(10),), {}),
         "batch": ((-torch.rand(4, 3),), {}),
     },
-    "singular_triplet": _spectral_norm_cases,
-    "spectral_norm": _spectral_norm_cases,
+    "singular_triplet": _singular_triplet_cases,
 }
 
 

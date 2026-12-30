@@ -24,9 +24,6 @@ __all__ = [
     "ndtri_exp",
     "ndtri_exp_naive",
     "singular_triplet",
-    "singular_triplet_native",
-    "spectral_norm",
-    "spectral_norm_native",
 ]
 
 from .fixpoint_solver import FixpointSolver, fixpoint_solve
@@ -46,7 +43,4 @@ from .matrix_functions import matrix_log
 from .ndtri_exp import ndtri_exp, ndtri_exp_naive
 from .singular_triplet import (
     singular_triplet,
-    singular_triplet_native,
-    spectral_norm,
-    spectral_norm_native,
 )

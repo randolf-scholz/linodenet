@@ -1,7 +1,7 @@
 # The dominant singular triplet
 
-Background for `singular_triplet` and `spectral_norm`, implemented in `csrc/libimtskit_special/singular_triplet.cpp` and
-`fallbacks/singular_triplet.py`.
+Background for `singular_triplet`, implemented in `csrc/libimtskit_special/singular_triplet.cpp` and
+`fallbacks/singular_triplet.py`, and its shorthand `spectral_norm`.
 
 **Notation:** $A ∈ ℝ^{m×n}$ has singular values $σ₁ ≥ σ₂ ≥ … ≥ 0$. The vectors $u ∈ ℝᵐ$ and $v ∈ ℝⁿ$ always have unit
 norm, and $ũ = Av$ and $ṽ = Aᵀu$ denote the unnormalized updates.

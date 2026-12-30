@@ -16,7 +16,6 @@ __all__ = [
     "mixture_to_gaussian_value_and_grad",
     "ndtri_exp",
     "singular_triplet",
-    "spectral_norm",
 ]
 
 import logging
@@ -36,6 +35,7 @@ from .interfaces import (
     NEWTON_MAXITER,
     POWER_MAXITER,
     KnownFunctions,
+    SingularTripletResult,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -53,7 +53,6 @@ _COMPILE_ENV_VAR: Final[str] = "IMTSKIT_SPECIAL_COMPILE"
 r"""Environment variable that enables JIT compilation as a development fallback."""
 _OPERATOR_SOURCE_FILES: Final[dict[str, str]] = {
     "singular_triplet": "singular_triplet.cpp",
-    "spectral_norm": "singular_triplet.cpp",
     "ndtri_exp": "ndtri_exp.cpp",
     "hard_bend": "hard_bend.cpp",
     "bimodal_to_gaussian": "gaussian_transport.cpp",
@@ -311,27 +310,6 @@ def ndtri_exp(log_p: Tensor, /) -> Tensor:
     return _ndtri_exp(log_p)
 
 
-def spectral_norm(
-    A: Tensor,
-    /,
-    *,
-    u0: Tensor | None = None,
-    v0: Tensor | None = None,
-    maxiter: int | None = None,
-    atol: float = 1e-6,
-    rtol: float = 1e-6,
-) -> Tensor:
-    r"""Computes the spectral norm.
-
-    `maxiter` is the maximum number of power iterations. It must be positive and is
-    rounded down to a multiple of 8, but at least 8 iterations are always allowed,
-    since convergence is only checked every 8 iterations.
-    """
-    assert _spectral_norm is not None, "missing kernel"
-    maxiter = maxiter if maxiter is not None else POWER_MAXITER[A.dtype]
-    return _spectral_norm(A, u0=u0, v0=v0, maxiter=maxiter, atol=atol, rtol=rtol)
-
-
 def hard_bend(
     x: Tensor,
     /,
@@ -356,7 +334,7 @@ def singular_triplet(
     maxiter: int | None = None,
     atol: float = 1e-6,
     rtol: float = 1e-6,
-) -> tuple[Tensor, Tensor, Tensor]:
+) -> SingularTripletResult:
     r"""Return the leading singular triplet (σ, u, v).
 
     At the zero matrix the singular vectors are not unique. The kernel returns
@@ -369,7 +347,10 @@ def singular_triplet(
     """
     assert _singular_triplet is not None, "missing kernel"
     maxiter = maxiter if maxiter is not None else POWER_MAXITER[A.dtype]
-    return _singular_triplet(A, u0=u0, v0=v0, maxiter=maxiter, atol=atol, rtol=rtol)
+    sigma, u, v = _singular_triplet(
+        A, u0=u0, v0=v0, maxiter=maxiter, atol=atol, rtol=rtol
+    )
+    return SingularTripletResult(sigma, u, v)
 
 
 # endregion wrappers -------------------------------------------------------------------
@@ -388,7 +369,6 @@ _mixture_to_gaussian_value_and_grad: Fn | None = RAW_KERNELS.get("mixture_to_gau
 _hard_bend: Fn | None = RAW_KERNELS.get("hard_bend")
 _ndtri_exp: Fn | None = RAW_KERNELS.get("ndtri_exp")
 _singular_triplet: Fn | None = RAW_KERNELS.get("singular_triplet")
-_spectral_norm: Fn | None = RAW_KERNELS.get("spectral_norm")
 # fmt: on
 
 AVAILABLE_KERNELS: Final[frozenset[str]] = frozenset({

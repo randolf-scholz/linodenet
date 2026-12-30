@@ -5,24 +5,15 @@ from contextlib import nullcontext
 from functools import partial
 from typing import Any
 
-import numpy as np
 import pytest
-import scipy
 import torch
-from numpy.random import default_rng
 from torch import Tensor, nn
 
-import imtskit_special
-from imtskit_special import singular_triplet, singular_triplet_native
-from imtskit_special.compiled import (
-    singular_triplet as singular_triplet_cpp,
-    spectral_norm as spectral_norm_cpp,
-)
-from imtskit_special.fallbacks import (
-    singular_triplet as singular_triplet_py,
-    spectral_norm as spectral_norm_py,
-)
-from tests.testing import DEVICES, SEEDS_5, TestSuite, timer
+from imtskit_special import SingularTripletResult, singular_triplet, spectral_norm
+from imtskit_special.compiled import singular_triplet as singular_triplet_cpp
+from imtskit_special.fallbacks import singular_triplet as singular_triplet_py
+from imtskit_special.fallbacks.singular_triplet import _power_iter
+from tests.testing import DEVICES, SEEDS_5, TestSuite
 from tests.testing.examples import ExampleWithKnownSVD
 
 from .fixtures import Inputs, Operator, TestOperatorRegistration
@@ -33,6 +24,36 @@ _cpp_only = pytest.mark.parametrize(
     indirect=True,
     ids=["cpp"],
 )
+
+
+def spectral_norm_native(
+    A: Tensor,
+    /,
+    *,
+    u0: Tensor | None = None,  # ruff: ignore[ARG001]
+    v0: Tensor | None = None,  # ruff: ignore[ARG001]
+    maxiter: int | None = None,  # ruff: ignore[ARG001]
+    atol: float = 1e-6,  # ruff: ignore[ARG001]
+    rtol: float = 1e-6,  # ruff: ignore[ARG001]
+) -> Tensor:
+    r"""Computes the spectral norm."""
+    return torch.linalg.matrix_norm(A, ord=2)
+
+
+def singular_triplet_native(
+    A: Tensor,
+    /,
+    *,
+    u0: Tensor | None = None,  # ruff: ignore[ARG001]
+    v0: Tensor | None = None,  # ruff: ignore[ARG001]
+    maxiter: int | None = None,  # ruff: ignore[ARG001]
+    atol: float = 1e-6,  # ruff: ignore[ARG001]
+    rtol: float = 1e-6,  # ruff: ignore[ARG001]
+) -> tuple[Tensor, Tensor, Tensor]:
+    r"""Computes the singular triplet."""
+    U, S, Vh = torch.linalg.svd(A)
+    # cols of U = LSV, rows of Vh: RSV
+    return S[0], U[:, 0], Vh[0, :]
 
 
 class TestRegistration(TestOperatorRegistration):
@@ -166,7 +187,7 @@ class TestRegistration(TestOperatorRegistration):
     ("maxiter", "iterations"), [(1, 8), (8, 8), (15, 8), (16, 16), (17, 16)]
 )
 def test_maxiter_counts_iterations(
-    impl: Callable[..., tuple[Tensor, Tensor, Tensor]], maxiter: int, iterations: int
+    impl: Callable[..., SingularTripletResult], maxiter: int, iterations: int
 ) -> None:
     r"""`maxiter` counts power iterations, rounded down to a multiple of 8, but at least 8."""
     A = torch.tensor([[1.0, 0.0], [0.0, 0.99]], dtype=torch.float64)
@@ -182,11 +203,72 @@ def test_maxiter_counts_iterations(
 @pytest.mark.parametrize("impl", [singular_triplet_cpp, singular_triplet_py])
 @pytest.mark.parametrize("maxiter", [0, -1])
 def test_nonpositive_maxiter_raises(
-    impl: Callable[..., tuple[Tensor, Tensor, Tensor]], maxiter: int
+    impl: Callable[..., SingularTripletResult], maxiter: int
 ) -> None:
     r"""Without any iterations, the result would depend on the starting vectors."""
     with pytest.raises(ValueError, match="maxiter must be a positive"):
         impl(torch.eye(2), maxiter=maxiter)
+
+
+@pytest.mark.parametrize("impl", [singular_triplet_cpp, singular_triplet_py])
+@pytest.mark.parametrize("scale", [1e-12, 1.0, 1e12])
+def test_scale_invariance(
+    impl: Callable[..., SingularTripletResult], scale: float
+) -> None:
+    r"""The accuracy must not depend on the magnitude of the input."""
+    A = scale * torch.tensor([[3.0, 0.0], [0.0, 1.0]], dtype=torch.float64)
+    x = A.new_ones(2)
+    actual = impl(A, u0=x, v0=x)
+    torch.testing.assert_close(actual.sigma, A[0, 0], atol=0, rtol=1e-9)
+
+
+@pytest.mark.filterwarnings("ignore:No convergence")
+def test_compile_power_iter() -> None:
+    r"""The loop of the Python fallback must give the same result when compiled."""
+    A = torch.randn(8, 4, dtype=torch.float64)
+    u = torch.randn(8, dtype=torch.float64)
+    v = torch.randn(4, dtype=torch.float64)
+    expected = _power_iter(A, u, v, 80, 1e-6, 1e-6)
+    actual = torch.compile(_power_iter)(A, u, v, 80, 1e-6, 1e-6)
+    torch.testing.assert_close(actual, expected)
+
+
+@pytest.mark.parametrize("compiled", [False, True], ids=["eager", "compiled"])
+@pytest.mark.parametrize("device", DEVICES)
+def test_spectral_norm(device: str, *, compiled: bool) -> None:
+    r"""`spectral_norm` returns only σ, with gradient uvᵀ."""
+    A = torch.tensor([[3.0, 4.0, 0.0], [0.0, 0.0, 1.0]], device=device)
+    A.requires_grad_()
+    kwargs: dict[str, Any] = {"u0": A.new_ones(2), "v0": A.new_ones(3)}
+    fn = torch.compile(spectral_norm, fullgraph=True) if compiled else spectral_norm
+    sigma = fn(A, **kwargs)
+    assert isinstance(sigma, Tensor)
+    torch.testing.assert_close(sigma, singular_triplet(A, **kwargs).sigma)
+    torch.testing.assert_close(sigma, spectral_norm_native(A))
+    sigma.backward()
+    torch.testing.assert_close(A.grad, A.new_tensor([[0.6, 0.8, 0.0], [0.0, 0.0, 0.0]]))
+
+
+@pytest.mark.parametrize("impl", [singular_triplet_cpp, singular_triplet_py])
+def test_second_derivative(impl: Callable[..., SingularTripletResult]) -> None:
+    r"""The gradient uvᵀ of σ must itself be differentiable."""
+    A = torch.tensor([[3.0, 4.0, 1.0], [1.0, -1.0, 2.0]], dtype=torch.float64)
+    A.requires_grad_()
+    kwargs = {"u0": A.new_ones(2), "v0": A.new_ones(3), "atol": 1e-12, "rtol": 1e-12}
+    torch.autograd.gradgradcheck(lambda x: impl(x, **kwargs).sigma, (A,))
+
+
+@pytest.mark.parametrize("compiled", [False, True], ids=["eager", "compiled"])
+@pytest.mark.parametrize("impl", [singular_triplet_cpp, singular_triplet_py])
+def test_named_result(
+    impl: Callable[..., SingularTripletResult], *, compiled: bool
+) -> None:
+    fn = torch.compile(impl, fullgraph=True) if compiled else impl
+    result = fn(torch.tensor([[0.0, 2.0], [0.0, 0.0]]), v0=torch.ones(2))
+    assert isinstance(result, SingularTripletResult)
+    torch.testing.assert_close(result.sigma, torch.tensor(2.0))
+    torch.testing.assert_close(result.u, torch.tensor([1.0, 0.0]))
+    torch.testing.assert_close(result.v, torch.tensor([0.0, 1.0]))
 
 
 @pytest.mark.filterwarnings("error:No convergence")
@@ -209,7 +291,7 @@ def test_nonpositive_maxiter_raises(
     ],
 )
 def test_single_row_or_column(
-    impl: Callable[..., tuple[Tensor, Tensor, Tensor]],
+    impl: Callable[..., SingularTripletResult],
     A: list[list[float]],
     v0: list[float],
     u: list[float],
@@ -228,14 +310,6 @@ def test_single_row_or_column(
 _A = torch.tensor([[3.0, 4.0, 0.0], [0.0, 0.0, 1.0]])
 
 
-@pytest.mark.parametrize(
-    "impls",
-    [
-        (singular_triplet_cpp, singular_triplet_py),
-        (spectral_norm_cpp, spectral_norm_py),
-    ],
-    ids=["singular_triplet", "spectral_norm"],
-)
 @pytest.mark.parametrize(
     ("A", "kwargs", "error"),
     [
@@ -264,10 +338,7 @@ _A = torch.tensor([[3.0, 4.0, 0.0], [0.0, 0.0, 1.0]])
     ],
 )
 def test_same_errors_and_warnings(
-    impls: tuple[Callable[..., Any], Callable[..., Any]],
-    A: Tensor,
-    kwargs: dict[str, Any],
-    error: type[Exception] | None,
+    A: Tensor, kwargs: dict[str, Any], error: type[Exception] | None
 ) -> None:
     r"""The C++ and Python versions must emit identical errors and warnings."""
     options: dict[str, Any] = {
@@ -276,7 +347,7 @@ def test_same_errors_and_warnings(
         **kwargs,
     }
     messages = []
-    for impl in impls:
+    for impl in (singular_triplet_cpp, singular_triplet_py):
         with warnings.catch_warnings(record=True) as record:
             warnings.simplefilter("always")
             with pytest.raises(error) if error is not None else nullcontext() as exc:
@@ -289,21 +360,9 @@ def test_same_errors_and_warnings(
     assert messages[0] == messages[1]
 
 
-def random_rank_one_matrix(m: int, n: int) -> np.ndarray:
-    rng = default_rng(seed=0)
-    ustar = rng.standard_normal(m)
-    vstar = rng.standard_normal(n)
-    return np.outer(ustar, vstar)
-
-
 def inner(x: Tensor, y: Tensor) -> Tensor:
     r"""Compute the inner product."""
     return torch.einsum("..., ... ->", x, y)
-
-
-def scaled_norm(x: Tensor) -> Tensor:
-    r"""Scaled norm of a tensor."""
-    return x.pow(2).mean().sqrt()
 
 
 def align_signs(
@@ -315,51 +374,6 @@ def align_signs(
     if residual <= flipped_residual:
         return u, v
     return -u, -v
-
-
-def compute_singular_triplet_impl(
-    impl: Callable[..., tuple[Tensor, Tensor, Tensor]],
-    shape: tuple[int, int],
-    **kwargs: Any,
-) -> tuple[Tensor, Tensor]:
-    r"""Test the spectral norm implementation."""
-    m, n = shape
-    A0 = torch.randn(m, n)
-
-    # outer gradients
-    g_s = torch.randn(())
-    g_u = torch.randn(m)
-    g_v = torch.randn(n)
-
-    # Native Forward
-    A_native = nn.Parameter(A0.clone())
-    s_native, u_native, v_native = singular_triplet_native(A_native)
-
-    # Native Backward
-    r_native = inner(g_s, s_native) + inner(g_u, u_native) + inner(g_v, v_native)
-    r_native.backward()
-
-    # Native Gradient
-    assert A_native.grad is not None
-    g_native = A_native.grad.clone().detach()
-
-    # Custom Forward
-    A_custom = nn.Parameter(A0.clone())
-    s_custom, u_custom, v_custom = impl(A_custom, **kwargs)
-
-    # Custom Backward
-    r_custom = inner(g_s, s_custom) + inner(g_u, u_custom) + inner(g_v, v_custom)
-    r_custom.backward()
-
-    # Custom Gradient
-    assert A_custom.grad is not None
-    g_custom = A_custom.grad.clone().detach()
-
-    # Compute the errors
-    err_value = (s_custom - s_native).norm() / s_native.norm()
-    err_grads = (g_custom - g_native).norm() / g_native.norm()
-
-    return err_value, err_grads
 
 
 CORRECTNESS_SINGULAR_TRIPLETS = {
@@ -393,184 +407,43 @@ CORRECTNESS_SHAPES: list[tuple[int, int]] = [
 ]
 
 
-class TestBasic:
-    RANK_ONE_SHAPES: list[tuple[int, int]] = [
-        (1, 1),
-        (1, 2),
-        (1, 4),
-        (1, 16),
-        (1, 64),
-        (1, 256),
-        (2, 1),
-        (4, 1),
-        (16, 1),
-        (64, 1),
-        (256, 1),
-    ]
-    SHAPES: list[tuple[int, int]] = [
-        # square matrices
-        (2, 2),
-        (4, 4),
-        (16, 16),
-        (64, 64),
-        (256, 256),
-        # rectangular matrices
-        (16, 64),
-        (256, 64),
-    ]
-    DIMS = [2, 4, 16, 64, 256]
-    ATOL = 1e-3
-    RTOL = 1e-5
+class TestNativeComparison:
+    r"""Compare average errors of values and gradients with the native SVD."""
 
-    SVD_METHODS: dict[str, Callable] = {
-        "numpy_svd": np.linalg.svd,
-        "scipy_svd": scipy.linalg.svd,
-        "torch_svd": torch.linalg.svd,
-        "imtskit_svd": singular_triplet,
-    }
+    VALUE_TOL = 1e-5
+    GRADS_TOL = 1e-3
 
-    @pytest.mark.parametrize("seed", SEEDS_5, ids="seed={}".format)
-    @pytest.mark.parametrize(
-        ("atol", "rtol"), [pytest.param(ATOL, RTOL, id=f"atol={ATOL},rtol={RTOL}")]
-    )
-    @pytest.mark.parametrize("shape", SHAPES, ids=lambda shape: f"{shape=}")
-    @pytest.mark.parametrize("method", SVD_METHODS)
-    def test_svd_rank_one(
-        self,
-        method: str,
-        *,
-        shape: tuple[int, int],
-        seed: int,
-        atol: float,
-        rtol: float,
+    def check_average_errors(
+        self, shape: tuple[int, int], loss: Callable[..., Tensor]
     ) -> None:
-        r"""Checks that the singular triplet method works for rank one matrices."""
-        torch.manual_seed(seed)
-        m, n = shape
-        matrix = random_rank_one_matrix(m, n)
-
-        match self.SVD_METHODS[method]:
-            case scipy.linalg.svd:
-                A = matrix
-                U, S, Vh = scipy.linalg.svd(A)
-                # cols of U = LSV, rows of Vh: RSV
-                u, s, v = U[:, 0], S[0], Vh[0, :]
-                assert np.allclose(s * np.outer(u, v), A, atol=atol, rtol=rtol)
-            case np.linalg.svd:
-                A = matrix
-                U, S, Vh = np.linalg.svd(A)
-                # cols of U = LSV, rows of Vh: RSV
-                u, s, v = U[:, 0], S[0], Vh[0, :]
-                assert np.allclose(s * np.outer(u, v), A, atol=atol, rtol=rtol)
-            case torch.linalg.svd:
-                B = torch.from_numpy(matrix)
-                U, S, Vh = torch.linalg.svd(B)
-                # cols of U = LSV, rows of Vh: RSV
-                u, s, v = U[:, 0], S[0], Vh[0, :]
-                assert torch.allclose(s * torch.outer(u, v), B, atol=atol, rtol=rtol)
-            case imtskit_special.singular_triplet:
-                B = torch.from_numpy(matrix)
-                s, u, v = singular_triplet(B)
-                assert torch.allclose(s * torch.outer(u, v), B, atol=atol, rtol=rtol)
-            case _:
-                raise ValueError(f"Unknown method: {method}")
-
-    @pytest.mark.xfail(reason="Matrices badly conditioned.")
-    @pytest.mark.parametrize("value_tol", [1e-5])
-    @pytest.mark.parametrize("grads_tol", [1e-3])
-    def test_grad(self, value_tol: float, grads_tol: float) -> None:
-        r"""Test the singular triplet."""
-        err_vals = []
-        err_grad = []
         torch.manual_seed(0)
+        value_errors = []
+        grads_errors = []
         for _ in range(100):
-            m, n = 32, 32
-            err_value, err_grads = compute_singular_triplet_impl(
-                singular_triplet, (m, n)
-            )
-            err_vals.append(err_value.item())
-            err_grad.append(err_grads.item())
-        avgerr_vals = sum(err_vals) / len(err_vals)
-        avgerr_grad = sum(err_grad) / len(err_grad)
-        print(f"Average Error:: {avgerr_vals:.3e}, grad: {avgerr_grad:.3e}")
-        assert avgerr_vals < value_tol, f"Value error {avgerr_vals:.3e} > {value_tol=}"
-        assert avgerr_grad < grads_tol, f"Grad error {avgerr_grad:.3e} > {grads_tol=}"
-        print("All tests passed.")
+            A = torch.randn(shape)
+            g_sigma, g_matrix = torch.randn(()), torch.randn(shape)
+            results = []
+            for impl in (singular_triplet, singular_triplet_native):
+                x = nn.Parameter(A.clone())
+                sigma, u, v = impl(x)
+                loss(g_sigma, g_matrix, sigma, u, v).backward()
+                assert x.grad is not None
+                results.append((sigma.detach(), x.grad))
+            (value, grad), (value_ref, grad_ref) = results
+            value_errors.append((value - value_ref).norm() / value_ref.norm())
+            grads_errors.append((grad - grad_ref).norm() / grad_ref.norm())
+        assert torch.stack(value_errors).mean() < self.VALUE_TOL
+        assert torch.stack(grads_errors).mean() < self.GRADS_TOL
 
-    @pytest.mark.skip(reason="Expensive and covered by other tests.")
-    @pytest.mark.parametrize("device", DEVICES, ids=str)
-    @pytest.mark.parametrize("shape", SHAPES, ids=lambda x: f"{x[0]}x{x[1]}")
-    def test_value_and_grad(self, device: str, shape: tuple[int, int]) -> None:
-        r"""Test the singular triplet implementation."""
-        m, n = shape
-        A0 = torch.randn(m, n, device=device)
-        xi = torch.randn(1, device=device)
-        phi = torch.randn(m, device=device)
-        psi = torch.randn(n, device=device)
-        cond = torch.linalg.cond(A0)
-
-        # Native Forward
-        A_native = nn.Parameter(A0.clone())
-        with timer() as time:
-            s_native, u_native, v_native = singular_triplet_native(A_native)
-        time_val_native = time.elapsed_time
-
-        # Native Backward
-        with timer() as time:
-            r_native = xi * s_native + phi.dot(u_native) + psi.dot(v_native)
-            r_native.backward()
-            assert A_native.grad is not None
-            g_native = A_native.grad.clone().detach()
-        time_grad_native = time.elapsed_time
-
-        # Custom Forward
-        A_custom = nn.Parameter(A0.clone())
-        with timer() as time:
-            s_custom, u_custom, v_custom = singular_triplet(A_custom)
-        time_val_custom = time.elapsed_time
-
-        # Adjust signs so they match
-        if (u_custom - u_native).norm() > (u_custom + u_native).norm():
-            u_custom = -1 * u_custom
-            v_custom = -1 * v_custom
-
-        # Custom Backward
-        with timer() as time:
-            # NOTE: We flip signs if appropriate to match the native implementation
-            r_custom = xi * s_custom + phi.dot(u_custom) + psi.dot(v_custom)
-            r_custom.backward()
-            assert A_custom.grad is not None
-            g_custom = A_custom.grad.clone().detach()
-        time_grad_custom = time.elapsed_time
-
-        err_s = (s_custom - s_native).norm() / s_native.norm()
-        err_u = (u_custom - u_native).norm() / u_native.norm()
-        err_v = (v_custom - v_native).norm() / v_native.norm()
-        err_grads = (g_custom - g_native).norm() / g_native.norm()
-
-        print(f"{shape=}  {device=}  {cond=}")
-        print(
-            f"ERRORS: value: {err_s:.4%}/{err_u:.4%}/{err_v:.4%}, grad: {err_grads:.4%}"
-        )
-        print(
-            f"TIME (native): value: {time_val_native:.4f}, grad: {time_grad_native:.4f}"
-        )
-        print(
-            f"TIME (custom): value: {time_val_custom:.4f}, grad: {time_grad_custom:.4f}"
-        )
-        print(
-            (g_native - xi * torch.outer(u_native, v_native)).norm() / g_native.norm()
-        )
-        print(
-            (g_custom - xi * torch.outer(u_custom, v_custom)).norm() / g_custom.norm()
+    def test_backward_sigma(self) -> None:
+        r"""Only σ receives a gradient."""
+        self.check_average_errors(
+            (16, 16), lambda g_sigma, _, sigma, *__: g_sigma * sigma
         )
 
-        assert s_custom > 0, "Singular value is non-positive."
-        assert err_s < 1e-4, "Large error in spectral norm value"
-        assert err_u < 1e-3, "Large error in left singular vector"
-        assert err_v < 1e-3, "Large error in right singular vector"
-        assert err_grads < 1e-2, "Large error in spectral norm gradient"
-        assert time_grad_custom < 1.2 * time_grad_native, "Custom backward is too slow"
+    def test_backward_triplet(self) -> None:
+        r"""σ, u and v receive gradients. The loss is invariant to the sign of u and v."""
+        self.check_average_errors((32, 32), ExampleWithKnownSVD.singular_triplet_loss)
 
 
 @pytest.mark.parametrize("seed", SEEDS_5, ids="seed={}".format)
@@ -625,7 +498,7 @@ class TestCorrectness(TestSuite):
         atol: float,
         rtol: float,
     ) -> None:
-        # note: we do not backward through u and v since this is too unstable.
+        r"""Check the gradient of σ. See `test_backward_triplet` for u and v."""
         A = case.value
         sigma.backward()
         assert A.grad is not None
@@ -720,3 +593,37 @@ class TestCorrectness(TestSuite):
         sigma, u, v = impl(A)
         self.check_forward_pass(case, sigma, u, v, atol=self.ATOL, rtol=self.RTOL)
         self.check_backward_pass(case, sigma, atol=self.ATOL, rtol=self.RTOL)
+
+
+@pytest.mark.parametrize("seed", SEEDS_5, ids="seed={}".format)
+@pytest.mark.parametrize("shape", CORRECTNESS_SHAPES, ids=lambda x: f"{x[0]}x{x[1]}")
+@pytest.mark.parametrize("device", DEVICES)
+@pytest.mark.parametrize(
+    "method", [name for name in CORRECTNESS_SINGULAR_TRIPLETS if name != "native"]
+)
+@pytest.mark.parametrize("kind", ["rank_one", "diagonal", "quasi_gaussian"])
+def test_backward_triplet(
+    kind: str, method: str, *, device: str, shape: tuple[int, int], seed: int
+) -> None:
+    r"""Check the VJP if σ, u and v all receive gradients.
+
+    The VJP of u and v is only accurate if u and v are, so this needs double precision. The
+    loss only depends on σ and uvᵀ, so it is invariant to the sign of u and v.
+    """
+    kwargs: dict[str, Any] = {"dtype": torch.float64, "device": device}
+    if kind != "diagonal":
+        kwargs["rng"] = seed
+    case = getattr(ExampleWithKnownSVD, kind)(shape, **kwargs)
+    A = case.value
+    u0, v0 = case.initial_vectors(seed)
+    generator = torch.Generator().manual_seed(seed)
+    g_sigma = torch.randn((), dtype=A.dtype, generator=generator).to(device)
+    g_matrix = torch.randn(shape, dtype=A.dtype, generator=generator).to(device)
+
+    impl = CORRECTNESS_SINGULAR_TRIPLETS[method]
+    result = impl(A, u0=u0, v0=v0, atol=1e-10, rtol=1e-10)
+    case.singular_triplet_loss(g_sigma, g_matrix, *result).backward()
+
+    u, _, v = case.singular_triplet
+    expected = case.singular_triplet_vjp(g_matrix.mv(v), g_sigma, g_matrix.mT.mv(u))
+    torch.testing.assert_close(A.grad, expected, atol=1e-6, rtol=1e-6)

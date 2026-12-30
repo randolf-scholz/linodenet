@@ -11,8 +11,6 @@ __all__ = [
     "fixpoint_solve",
     "inverse_softplus",
     "matrix_log",
-    "singular_triplet_native",
-    "spectral_norm_native",
 ]
 
 from . import fallbacks, interfaces, kernels, linalg
@@ -21,8 +19,6 @@ from .fallbacks import (
     fixpoint_solve,
     inverse_softplus,
     matrix_log,
-    singular_triplet_native,
-    spectral_norm_native,
 )
 from .interfaces import *
 from .kernels import *

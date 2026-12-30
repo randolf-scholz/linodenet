@@ -16,8 +16,8 @@ __all__ = [
     "MixtureToGaussianValueAndGrad",
     "NdtriExp",
     "SingularTriplet",
-    "SpectralNorm",
     # Classes
+    "SingularTripletResult",
     "KnownFunctions",
     "Kernels",
 ]
@@ -25,7 +25,7 @@ __all__ = [
 from collections import defaultdict
 from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Final, Protocol, ReadOnly, TypedDict
+from typing import Final, NamedTuple, Protocol, ReadOnly, TypedDict
 
 import torch
 from torch import Tensor
@@ -163,6 +163,17 @@ class NdtriExp(Protocol):
     def __call__(self, log_p: Tensor, /) -> Tensor: ...
 
 
+class SingularTripletResult(NamedTuple):
+    r"""The dominant singular triplet of a matrix."""
+
+    sigma: Tensor
+    r"""The largest singular value, a scalar."""
+    u: Tensor
+    r"""The left singular vector, shape `(m,)`."""
+    v: Tensor
+    r"""The right singular vector, shape `(n,)`."""
+
+
 class SingularTriplet(Protocol):
     r"""Protocol for singular triplet implementations."""
 
@@ -177,7 +188,7 @@ class SingularTriplet(Protocol):
         maxiter: int | None = ...,
         atol: float = ...,
         rtol: float = ...,
-    ) -> tuple[Tensor, Tensor, Tensor]:
+    ) -> SingularTripletResult:
         r"""Computes the singular triplet.
 
         Args:
@@ -197,44 +208,11 @@ class SingularTriplet(Protocol):
         ...
 
 
-class SpectralNorm(Protocol):
-    r"""Protocol for spectral norm implementations."""
-
-    @signature("(m, n) -> ()")
-    def __call__(
-        self,
-        A: Tensor,
-        /,
-        *,
-        u0: Tensor | None = None,
-        v0: Tensor | None = None,
-        maxiter: int | None = ...,
-        atol: float = ...,
-        rtol: float = ...,
-    ) -> Tensor:
-        r"""Computes the spectral norm.
-
-        Args:
-            A: The input matrix (shape: M×N).
-            u0: The initial guess for the left singular vector (shape: M).
-            v0: The initial guess for the right singular vector (shape: N).
-            maxiter: Maximum number of iterations.
-                If omitted, the implementation selects its default iteration budget.
-            atol: The absolute tolerance. (Default: 1e-6)
-            rtol: The relative tolerance. (Default: 1e-6)
-
-        Returns:
-            sigma: The spectral norm, equal to the largest singular value (scalar).
-        """
-        ...
-
-
 class KnownFunctions(TypedDict):
     r"""The known functions in the custom library."""
 
     # fmt: off
     singular_triplet:                    ReadOnly[ SingularTriplet | None ]
-    spectral_norm:                       ReadOnly[ SpectralNorm | None ]
     ndtri_exp:                           ReadOnly[ NdtriExp | None ]
     hard_bend:                           ReadOnly[ HardBend | None ]
     bimodal_to_gaussian:                 ReadOnly[ BimodalToGaussian | None ]
@@ -254,7 +232,6 @@ class Kernels:
 
     # fmt: off
     singular_triplet:                    SingularTriplet
-    spectral_norm:                       SpectralNorm
     ndtri_exp:                           NdtriExp
     hard_bend:                           HardBend
     bimodal_to_gaussian:                 BimodalToGaussian

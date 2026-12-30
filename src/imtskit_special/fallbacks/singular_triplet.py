@@ -3,13 +3,7 @@ r"""Fallback implementations of singular triplet and spectral norm routines.
 The math behind this module is explained in `imtskit_special/singular_triplet.md`.
 """
 
-__all__ = [
-    "State",
-    "singular_triplet",
-    "singular_triplet_native",
-    "spectral_norm",
-    "spectral_norm_native",
-]
+__all__ = ["singular_triplet"]
 
 import warnings
 from typing import Final, NamedTuple
@@ -18,7 +12,7 @@ import torch
 from torch import Tensor
 from torch.linalg import vecdot, vector_norm
 
-from imtskit_special.interfaces import POWER_MAXITER
+from imtskit_special.interfaces import POWER_MAXITER, SingularTripletResult
 
 from ._export import _exportable
 
@@ -308,67 +302,6 @@ def _parse_args(
     return A, u / vector_norm(u), v / vector_norm(v), maxiter, atol, rtol
 
 
-def spectral_norm(
-    A: Tensor,
-    /,
-    *,
-    u0: Tensor | None = None,
-    v0: Tensor | None = None,
-    maxiter: int | None = None,
-    atol: float = 1e-6,
-    rtol: float = 1e-6,
-) -> Tensor:
-    r"""Compute the spectral norm of a matrix by power iteration.
-
-    The spectral norm $‖A‖₂ ≔ \sup_{x ≠ 0} ‖Ax‖₂ / ‖x‖₂$ is equal to
-    $σₘₐₓ(A) = √(λₘₐₓ(AᵀA))$, the largest singular value of $A$.
-
-    For a simple, positive largest singular value, the derivative is
-
-    $$ ∂‖A‖₂/∂A = uvᵀ $$
-
-    where $u$ and $v$ are the corresponding unit left and right singular vectors.
-    If the largest singular value is repeated or zero, then $uvᵀ$ is one of several
-    subgradients.
-
-    Args:
-        A: The input matrix of shape `(m, n)`.
-        u0: The initial left vector of shape `(m,)`. Only used if $A = 0$, since the first
-            step overwrites it. If `None`, it is sampled randomly.
-        v0: The initial right vector of shape `(n,)`. Must not be orthogonal to the dominant
-            right singular vector, otherwise the iteration may silently converge to another
-            singular triplet. If `None`, it is sampled randomly.
-        maxiter: The maximum number of power iterations. It is rounded down to a multiple
-            of 8, but at least 8 iterations are always allowed, since convergence is only
-            checked every 8 iterations. If `None`, a default based on the dtype is used.
-        atol: The absolute tolerance, relative to the largest absolute entry of $A$.
-        rtol: The relative tolerance.
-
-    Returns:
-        The spectral norm of $A$ as a scalar tensor.
-
-    Raises:
-        TypeError: If the shape or dtype of `A`, `u0` or `v0` is invalid.
-        ValueError: If `maxiter`, `atol` or `rtol` is not positive.
-        RuntimeError: If the result is not finite. Skipped in compiled code, like the
-            warning if the iteration does not converge.
-
-    Note:
-        The iteration converges slowly if the two largest singular values are close.
-
-    References:
-        - Spectral Normalization for Generative Adversarial Networks
-          Takeru Miyato, Toshiki Kataoka, Masanori Koyama, and Yuichi Yoshida.
-          International Conference on Learning Representations, 2018.
-          <https://openreview.net/forum?id=B1QRgziT->
-    """
-    args = _parse_args(A, u0=u0, v0=v0, maxiter=maxiter, atol=atol, rtol=rtol)
-    # Differentiating σ = uᵀAv with constant u and v yields exactly uvᵀ, so there is no need
-    # for a custom backward, which `torch.export` would discard.
-    sigma, _, _ = _power_iter(*args)
-    return sigma
-
-
 def singular_triplet(
     A: Tensor,
     /,
@@ -378,7 +311,7 @@ def singular_triplet(
     maxiter: int | None = None,
     atol: float = 1e-6,
     rtol: float = 1e-6,
-) -> tuple[Tensor, Tensor, Tensor]:
+) -> SingularTripletResult:
     r"""Compute the dominant singular triplet of a matrix by power iteration.
 
     The dominant singular triplet $(σ, u, v)$ consists of the largest singular value of $A$
@@ -400,7 +333,7 @@ def singular_triplet(
         rtol: The relative tolerance.
 
     Returns:
-        The tuple $(σ, u, v)$, with shapes `()`, `(m,)` and `(n,)`.
+        The named tuple $(σ, u, v)$, with shapes `()`, `(m,)` and `(n,)`.
 
     Raises:
         TypeError: If the shape or dtype of `A`, `u0` or `v0` is invalid.
@@ -423,34 +356,5 @@ def singular_triplet(
         of $σ$.
     """
     args = _parse_args(A, u0=u0, v0=v0, maxiter=maxiter, atol=atol, rtol=rtol)
-    return _singular_triplet_dispatch(*args)
-
-
-def spectral_norm_native(
-    A: Tensor,
-    /,
-    *,
-    u0: Tensor | None = None,  # ruff: ignore[ARG001]
-    v0: Tensor | None = None,  # ruff: ignore[ARG001]
-    maxiter: int | None = None,  # ruff: ignore[ARG001]
-    atol: float = 1e-6,  # ruff: ignore[ARG001]
-    rtol: float = 1e-6,  # ruff: ignore[ARG001]
-) -> Tensor:
-    r"""Computes the spectral norm."""
-    return torch.linalg.matrix_norm(A, ord=2)
-
-
-def singular_triplet_native(
-    A: Tensor,
-    /,
-    *,
-    u0: Tensor | None = None,  # ruff: ignore[ARG001]
-    v0: Tensor | None = None,  # ruff: ignore[ARG001]
-    maxiter: int | None = None,  # ruff: ignore[ARG001]
-    atol: float = 1e-6,  # ruff: ignore[ARG001]
-    rtol: float = 1e-6,  # ruff: ignore[ARG001]
-) -> tuple[Tensor, Tensor, Tensor]:
-    r"""Computes the singular triplet."""
-    U, S, Vh = torch.linalg.svd(A)
-    # cols of U = LSV, rows of Vh: RSV
-    return S[0], U[:, 0], Vh[0, :]
+    sigma, u, v = _singular_triplet_dispatch(*args)
+    return SingularTripletResult(sigma, u, v)

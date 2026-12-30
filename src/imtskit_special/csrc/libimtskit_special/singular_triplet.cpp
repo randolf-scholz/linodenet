@@ -307,6 +307,8 @@ namespace {
  * @note Warns if the iteration does not converge, and throws if σ is not finite and positive.
  * @note The iteration converges slowly if the two largest singular values are close. If they
  *     are equal, then u and v are neither unique nor differentiable.
+ * @note Saves A for the backward pass, so A must not be modified in-place before it. If only
+ *     σ is used, the backward pass reduces to ξ ↦ ξ⋅uvᵀ and skips the linear solve.
  *
  * This function is the Autograd kernel. The iteration happens in singular_triplet_impl.
  */
@@ -326,23 +328,6 @@ auto singular_triplet(
     return {output[0], output[1], output[2]};
 }
 
-// The spectral norm is the σ of the dominant singular triplet. If only σ is used,
-// the VJP of singular_triplet reduces to ξ ↦ ξ⋅uvᵀ and skips the linear solve.
-// NOTE: singular_triplet saves A, so A must not be modified in-place before backward.
-auto spectral_norm(
-    const Tensor &A,
-    const optional<Tensor> &u0,
-    const optional<Tensor> &v0,
-    const int64_t maxiter,
-    const double atol,
-    const double rtol
-) -> Tensor {
-    static const auto op = c10::Dispatcher::singleton()
-        .findSchemaOrThrow("imtskit_special::singular_triplet", "")
-        .typed<decltype(singular_triplet)>();
-    return std::get<0>(op.call(A, u0, v0, maxiter, atol, rtol));
-}
-
 TORCH_LIBRARY_FRAGMENT(imtskit_special, m) {
     m.def(
         "singular_triplet("
@@ -353,16 +338,6 @@ TORCH_LIBRARY_FRAGMENT(imtskit_special, m) {
         "float atol=1e-6,"
         "float rtol=1e-6"
         ") -> (Tensor, Tensor, Tensor)"
-    );
-    m.def(
-        "spectral_norm("
-        "Tensor A,"
-        "Tensor? u0=None,"
-        "Tensor? v0=None,"
-        "int maxiter=2048,"
-        "float atol=1e-6,"
-        "float rtol=1e-6"
-        ") -> Tensor"
     );
 }
 
@@ -380,10 +355,5 @@ TORCH_LIBRARY_IMPL(imtskit_special, Autograd, m) {
 // Computes only shapes and dtypes, used by torch.compile and torch.export for tracing.
 TORCH_LIBRARY_IMPL(imtskit_special, Meta, m) {
     m.impl("singular_triplet", &singular_triplet_meta);
-}
-
-// Autograd, inference and Meta behavior all follow from singular_triplet.
-TORCH_LIBRARY_IMPL(imtskit_special, CompositeImplicitAutograd, m) {
-    m.impl("spectral_norm", &spectral_norm);
 }
 } // namespace imtskit_special
