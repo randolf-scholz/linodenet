@@ -198,6 +198,7 @@ def test_benchmark_forward_fill(
     actual = fn()
     assert_close(actual, expected, equal_nan=True)
 
-    benchmark.group = f"ffill/{device.type}"
+    benchmark.group = f"ffill/{device.type}/{'x'.join(map(str, x.shape))}"
+    benchmark.name = f"[{method}]"  # "[" needed for group-by=group,func
     num_iterations = 100 if device.type == "cuda" else 20
     benchmark.pedantic(fn, rounds=3, iterations=num_iterations, warmup_rounds=0)

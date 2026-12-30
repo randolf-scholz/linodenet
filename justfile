@@ -137,8 +137,8 @@ bench *args:
         --benchmark-only \
         --benchmark-autosave \
         --benchmark-sort=mean \
-        --benchmark-group-by=func \
-        --benchmark-time-unit=s \
+        --benchmark-group-by=group,func \
+        --benchmark-time-unit=ms \
         --ignore="benches/third_party/test_cpp_kernel_fusion.py" \
         "$@"
 

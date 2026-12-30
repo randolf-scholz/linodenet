@@ -38,26 +38,38 @@ class TestAggregation:
 
     def test_small(self, benchmark: BenchmarkFixture, name: str) -> None:
         func = aggregations[name]
+        benchmark.group = f"square_norm/size={self.small.numel()}"
+        benchmark.name = f"[{name}]"  # "[" needed for group-by=group,func
         benchmark(func, self.small)
 
     def test_medium(self, benchmark: BenchmarkFixture, name: str) -> None:
         func = aggregations[name]
+        benchmark.group = f"square_norm/size={self.medium.numel()}"
+        benchmark.name = f"[{name}]"  # "[" needed for group-by=group,func
         benchmark(func, self.medium)
 
     def test_large(self, benchmark: BenchmarkFixture, name: str) -> None:
         func = aggregations[name]
+        benchmark.group = f"square_norm/size={self.large.numel()}"
+        benchmark.name = f"[{name}]"  # "[" needed for group-by=group,func
         benchmark(func, self.large)
 
     def test_xlarge(self, benchmark: BenchmarkFixture, name: str) -> None:
         func = aggregations[name]
+        benchmark.group = f"square_norm/size={self.xlarge.numel()}"
+        benchmark.name = f"[{name}]"  # "[" needed for group-by=group,func
         benchmark(func, self.xlarge)
 
     def test_xxlarge(self, benchmark: BenchmarkFixture, name: str) -> None:
         func = aggregations[name]
+        benchmark.group = f"square_norm/size={self.xxlarge.numel()}"
+        benchmark.name = f"[{name}]"  # "[" needed for group-by=group,func
         benchmark(func, self.xxlarge)
 
     def test_xxxlarge(self, benchmark: BenchmarkFixture, name: str) -> None:
         func = aggregations[name]
+        benchmark.group = f"square_norm/size={self.xxxlarge.numel()}"
+        benchmark.name = f"[{name}]"  # "[" needed for group-by=group,func
         benchmark(func, self.xxxlarge)
 
 

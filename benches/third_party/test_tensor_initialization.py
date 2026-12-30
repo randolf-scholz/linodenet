@@ -178,4 +178,6 @@ def test_benchmark_initialization(benchmark, method: str) -> None:
         case _:
             raise NotImplementedError
 
+    benchmark.group = f"tensor_initialization/{GPU.type}"
+    benchmark.name = f"[{method}]"  # "[" needed for group-by=group,func
     benchmark.pedantic(meth, rounds=250)

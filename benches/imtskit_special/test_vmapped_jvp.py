@@ -6,7 +6,7 @@ scaling. The correctness check uses the eager analytic action outside timing.
 
 ```sh
 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 uv run pytest -o addopts= \
-    benches/third_party/test_vmapped_jvp.py --benchmark-only --benchmark-group-by=func
+    benches/imtskit_special/test_vmapped_jvp.py --benchmark-only --benchmark-group-by=group
 ```
 
 Each measurement builds the action once and runs one or 1024 fixed-point steps
@@ -121,11 +121,17 @@ def _benchmark(
     benchmark: BenchmarkFixture,
     impl: Implementation,
     *,
+    name: str,
     device: torch.device,
     compiled: bool,
     reverse: bool,
     num_steps: int,
 ) -> None:
+    direction = "reverse" if reverse else "forward"
+    benchmark.group = f"vmapped_jvp_{direction}/{device.type}/steps={num_steps}"
+    mode = "compiled" if compiled else "eager"
+    benchmark.name = f"[{name}+{mode}]"  # "[" needed for group-by=group,func
+
     rng = torch.Generator(device=device).manual_seed(0)
     n = NUM_DIM
     x = torch.randn(BATCH_SIZE, n, device=device, generator=rng)  # (batch, n)
@@ -224,6 +230,7 @@ class TestSuite:
         _benchmark(
             benchmark,
             self.FORWARD_IMPLEMENTATIONS[method],
+            name=method,
             device=device,
             compiled=compiled,
             reverse=False,
@@ -241,6 +248,7 @@ class TestSuite:
         _benchmark(
             benchmark,
             self.FORWARD_IMPLEMENTATIONS[method],
+            name=method,
             device=device,
             compiled=compiled,
             reverse=False,
@@ -258,6 +266,7 @@ class TestSuite:
         _benchmark(
             benchmark,
             self.REVERSE_IMPLEMENTATIONS[method],
+            name=method,
             device=device,
             compiled=compiled,
             reverse=True,
@@ -275,6 +284,7 @@ class TestSuite:
         _benchmark(
             benchmark,
             self.REVERSE_IMPLEMENTATIONS[method],
+            name=method,
             device=device,
             compiled=compiled,
             reverse=True,

@@ -88,6 +88,7 @@ class TestPerformance:
     ) -> None:
         r"""Benchmark the forward pass."""
         benchmark.group = f"singular_triplet_forward/{device}/{shape[0]}x{shape[1]}"
+        benchmark.name = f"[{name}]"  # "[" needed for group-by=group,func
         impl = self.SINGULAR_TRIPLETS[name]
 
         generator = torch.Generator(device=device)
@@ -119,6 +120,7 @@ class TestPerformance:
         benchmark.group = (
             f"singular_triplet_backward_sigma/{device}/{shape[0]}x{shape[1]}"
         )
+        benchmark.name = f"[{name}]"  # "[" needed for group-by=group,func
         impl = self.SINGULAR_TRIPLETS[name]
 
         torch.manual_seed(0)
@@ -158,6 +160,7 @@ class TestPerformance:
         benchmark.group = (
             f"singular_triplet_backward_triplet/{device}/{shape[0]}x{shape[1]}"
         )
+        benchmark.name = f"[{name}]"  # "[" needed for group-by=group,func
         impl = self.SINGULAR_TRIPLETS[name]
 
         torch.manual_seed(0)

@@ -9,14 +9,15 @@ from imtskit.mappings import (
     ResidualContractionFallback,
 )
 
+IMPLS = {
+    "loop": ResidualContractionFallback,
+    "fixpoint_solve": ResidualContraction,
+}
+
 
 @pytest.mark.parametrize("dtype", [torch.float32], ids=str)
 @pytest.mark.parametrize("device", DEVICES)
-@pytest.mark.parametrize(
-    "flow_cls",
-    [ResidualContractionFallback, ResidualContraction],
-    ids=["loop", "fixpoint_solve"],
-)
+@pytest.mark.parametrize("name", IMPLS)
 class TestPerformance:
     BATCH_SIZE = 32
     PERF_SEED = 0
@@ -27,7 +28,7 @@ class TestPerformance:
     def test_decode_performance(
         self,
         benchmark: BenchmarkFixture,
-        flow_cls: type[ResidualContractionFallback | ResidualContraction],
+        name: str,
         dtype: torch.dtype,
         device: str,
     ) -> None:
@@ -36,6 +37,7 @@ class TestPerformance:
             f"contractive_decode/{device}/{dtype}/seed={self.PERF_SEED}/"
             f"input_size={self.PERF_INPUT_SIZE}"
         )
+        benchmark.name = f"[{name}]"  # "[" needed for group-by=group,func
         torch.manual_seed(self.PERF_SEED)
         layer = LinearContraction(
             self.PERF_INPUT_SIZE,
@@ -44,7 +46,7 @@ class TestPerformance:
             device=device,
             dtype=dtype,
         )
-        flow = flow_cls(layer, gate="identity")
+        flow = IMPLS[name](layer, gate="identity")
 
         # NOTE: required for fullgraph=True
         # REF: https://docs.pytorch.org/tutorials/intermediate/compiled_autograd_tutorial.html

@@ -25,6 +25,7 @@ class TestPerformance:
     ) -> None:
         impl = IMPLS[name]
         benchmark.group = f"ndtri_exp/{device}/{dtype}"
+        benchmark.name = f"[{name}]"  # "[" needed for group-by=group,func
         log_p = -torch.logspace(2, -6, steps=256, dtype=dtype, device=device)
         log_p = log_p.unsqueeze(0).repeat(32, 1)
 
