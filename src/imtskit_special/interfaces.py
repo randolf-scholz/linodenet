@@ -188,6 +188,7 @@ class SingularTriplet(Protocol):
         maxiter: int | None = ...,
         atol: float = ...,
         rtol: float = ...,
+        algorithm: str = ...,
     ) -> SingularTripletResult:
         r"""Computes the singular triplet.
 
@@ -199,6 +200,7 @@ class SingularTriplet(Protocol):
                 If omitted, the implementation selects its default iteration budget.
             atol: The absolute tolerance. (Default: 1e-6)
             rtol: The relative tolerance. (Default: 1e-6)
+            algorithm: Either `"power"` or `"one_sided"`. (Default: `"power"`)
 
         Returns:
             sigma: The largest singular value (scalar tensor).

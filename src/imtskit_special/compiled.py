@@ -334,6 +334,7 @@ def singular_triplet(
     maxiter: int | None = None,
     atol: float = 1e-6,
     rtol: float = 1e-6,
+    algorithm: str = "power",
 ) -> SingularTripletResult:
     r"""Return the leading singular triplet (σ, u, v).
 
@@ -341,14 +342,24 @@ def singular_triplet(
     the normalized starting vectors, assigns zero to their derivatives with
     respect to A, and uses uvᵀ as the subgradient of σ.
 
-    `maxiter` is the maximum number of power iterations. It must be positive and is
+    `algorithm` is either `"power"` for the power iteration, or `"one_sided"` for a
+    locally optimal ascent. The latter needs far fewer iterations if the two largest
+    singular values are close, but each iteration has a larger overhead.
+
+    `maxiter` is the maximum number of iterations. It must be positive and is
     rounded down to a multiple of 8, but at least 8 iterations are always allowed,
     since convergence is only checked every 8 iterations.
     """
     assert _singular_triplet is not None, "missing kernel"
     maxiter = maxiter if maxiter is not None else POWER_MAXITER[A.dtype]
     sigma, u, v = _singular_triplet(
-        A, u0=u0, v0=v0, maxiter=maxiter, atol=atol, rtol=rtol
+        A,
+        u0=u0,
+        v0=v0,
+        maxiter=maxiter,
+        atol=atol,
+        rtol=rtol,
+        algorithm=algorithm,
     )
     return SingularTripletResult(sigma, u, v)
 

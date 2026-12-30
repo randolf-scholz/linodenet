@@ -43,6 +43,29 @@ $$ u ← Av/‖Av‖ \qquad v ← Aᵀu/‖Aᵀu‖ $$
 - If $m = 1$, then $u = ±1$ and $v = Aᵀu/‖A‖$, where the sign of $u$ is the sign of $Av$ for the initial $v$.
 - If $n = 1$, then $v = ±1$ is the initial $v$ and $u = Av/‖A‖$.
 
+## One-sided ascent
+
+For a given $v$, the best $u$ is $Av/‖Av‖$. Eliminating $u$ like this leaves the problem $\max ‖Av‖$ over unit vectors $v$,
+whose Riemannian gradient is $r = Aᵀu - σv$ with $σ = ‖Av‖$. Each iteration solves it exactly on a small subspace:
+
+$$ v⁺ = \operatorname{argmax} ‖Ax‖ \quad\text{s.t.}\quad x ∈ \operatorname{span}\{v, r, v⁻\}, ‖x‖ = 1 $$
+
+where $v⁻$ is the previous iterate. Given an orthonormal basis $V$ of the subspace, $v⁺ = Vc$, where $c$ is the dominant
+eigenvector of the $3×3$ matrix $(AV)ᵀ(AV)$. This is LOBPCG for $AᵀA$ with block size 1 and no preconditioner.
+
+- **It never does worse than a power iteration from the same $v$,** since that yields $Aᵀu/‖Aᵀu‖$, which is in the
+  subspace. In terms of $v$, power iteration is a gradient step with the fixed step size $1/σ$.
+- **The previous iterate is essential.** With it, the number of iterations typically grows like $1/√δ$ instead of $1/δ$ for
+  small gaps $δ = 1 - σ₂/σ₁$.
+- **It also needs two matrix-vector products per iteration,** $Aᵀu$ and $Ar$. The other columns of $AV$ are linear
+  combinations of known products. They accumulate rounding errors, so they are recomputed before each convergence check.
+- **Both initial vectors matter.** The first search space is $\operatorname{span}\{v₀, Aᵀu₀\}$, which is already exact for
+  single rows and columns.
+
+It is selected by `algorithm="one_sided"`. The default is `algorithm="power"`.
+
+## Normalization
+
 $A$ is divided by its largest absolute entry before the iteration, so that the tolerances do not depend on its magnitude.
 
 ## Stopping criterion

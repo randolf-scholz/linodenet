@@ -54,6 +54,17 @@ _singular_triplet_cases = {
             "rtol": 1e-6,
         },
     ),
+    "one_sided": (
+        (torch.randn(4, 3),),
+        {
+            "u0": torch.randn(4),
+            "v0": torch.randn(3),
+            "maxiter": 1,
+            "atol": 1e-6,
+            "rtol": 1e-6,
+            "algorithm": "one_sided",
+        },
+    ),
 }
 
 EXAMPLE_ARGS: dict[str, dict[str, tuple[tuple, dict]]] = {

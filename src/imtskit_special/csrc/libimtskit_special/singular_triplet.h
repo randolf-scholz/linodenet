@@ -1,6 +1,7 @@
 #pragma once
 
 #include <optional>
+#include <string_view>
 #include <tuple>
 
 #include <torch/torch.h>
@@ -15,6 +16,7 @@ auto singular_triplet(
     const optional<Tensor> &v0 = std::nullopt,
     int64_t maxiter = 2048,
     double atol = 1e-6,
-    double rtol = 1e-6
+    double rtol = 1e-6,
+    std::string_view algorithm = "power"
 ) -> std::tuple<Tensor, Tensor, Tensor>;
 } // namespace imtskit_special

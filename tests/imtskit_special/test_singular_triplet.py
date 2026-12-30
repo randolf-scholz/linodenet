@@ -12,7 +12,7 @@ from torch import Tensor, nn
 from imtskit_special import SingularTripletResult, singular_triplet, spectral_norm
 from imtskit_special.compiled import singular_triplet as singular_triplet_cpp
 from imtskit_special.fallbacks import singular_triplet as singular_triplet_py
-from imtskit_special.fallbacks.singular_triplet import _power_iter
+from imtskit_special.fallbacks.singular_triplet import ALGORITHMS
 from tests.testing import DEVICES, SEEDS_5, TestSuite
 from tests.testing.examples import ExampleWithKnownSVD
 
@@ -24,6 +24,7 @@ _cpp_only = pytest.mark.parametrize(
     indirect=True,
     ids=["cpp"],
 )
+_each_algorithm = pytest.mark.parametrize("algorithm", ALGORITHMS)
 
 
 def spectral_norm_native(
@@ -103,8 +104,9 @@ class TestRegistration(TestOperatorRegistration):
 
     @pytest.mark.parametrize("impl", [singular_triplet_cpp, singular_triplet_py])
     @pytest.mark.parametrize("transpose", [False, True])
+    @_each_algorithm
     def test_gradcheck(
-        self, impl: Callable[..., Any], device: str, *, transpose: bool
+        self, algorithm: str, impl: Callable[..., Any], device: str, *, transpose: bool
     ) -> None:
         r"""Check all three Jacobians away from repeated singular values."""
         A = torch.tensor(
@@ -112,7 +114,14 @@ class TestRegistration(TestOperatorRegistration):
         )
         A = (A.mT if transpose else A).contiguous().requires_grad_()
         m, n = A.shape
-        fn = partial(impl, u0=A.new_ones(m), v0=A.new_ones(n), atol=1e-12, rtol=1e-12)
+        fn = partial(
+            impl,
+            u0=A.new_ones(m),
+            v0=A.new_ones(n),
+            atol=1e-12,
+            rtol=1e-12,
+            algorithm=algorithm,
+        )
         torch.autograd.gradcheck(fn, (A,), nondet_tol=1e-12)
 
     @pytest.mark.parametrize("impl", [singular_triplet_cpp, singular_triplet_py])
@@ -212,34 +221,134 @@ def test_nonpositive_maxiter_raises(
 
 @pytest.mark.parametrize("impl", [singular_triplet_cpp, singular_triplet_py])
 @pytest.mark.parametrize("scale", [1e-12, 1.0, 1e12])
+@_each_algorithm
 def test_scale_invariance(
-    impl: Callable[..., SingularTripletResult], scale: float
+    algorithm: str, impl: Callable[..., SingularTripletResult], scale: float
 ) -> None:
     r"""The accuracy must not depend on the magnitude of the input."""
     A = scale * torch.tensor([[3.0, 0.0], [0.0, 1.0]], dtype=torch.float64)
     x = A.new_ones(2)
-    actual = impl(A, u0=x, v0=x)
+    actual = impl(A, u0=x, v0=x, algorithm=algorithm)
     torch.testing.assert_close(actual.sigma, A[0, 0], atol=0, rtol=1e-9)
 
 
 @pytest.mark.filterwarnings("ignore:No convergence")
-def test_compile_power_iter() -> None:
+@_each_algorithm
+def test_compile_fallback_loop(algorithm: str) -> None:
     r"""The loop of the Python fallback must give the same result when compiled."""
+    fn = ALGORITHMS[algorithm]
     A = torch.randn(8, 4, dtype=torch.float64)
     u = torch.randn(8, dtype=torch.float64)
     v = torch.randn(4, dtype=torch.float64)
-    expected = _power_iter(A, u, v, 80, 1e-6, 1e-6)
-    actual = torch.compile(_power_iter)(A, u, v, 80, 1e-6, 1e-6)
+    expected = fn(A, u, v, 80, 1e-6, 1e-6)
+    actual = torch.compile(fn)(A, u, v, 80, 1e-6, 1e-6)
     torch.testing.assert_close(actual, expected)
+
+
+@pytest.mark.parametrize("impl", [singular_triplet_cpp, singular_triplet_py])
+@pytest.mark.parametrize("shape", [(3, 2), (1, 3), (3, 1), (1, 1)], ids=str)
+@pytest.mark.parametrize("scale", [0.0, 1.0], ids=["zero", "nonzero"])
+@_each_algorithm
+def test_initial_vectors_unchanged(
+    algorithm: str,
+    scale: float,
+    shape: tuple[int, int],
+    impl: Callable[..., SingularTripletResult],
+) -> None:
+    r"""The initial vectors must neither be modified nor share memory with the result."""
+    A = scale * (torch.eye(*shape) + 1)
+    u0, v0 = A.new_ones(shape[0]), A.new_ones(shape[1])  # not normalized
+    u0_ref, v0_ref = u0.clone(), v0.clone()
+    _, u, v = impl(A, u0=u0, v0=v0, algorithm=algorithm)
+    torch.testing.assert_close([u.norm(), v.norm()], [A.new_tensor(1.0)] * 2)
+    u.zero_()
+    v.zero_()
+    assert u0.equal(u0_ref)
+    assert v0.equal(v0_ref)
+
+
+@pytest.mark.parametrize("device", DEVICES)
+@pytest.mark.parametrize("dtype", [torch.float16, torch.bfloat16], ids=str)
+@pytest.mark.parametrize("impl", [singular_triplet_cpp, singular_triplet_py])
+@_each_algorithm
+def test_half_precision(
+    algorithm: str,
+    impl: Callable[..., SingularTripletResult],
+    dtype: torch.dtype,
+    device: str,
+) -> None:
+    r"""Intermediate results must not overflow, although σ² exceeds the range of float16."""
+    A = torch.ones(512, 512, dtype=dtype, device=device)
+    A[0, 0] = 0.5
+    x = torch.arange(1.0, 513.0, dtype=dtype, device=device) / 512
+    actual = impl(A, u0=x, v0=x, atol=1e-2, rtol=1e-2, algorithm=algorithm)
+    torch.testing.assert_close(actual.sigma, A.new_tensor(512.0), atol=0, rtol=1e-2)
+
+
+@pytest.mark.filterwarnings("error:No convergence")
+@pytest.mark.parametrize("device", DEVICES)
+@pytest.mark.parametrize("dtype", [torch.float32, torch.float64], ids=str)
+@pytest.mark.parametrize("impl", [singular_triplet_cpp, singular_triplet_py])
+def test_one_sided_small_gap(
+    impl: Callable[..., SingularTripletResult], dtype: torch.dtype, device: str
+) -> None:
+    r"""If σ₁ ≈ σ₂, one-sided ascent must need far fewer iterations than power iteration."""
+    S = torch.linspace(0.9, 0.0, 64, dtype=dtype, device=device)
+    S[:2] = S.new_tensor([1.0, 0.999])
+    generator = torch.Generator().manual_seed(0)
+    u0, v0 = torch.randn(2, 64, dtype=dtype, generator=generator).to(device)
+    fn = partial(impl, S.diag(), u0=u0, v0=v0, maxiter=200)
+    with pytest.warns(UserWarning, match="No convergence"):
+        fn(algorithm="power")
+    result = fn(algorithm="one_sided")
+    torch.testing.assert_close(result.sigma, S[0])
+    torch.testing.assert_close(result.v[0].abs(), S[0], atol=1e-3, rtol=0)
+
+
+@pytest.mark.parametrize("impl", [singular_triplet_cpp, singular_triplet_py])
+@pytest.mark.parametrize("v0", [[0.0, 0.0, 1.0], [0.0, 1.0, 0.0]], ids=["Av=0", "v=v₂"])
+def test_one_sided_uses_u0(
+    impl: Callable[..., SingularTripletResult], v0: list[float]
+) -> None:
+    r"""A good $u₀$ must rescue a $v₀$ from which power iteration cannot succeed."""
+    A = torch.diag(torch.tensor([3.0, 2.0, 0.0]))
+    result = impl(A, u0=A.new_ones(3), v0=A.new_tensor(v0), algorithm="one_sided")
+    torch.testing.assert_close(result.sigma, A[0, 0])
+
+
+@pytest.mark.parametrize("strict", [True, False])
+@pytest.mark.parametrize("impl", [singular_triplet_cpp, singular_triplet_py])
+def test_one_sided_export(
+    impl: Callable[..., SingularTripletResult], *, strict: bool
+) -> None:
+    r"""See `TestRegistration` for the power iteration."""
+
+    class Model(nn.Module):
+        def forward(self, A: Tensor, u0: Tensor, v0: Tensor) -> SingularTripletResult:
+            return impl(A, u0=u0, v0=v0, algorithm="one_sided")
+
+    A = torch.tensor([[3.0, 4.0, 1.0], [1.0, -1.0, 2.0]], requires_grad=True)
+    inputs = (A, A.new_ones(2), A.new_ones(3))
+    exported = torch.export.export(Model(), inputs, strict=strict).module()
+    actual, expected = exported(*inputs), Model()(*inputs)
+    torch.testing.assert_close(actual, expected)
+    (grad,) = torch.autograd.grad(torch.cat([x.ravel() for x in actual]).sum(), A)
+    (grad_ref,) = torch.autograd.grad(torch.cat([x.ravel() for x in expected]).sum(), A)
+    torch.testing.assert_close(grad, grad_ref)
 
 
 @pytest.mark.parametrize("compiled", [False, True], ids=["eager", "compiled"])
 @pytest.mark.parametrize("device", DEVICES)
-def test_spectral_norm(device: str, *, compiled: bool) -> None:
+@_each_algorithm
+def test_spectral_norm(algorithm: str, device: str, *, compiled: bool) -> None:
     r"""`spectral_norm` returns only σ, with gradient uvᵀ."""
     A = torch.tensor([[3.0, 4.0, 0.0], [0.0, 0.0, 1.0]], device=device)
     A.requires_grad_()
-    kwargs: dict[str, Any] = {"u0": A.new_ones(2), "v0": A.new_ones(3)}
+    kwargs: dict[str, Any] = {
+        "u0": A.new_ones(2),
+        "v0": A.new_ones(3),
+        "algorithm": algorithm,
+    }
     fn = torch.compile(spectral_norm, fullgraph=True) if compiled else spectral_norm
     sigma = fn(A, **kwargs)
     assert isinstance(sigma, Tensor)
@@ -250,12 +359,22 @@ def test_spectral_norm(device: str, *, compiled: bool) -> None:
 
 
 @pytest.mark.parametrize("impl", [singular_triplet_cpp, singular_triplet_py])
-def test_second_derivative(impl: Callable[..., SingularTripletResult]) -> None:
+@_each_algorithm
+def test_second_derivative(
+    algorithm: str, impl: Callable[..., SingularTripletResult]
+) -> None:
     r"""The gradient uvᵀ of σ must itself be differentiable."""
     A = torch.tensor([[3.0, 4.0, 1.0], [1.0, -1.0, 2.0]], dtype=torch.float64)
     A.requires_grad_()
-    kwargs = {"u0": A.new_ones(2), "v0": A.new_ones(3), "atol": 1e-12, "rtol": 1e-12}
-    torch.autograd.gradgradcheck(lambda x: impl(x, **kwargs).sigma, (A,))
+    fn = partial(
+        impl,
+        u0=A.new_ones(2),
+        v0=A.new_ones(3),
+        atol=1e-12,
+        rtol=1e-12,
+        algorithm=algorithm,
+    )
+    torch.autograd.gradgradcheck(lambda x: fn(x).sigma, (A,))
 
 
 @pytest.mark.parametrize("compiled", [False, True], ids=["eager", "compiled"])
@@ -290,7 +409,9 @@ def test_named_result(
         pytest.param([[0.0], [0.0]], [-2.0], [0.5**0.5] * 2, [-1.0], id="column-zero"),
     ],
 )
+@_each_algorithm
 def test_single_row_or_column(
+    algorithm: str,
     impl: Callable[..., SingularTripletResult],
     A: list[list[float]],
     v0: list[float],
@@ -300,7 +421,13 @@ def test_single_row_or_column(
 ) -> None:
     r"""A matrix with a single row or column is solved exactly, without iterating."""
     A_ = torch.tensor(A, dtype=torch.float64, device=device, requires_grad=True)
-    fn = partial(impl, u0=A_.new_ones(len(u)), v0=A_.new_tensor(v0), maxiter=1)
+    fn = partial(
+        impl,
+        u0=A_.new_ones(len(u)),
+        v0=A_.new_tensor(v0),
+        maxiter=1,
+        algorithm=algorithm,
+    )
     expected = (torch.linalg.vector_norm(A_), A_.new_tensor(u), A_.new_tensor(v))
     torch.testing.assert_close(fn(A_), expected, atol=1e-15, rtol=1e-15)
     if A_.mv(A_.new_tensor(v0)).any():  # otherwise, the sign of u and v jumps.
@@ -322,6 +449,7 @@ _A = torch.tensor([[3.0, 4.0, 0.0], [0.0, 0.0, 1.0]])
         pytest.param(_A, {"maxiter": 0}, ValueError, id="maxiter"),
         pytest.param(_A, {"atol": 0.0}, ValueError, id="atol"),
         pytest.param(_A, {"rtol": -1.0}, ValueError, id="rtol"),
+        pytest.param(_A, {"algorithm": "foo"}, ValueError, id="algorithm"),
         pytest.param(_A * math.nan, {"maxiter": 20}, RuntimeError, id="nan"),
         pytest.param(_A * math.inf, {"maxiter": 20}, RuntimeError, id="inf"),
         pytest.param(
@@ -337,13 +465,15 @@ _A = torch.tensor([[3.0, 4.0, 0.0], [0.0, 0.0, 1.0]])
         pytest.param(_A * 0, {}, None, id="zero"),
     ],
 )
+@_each_algorithm
 def test_same_errors_and_warnings(
-    A: Tensor, kwargs: dict[str, Any], error: type[Exception] | None
+    algorithm: str, A: Tensor, kwargs: dict[str, Any], error: type[Exception] | None
 ) -> None:
     r"""The C++ and Python versions must emit identical errors and warnings."""
     options: dict[str, Any] = {
         "u0": A.new_ones(A.shape[0]),
         "v0": A.new_ones(A.shape[-1]),
+        "algorithm": algorithm,
         **kwargs,
     }
     messages = []
@@ -382,6 +512,8 @@ CORRECTNESS_SINGULAR_TRIPLETS = {
     "cpp+compiled": torch.compile(singular_triplet_cpp),
     "py": singular_triplet_py,
     "cpp": singular_triplet_cpp,
+    "py+one_sided": partial(singular_triplet_py, algorithm="one_sided"),
+    "cpp+one_sided": partial(singular_triplet_cpp, algorithm="one_sided"),
 }
 CORRECTNESS_SHAPES: list[tuple[int, int]] = [
     (1, 1),

@@ -6,6 +6,7 @@ The math behind this module is explained in `imtskit_special/singular_triplet.md
 __all__ = ["singular_triplet"]
 
 import warnings
+from collections.abc import Callable, Mapping, Sequence
 from typing import Final, NamedTuple
 
 import torch
@@ -15,6 +16,47 @@ from torch.linalg import vecdot, vector_norm
 from imtskit_special.interfaces import POWER_MAXITER, SingularTripletResult
 
 from ._export import _exportable
+
+INNER_LOOP_COUNT: Final[int] = 8
+r"""The number of iterations between two convergence checks."""
+
+
+class SingularTripletSolution(NamedTuple):
+    r"""Dominant singular triplet with diagnostic information."""
+
+    sigma: Tensor
+    u: Tensor
+    v: Tensor
+    converged: Tensor
+    r"""Whether the iteration stopped within the tolerance."""
+    steps: Tensor
+    r"""The number of iterations."""
+
+    maxiter: Tensor
+    atol: Tensor
+    rtol: Tensor
+
+    def diagnose(self, shape: Sequence[int], /) -> None:
+        r"""Warn if the iteration did not converge, and raise an error if $σ$ is invalid.
+
+        Does nothing in compiled code, since reading the result waits for the GPU.
+        """
+        if torch.compiler.is_compiling():
+            return
+        if not self.converged:
+            warnings.warn(
+                f"No convergence in {int(self.steps)} iterations"
+                f" for input of shape {list(shape)}",
+                stacklevel=2,
+            )
+        if not (self.sigma.isfinite() & (self.sigma >= 0)):
+            raise RuntimeError(
+                f"Computation resulted in invalid singular value σ={self.sigma.item():g}"
+                f" for input of shape {list(shape)}."
+                " Try increasing the number of iterations or the tolerance."
+                f" Currently maxiter={int(self.maxiter)}, atol={self.atol.item():g},"
+                f" rtol={self.rtol.item():g}."
+            )
 
 
 class State(NamedTuple):
@@ -38,7 +80,7 @@ def _power_iter(
     atol: float,
     rtol: float,
     /,
-) -> tuple[Tensor, Tensor, Tensor]:
+) -> SingularTripletSolution:
     r"""Compute the dominant singular triplet via power iteration.
 
     Alternates $u ← Av/‖Av‖$ and $v ← Aᵀu/‖Aᵀu‖$ until both residuals are small:
@@ -46,17 +88,14 @@ def _power_iter(
     $$ \max(‖Av - σu‖, ‖Aᵀu - σv‖) < α + β⋅\max(‖Av‖, ‖Aᵀu‖) $$
 
     where $α$ is `atol`, $β$ is `rtol` and $A$ is normalized by its largest absolute entry.
-    Only $σ$ is differentiable, $u$ and $v$ are treated as constants.
 
     If $A$ is a single row or column, a single step is exact, so there is no iteration.
 
-    Note:
-        The starting vectors `u0` and `v0` must be normalized.
+    The starting vectors `u0` and `v0` need not be normalized, and are not modified.
 
     Note:
-        Warnings and errors that depend on the result are skipped in compiled code.
+        This is not differentiable, `_SingularTriplet` implements the derivative.
     """
-    INNER_LOOP_COUNT: Final[int] = 8
 
     # Note: `cond_fn` and `body_fn` are closures, since `torch.while_loop` requires copying
     #   everything that is part of the state, including A, in each call of `body_fn`.
@@ -96,67 +135,218 @@ def _power_iter(
         )
         return State(state.budget - 1, converged, u, v)
 
-    with torch.no_grad():
-        # Normalize A, so that the tolerances do not depend on its magnitude.
-        scale = A.abs().max()
-        is_zero = scale == 0
-        A_scaled = A / torch.where(is_zero, 1.0, scale)
+    u0 = u0 / vector_norm(u0)
+    v0 = v0 / vector_norm(v0)
 
-        # Note: `torch.while_loop` cannot capture floats that are symbolic when compiling.
-        atol_t = torch.as_tensor(atol, device=A.device, dtype=A.dtype)
-        rtol_t = torch.as_tensor(rtol, device=A.device, dtype=A.dtype)
+    # Normalize A, so that the tolerances do not depend on its magnitude.
+    scale = A.abs().max()
+    is_zero = scale == 0
+    A_scaled = A / torch.where(is_zero, 1.0, scale)
 
-        # Convergence is only checked once per block of iterations.
-        budget = max(1, maxiter // INNER_LOOP_COUNT)
-        initial_state = State(
-            budget=torch.as_tensor(budget, device=A.device, dtype=torch.int32),
-            converged=is_zero,  # iterating on A = 0 would yield NaNs.
-            u=u0,
-            v=v0,
-        )
+    # Note: `torch.while_loop` cannot capture floats that are symbolic when compiling.
+    atol_t = torch.as_tensor(atol, device=A.device, dtype=A.dtype)
+    rtol_t = torch.as_tensor(rtol, device=A.device, dtype=A.dtype)
 
-        # Note: Besides being faster, the special cases avoid that Inductor takes very long
-        #   to compile the loop for 1×1 matrices.
-        match A.shape:
-            case [1, _]:  # u = ±1 and v = Aᵀu/‖A‖
-                sign = torch.ones_like(u0).copysign(A_scaled.mv(v0))
-                row = A_scaled.mT.mv(sign)
-                final_state = State(
-                    budget=initial_state.budget,
-                    converged=torch.ones_like(is_zero),
-                    u=torch.where(is_zero, u0, sign),
-                    v=torch.where(is_zero, v0, row / vector_norm(row)),
-                )
-            case [_, 1]:  # v = ±1 and u = Av/‖A‖
-                col = A_scaled.mv(v0)
-                final_state = State(
-                    budget=initial_state.budget,
-                    converged=torch.ones_like(is_zero),
-                    u=torch.where(is_zero, u0, col / vector_norm(col)),
-                    v=v0.clone(),  # a custom backward cannot save an input returned as output.
-                )
-            case _:
-                final_state = torch.while_loop(cond_fn, body_fn, (initial_state,))
+    # Convergence is only checked once per block of iterations.
+    budget = torch.as_tensor(
+        max(1, maxiter // INNER_LOOP_COUNT), device=A.device, dtype=torch.int32
+    )
 
-    # Use the original A with gradient tracking, so that ∂σ/∂A = uvᵀ.
-    sigma: Tensor = torch.einsum("ij, i, j ->", A, final_state.u, final_state.v)
-
-    if not torch.compiler.is_compiling():
-        if not final_state.converged:
-            warnings.warn(
-                f"No convergence in {budget * INNER_LOOP_COUNT} iterations"
-                f" for input of shape {list(A.shape)}",
-                stacklevel=2,
+    # Note: Besides being faster, the special cases avoid that Inductor takes very long
+    #   to compile the loop for 1×1 matrices.
+    match A.shape:
+        case [1, _]:  # u = ±1 and v = Aᵀu/‖A‖
+            sign = torch.ones_like(u0).copysign(A_scaled.mv(v0))
+            row = A_scaled.mT.mv(sign)
+            final_state = State(
+                budget=budget,
+                converged=torch.ones_like(is_zero),
+                u=torch.where(is_zero, u0, sign),
+                v=torch.where(is_zero, v0, row / vector_norm(row)),
             )
-        if not (sigma.isfinite() & (sigma >= 0)):
-            raise RuntimeError(
-                f"Computation resulted in invalid singular value σ={sigma.item():g}"
-                f" for input of shape {list(A.shape)}."
-                " Try increasing the number of iterations or the tolerance."
-                f" Currently {maxiter=}, atol={atol:g}, rtol={rtol:g}."
+        case [_, 1]:  # v = ±1 and u = Av/‖A‖
+            col = A_scaled.mv(v0)
+            final_state = State(
+                budget=budget,
+                converged=torch.ones_like(is_zero),
+                u=torch.where(is_zero, u0, col / vector_norm(col)),
+                v=v0,
+            )
+        case _:
+            # Note: Iterating on A = 0 would yield NaNs.
+            initial_state = State(budget=budget, converged=is_zero, u=u0, v=v0)
+            final_state = torch.while_loop(cond_fn, body_fn, (initial_state,))
+
+    return SingularTripletSolution(
+        sigma=torch.einsum("ij, i, j ->", A, final_state.u, final_state.v),
+        u=final_state.u,
+        v=final_state.v,
+        converged=final_state.converged,
+        steps=(budget - final_state.budget) * INNER_LOOP_COUNT,
+        maxiter=torch.as_tensor(maxiter, device=A.device),
+        atol=atol_t,
+        rtol=rtol_t,
+    )
+
+
+class OneSidedState(NamedTuple):
+    r"""The loop state of `_one_sided_iter`."""
+
+    budget: Tensor
+    r"""The number of remaining blocks of iterations."""
+    converged: Tensor
+    r"""Whether the last block of iterations reached the tolerance."""
+    V: Tensor
+    r"""The rows are the current $v$ and the previous search direction, shape `(2, n)`."""
+    AV: Tensor
+    r"""The products of $A$ with the rows of `V`, shape `(2, m)`."""
+
+
+def _orthonormalize(x: Tensor, Q: Tensor, /) -> Tensor:
+    r"""Orthonormalize `x` against the rows of `Q`, or return 0 if nothing is left."""
+    x = x - Q.mT.mv(Q.mv(x))
+    norm = vector_norm(x)
+    x = x - Q.mT.mv(Q.mv(x))
+    new_norm = vector_norm(x)
+    # If the second pass still removes a lot, then x only consists of rounding errors.
+    # Normalizing it would yield a vector that is not orthogonal to Q.
+    keep = (new_norm > 0.5 * norm) & (new_norm > 0)
+    return x / torch.where(keep, new_norm, torch.inf)
+
+
+def _rayleigh_ritz(V: Tensor, AV: Tensor, /) -> tuple[Tensor, Tensor]:
+    r"""Maximize $‖Ax‖$ over all unit vectors $x$ in the span of the rows of $V$.
+
+    Returns the new $V$ and $AV$. The rows of the new $V$ are the maximizer $x$ and the
+    first row of the old $V$, orthonormalized against $x$.
+    """
+    # Normalize AV first, since its squared entries can overflow in half precision.
+    AV_unit = AV / vector_norm(AV)
+    # Note: `eigh` does not support half precision and raises its own error for NaNs. They
+    #   are still in AV, so `diagnose` detects them.
+    gram = (AV_unit @ AV_unit.mT).to(torch.float64).nan_to_num(nan=0.0)
+    _, eigvecs = torch.linalg.eigh(gram)
+    a = eigvecs[:, -1]  # the eigenvalues are in ascending order.
+    # The sign of an eigenvector is arbitrary. Pick a₁ ≥ 0, so that v never flips.
+    a = a * torch.ones_like(a[0]).copysign(a[0])
+    # With s = √(a₂² + a₃²), orthonormalizing e₁ against a yields (s, -a₁a₂/s, -a₁a₃/s).
+    # Computing it like this avoids cancellation if a ≈ e₁.
+    s = vector_norm(a[1:])
+    p = torch.cat([s.unsqueeze(0), -a[0] * a[1:] / torch.where(s > 0, s, 1.0)])
+    coef = torch.stack([a, p]).to(V.dtype)
+    return coef @ V, coef @ AV
+
+
+def _one_sided_iter(
+    A: Tensor,
+    u0: Tensor,
+    v0: Tensor,
+    maxiter: int,
+    atol: float,
+    rtol: float,
+    /,
+) -> SingularTripletSolution:
+    r"""Compute the dominant singular triplet via locally optimal ascent in $v$.
+
+    Always uses the best $u$ for the current $v$, and maximizes $‖Av‖$ over a subspace:
+
+    $$ v⁺ ∈ \operatorname{span}\{v, Aᵀu, v⁻\} \qquad u = Av/‖Av‖ $$
+
+    where $v⁻$ is the previous iterate. The first search space is
+    $\operatorname{span}\{v₀, Aᵀu₀\}$, so both starting vectors are used. This is LOBPCG
+    with block size 1 and no preconditioner, applied to $AᵀA$. Like a power iteration, a
+    step needs two matrix-vector products, but far fewer steps are needed if the largest
+    singular values are close.
+
+    The convergence criterion is the same as in `_power_iter`.
+
+    The starting vectors `u0` and `v0` need not be normalized, and are not modified.
+
+    Note:
+        This is not differentiable, `_SingularTriplet` implements the derivative.
+    """
+
+    def cond_fn(state: OneSidedState, /) -> Tensor:
+        return (state.budget > 0) & ~state.converged
+
+    def body_fn(state: OneSidedState, /) -> OneSidedState:
+        V = state.V
+        AV = state.AV
+        for _ in range(INNER_LOOP_COUNT):
+            sigma = vector_norm(AV[0])
+            u = AV[0] / torch.where(sigma > 0, sigma, 1.0)  # u ← Av/‖Av‖
+            w = _orthonormalize(A_scaled.mT.mv(u), V)
+            # Only the last row is new, the other products are already known.
+            V, AV = _rayleigh_ritz(
+                torch.cat([V, w.unsqueeze(0)]),
+                torch.cat([AV, A_scaled.mv(w).unsqueeze(0)]),
             )
 
-    return sigma, final_state.u, final_state.v
+        # Remove the rounding errors that accumulated in V and AV. Without this, the
+        #   iteration can stall in single precision.
+        v = V[0] / vector_norm(V[0])
+        V = torch.stack([v, _orthonormalize(V[1], v.unsqueeze(0))])
+        AV = V @ A_scaled.mT
+
+        # Note: Av = σu holds by construction, so there is only one residual to check.
+        sigma = vector_norm(AV[0])
+        grad_v = A_scaled.mT.mv(AV[0] / torch.where(sigma > 0, sigma, 1.0))  # gᵥ ← Aᵀu
+        grad_v = grad_v - torch.dot(grad_v, v) * v
+        converged = (sigma > 0) & (vector_norm(grad_v) < rtol_t * sigma + atol_t)
+        return OneSidedState(state.budget - 1, converged, V, AV)
+
+    u0 = u0 / vector_norm(u0)
+    v0 = v0 / vector_norm(v0)
+
+    # Normalize A, so that the tolerances do not depend on its magnitude.
+    scale = A.abs().max()
+    is_zero = scale == 0
+    A_scaled = A / torch.where(is_zero, 1.0, scale)
+
+    # Note: `torch.while_loop` cannot capture floats that are symbolic when compiling.
+    atol_t = torch.as_tensor(atol, device=A.device, dtype=A.dtype)
+    rtol_t = torch.as_tensor(rtol, device=A.device, dtype=A.dtype)
+
+    # Pick the best start in span{v₀, Aᵀu₀}.
+    V = torch.stack([v0, _orthonormalize(A_scaled.mT.mv(u0), v0.unsqueeze(0))])
+    V, AV = _rayleigh_ritz(V, V @ A_scaled.mT)
+
+    # Convergence is only checked once per block of iterations.
+    budget = torch.as_tensor(
+        max(1, maxiter // INNER_LOOP_COUNT), device=A.device, dtype=torch.int32
+    )
+    is_exact = A.shape[0] == 1 or A.shape[1] == 1  # the start is already optimal.
+    converged = torch.ones_like(is_zero) if is_exact else is_zero
+    final_state = OneSidedState(budget=budget, converged=converged, V=V, AV=AV)
+    if not is_exact:
+        final_state = torch.while_loop(cond_fn, body_fn, (final_state,))
+
+    v = final_state.V[0]
+    Av = final_state.AV[0]
+    u = torch.where(is_zero, u0, Av / vector_norm(Av))
+    v = torch.where(is_zero, v0, v / vector_norm(v))
+    return SingularTripletSolution(
+        sigma=torch.einsum("ij, i, j ->", A, u, v),
+        u=u,
+        v=v,
+        converged=final_state.converged,
+        steps=(budget - final_state.budget) * INNER_LOOP_COUNT,
+        maxiter=torch.as_tensor(maxiter, device=A.device),
+        atol=atol_t,
+        rtol=rtol_t,
+    )
+
+
+ALGORITHMS: Final[
+    Mapping[
+        str,
+        Callable[[Tensor, Tensor, Tensor, int, float, float], SingularTripletSolution],
+    ]
+] = {
+    "power": _power_iter,
+    "one_sided": _one_sided_iter,
+}
+r"""The available algorithms for `singular_triplet` and `spectral_norm`."""
 
 
 def _singular_vectors_vjp(
@@ -212,14 +402,22 @@ def _singular_vectors_vjp(
 
 
 class _SingularTriplet(torch.autograd.Function):
-    r"""Compute the dominant singular triplet via power iteration."""
+    r"""Compute the dominant singular triplet with a custom backward."""
 
     @staticmethod
     @torch.no_grad()
     def forward(
-        A: Tensor, u0: Tensor, v0: Tensor, maxiter: int, atol: float, rtol: float
+        A: Tensor,
+        u0: Tensor,
+        v0: Tensor,
+        maxiter: int,
+        atol: float,
+        rtol: float,
+        algorithm: str,
     ) -> tuple[Tensor, Tensor, Tensor]:
-        return _power_iter(A, u0, v0, maxiter, atol, rtol)
+        solution = ALGORITHMS[algorithm](A, u0, v0, maxiter, atol, rtol)
+        solution.diagnose(A.shape)
+        return solution.sigma, solution.u, solution.v
 
     @staticmethod
     def setup_context(ctx, inputs, output) -> None:
@@ -229,7 +427,7 @@ class _SingularTriplet(torch.autograd.Function):
     @staticmethod
     def backward(
         ctx, *outer: Tensor | None
-    ) -> tuple[Tensor | None, None, None, None, None, None]:
+    ) -> tuple[Tensor | None, None, None, None, None, None, None]:
         A, sigma, u, v = ctx.saved_tensors
         g_sigma, g_u, g_v = outer
 
@@ -239,11 +437,17 @@ class _SingularTriplet(torch.autograd.Function):
             g_v = torch.zeros_like(v) if g_v is None else g_v
             g_vectors = _singular_vectors_vjp(A, sigma, u, v, g_u, g_v)
             grad = g_vectors if grad is None else grad + g_vectors
-        return grad, None, None, None, None, None
+        return grad, None, None, None, None, None, None
 
 
 def _singular_triplet_meta(
-    A: Tensor, u0: Tensor, v0: Tensor, _maxiter: int, _atol: float, _rtol: float
+    A: Tensor,
+    u0: Tensor,
+    v0: Tensor,
+    _maxiter: int,
+    _atol: float,
+    _rtol: float,
+    _algorithm: str,
 ) -> tuple[Tensor, Tensor, Tensor]:
     return A.new_empty(()), torch.empty_like(u0), torch.empty_like(v0)
 
@@ -260,8 +464,9 @@ def _parse_args(
     maxiter: int | None,
     atol: float,
     rtol: float,
-) -> tuple[Tensor, Tensor, Tensor, int, float, float]:
-    r"""Validate the arguments, fill in defaults and normalize the starting vectors.
+    algorithm: str,
+) -> tuple[Tensor, Tensor, Tensor, int, float, float, str]:
+    r"""Validate the arguments, fill in defaults and sample missing starting vectors.
 
     Note:
         Must be called outside of `_SingularTriplet`, since `torch.export` skips its
@@ -287,6 +492,10 @@ def _parse_args(
         raise ValueError("atol must be a positive number.")
     if rtol <= 0:
         raise ValueError("rtol must be a positive number.")
+    if algorithm not in ALGORITHMS:
+        raise ValueError(
+            f"algorithm must be 'power' or 'one_sided', got algorithm='{algorithm}'"
+        )
 
     m, n = A.shape
     u = (
@@ -299,7 +508,7 @@ def _parse_args(
         if v0 is not None
         else torch.randn(n, dtype=A.dtype, device=A.device)
     )
-    return A, u / vector_norm(u), v / vector_norm(v), maxiter, atol, rtol
+    return A, u, v, maxiter, atol, rtol, algorithm
 
 
 def singular_triplet(
@@ -311,8 +520,9 @@ def singular_triplet(
     maxiter: int | None = None,
     atol: float = 1e-6,
     rtol: float = 1e-6,
+    algorithm: str = "power",
 ) -> SingularTripletResult:
-    r"""Compute the dominant singular triplet of a matrix by power iteration.
+    r"""Compute the dominant singular triplet of a matrix iteratively.
 
     The dominant singular triplet $(σ, u, v)$ consists of the largest singular value of $A$
     and the corresponding unit left and right singular vectors:
@@ -321,23 +531,28 @@ def singular_triplet(
 
     Args:
         A: The input matrix of shape `(m, n)`.
-        u0: The initial left vector of shape `(m,)`. Only used if $A = 0$, since the first
-            step overwrites it. If `None`, it is sampled randomly.
+        u0: The initial left vector of shape `(m,)`. The power iteration only uses it
+            if $A = 0$, since the first step overwrites it. If `None`, it is sampled
+            randomly.
         v0: The initial right vector of shape `(n,)`. Must not be orthogonal to the dominant
             right singular vector, otherwise the iteration may silently converge to another
             singular triplet. If `None`, it is sampled randomly.
-        maxiter: The maximum number of power iterations. It is rounded down to a multiple
+        maxiter: The maximum number of iterations. It is rounded down to a multiple
             of 8, but at least 8 iterations are always allowed, since convergence is only
             checked every 8 iterations. If `None`, a default based on the dtype is used.
         atol: The absolute tolerance, relative to the largest absolute entry of $A$.
         rtol: The relative tolerance.
+        algorithm: Either `"power"` for the power iteration, or `"one_sided"` for a locally
+            optimal ascent. The latter needs far fewer iterations if the two largest
+            singular values are close, but each iteration has a larger overhead.
 
     Returns:
         The named tuple $(σ, u, v)$, with shapes `()`, `(m,)` and `(n,)`.
 
     Raises:
         TypeError: If the shape or dtype of `A`, `u0` or `v0` is invalid.
-        ValueError: If `maxiter`, `atol` or `rtol` is not positive.
+        ValueError: If `maxiter`, `atol` or `rtol` is not positive, or if `algorithm` is
+            unknown.
         RuntimeError: If the result is not finite. Skipped in compiled code, like the
             warning if the iteration does not converge.
 
@@ -346,7 +561,7 @@ def singular_triplet(
         triplet as well. Loss functions should be invariant under this change of sign.
 
     Note:
-        The iteration converges slowly if the two largest singular values are close. If they
+        The power iteration converges slowly if the two largest singular values are close. If they
         are equal, then $u$ and $v$ are neither unique nor differentiable, and their
         gradients may be non-finite.
 
@@ -355,6 +570,8 @@ def singular_triplet(
         derivatives of $u$ and $v$ are defined as zero, and $uvᵀ$ is used as the subgradient
         of $σ$.
     """
-    args = _parse_args(A, u0=u0, v0=v0, maxiter=maxiter, atol=atol, rtol=rtol)
+    args = _parse_args(
+        A, u0=u0, v0=v0, maxiter=maxiter, atol=atol, rtol=rtol, algorithm=algorithm
+    )
     sigma, u, v = _singular_triplet_dispatch(*args)
     return SingularTripletResult(sigma, u, v)

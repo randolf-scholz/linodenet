@@ -1,3 +1,5 @@
+from functools import partial
+
 import pytest
 import torch
 from pytest_benchmark.fixture import BenchmarkFixture
@@ -41,6 +43,12 @@ def singular_triplet_native(
 SINGULAR_TRIPLET_IMPLS = {
     "py+compiled": torch.compile(singular_triplet_py),
     "cpp+compiled": torch.compile(singular_triplet_cpp),
+    "py+one_sided+compiled": torch.compile(
+        partial(singular_triplet_py, algorithm="one_sided")
+    ),
+    "cpp+one_sided+compiled": torch.compile(
+        partial(singular_triplet_cpp, algorithm="one_sided")
+    ),
     "native+compiled": torch.compile(singular_triplet_native),
 }
 SHAPES = [(64, 64), (128, 64), (64, 128)]

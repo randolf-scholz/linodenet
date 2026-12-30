@@ -3,8 +3,9 @@
 #include <ATen/ATen.h>
 #include <ATen/core/LegacyTypeDispatch.h>  // at::AutoDispatchBelowAutograd
 #include <ATen/core/dispatch/Dispatcher.h> // c10::Dispatcher
-#include <algorithm> // std::max
-#include <cmath>     // std::isfinite, std::isnan
+#include <cmath>  // std::isfinite, std::isnan
+#include <limits> // std::numeric_limits
+#include <string_view>
 #include <vector>
 #include <tuple>
 #include <optional>
@@ -29,7 +30,8 @@ namespace {
         const optional<Tensor> &v0,
         const int64_t maxiter,
         const double atol,
-        const double rtol
+        const double rtol,
+        const std::string_view algorithm
     ) {
         TORCH_CHECK_TYPE(A.dim() == 2, "Input must be a 2D matrix.");
         TORCH_CHECK_TYPE(A.is_floating_point(), "Input must be a floating point tensor.");
@@ -46,63 +48,89 @@ namespace {
         TORCH_CHECK_VALUE(maxiter > 0, "maxiter must be a positive integer, got maxiter=", maxiter);
         TORCH_CHECK_VALUE(atol > 0.0, "atol must be a positive number.");
         TORCH_CHECK_VALUE(rtol > 0.0, "rtol must be a positive number.");
+        TORCH_CHECK_VALUE(
+            algorithm == "power" || algorithm == "one_sided",
+            "algorithm must be 'power' or 'one_sided', got algorithm='", algorithm, "'"
+        );
     }
 
-    // Numerical kernel, the counterpart of `_power_iter` in the Python fallback.
-    // `maxiter` is rounded down to a multiple of INLINE_LOOP_COUNT.
-    auto singular_triplet_impl(
-        const Tensor &A_in,
-        const optional<Tensor> &u0,
-        const optional<Tensor> &v0,
-        const int64_t maxiter,
-        const double atol,
-        const double rtol
-    ) -> Triplet {
-        check_singular_triplet_args(A_in, u0, v0, maxiter, atol, rtol);
+    // Number of iterations between two convergence checks.
+    // TODO: fine tune this parameter.
+    constexpr int64_t INLINE_LOOP_COUNT = 8;
 
-        // Number of power iterations between two convergence checks.
-        // TODO: fine tune this parameter.
-        static constexpr int64_t INLINE_LOOP_COUNT = 8;
+    // Dominant singular triplet with diagnostic information.
+    struct SingularTripletSolution {
+        Tensor sigma;
+        Tensor u;
+        Tensor v;
+        bool converged;
+        int64_t steps; // number of iterations
+        int64_t maxiter;
+        double atol;
+        double rtol;
 
-        // Number of convergence checks. Always perform at least one block of iterations.
-        const int64_t budget = std::max<int64_t>(1, maxiter / INLINE_LOOP_COUNT);
-        const auto OPTIONS = A_in.options();
-        bool converged = false;
-        const Tensor ATOL = torch::scalar_tensor(atol, OPTIONS);
-        const Tensor RTOL = torch::scalar_tensor(rtol, OPTIONS);
+        // Warn if the iteration did not converge, and raise an error if σ is invalid.
+        void diagnose(const at::IntArrayRef shape) const {
+            if (!converged) {
+                TORCH_WARN("No convergence in ", steps, " iterations for input of shape ", shape);
+            }
+            const auto value = sigma.item<double>();
+            TORCH_CHECK(
+                std::isfinite(value) && value >= 0,
+                "Computation resulted in invalid singular value σ=",
+                std::isnan(value) ? "nan" : c10::str(value), // the sign of NaN is arbitrary
+                " for input of shape ", shape, ". ",
+                "Try increasing the number of iterations or the tolerance. ",
+                "Currently maxiter=", maxiter, ", atol=", atol, ", rtol=", rtol, "."
+            );
+        }
+    };
 
-        Tensor u = u0.has_value() ? *u0 : torch::randn({A_in.size(0)}, OPTIONS);
-        Tensor v = v0.has_value() ? *v0 : torch::randn({A_in.size(1)}, OPTIONS);
-        u = u / linalg_vector_norm(u);
-        v = v / linalg_vector_norm(v);
+    // The counterpart of `_power_iter` in the Python fallback. u0 and v0 need not be
+    // normalized and are not modified.
+    auto power_iter(
+        const Tensor &A_in, const Tensor &u0, const Tensor &v0,
+        const int64_t maxiter, const double atol, const double rtol
+    ) -> SingularTripletSolution {
+        // NOTE: These are new tensors, so that the loop can update them in-place.
+        Tensor u = u0 / linalg_vector_norm(u0);
+        Tensor v = v0 / linalg_vector_norm(v0);
+
+        // Normalize A, so that the tolerances do not depend on its magnitude.
         const Tensor scale = A_in.abs().max();
         if (scale.item<double>() == 0) {
-            return {scale, u, v};
+            return {scale, u, v, true, 0, maxiter, atol, rtol};
         }
-
         const Tensor A = A_in / scale;
-        const Tensor A_t = A.mH();
-        Tensor grad_u = torch::empty_like(u);
-        Tensor grad_v = torch::empty_like(v);
-        Tensor sigma_u = torch::empty({}, OPTIONS);
-        Tensor sigma_v = torch::empty({}, OPTIONS);
+        const Tensor A_t = A.mT();
 
         // If A is a single row or column, a single step is exact.
         if (A.size(0) == 1) { // u = ±1 and v = Aᵀu/‖A‖
             u = at::copysign(torch::ones_like(u), A.mv(v));
             v = A_t.mv(u);
             v = v / linalg_vector_norm(v);
-            converged = true;
-        } else if (A.size(1) == 1) { // v = ±1 and u = Av/‖A‖
+            return {scale * A.mv(v).dot(u), u, v, true, 0, maxiter, atol, rtol};
+        }
+        if (A.size(1) == 1) { // v = ±1 and u = Av/‖A‖
             u = A.mv(v);
             u = u / linalg_vector_norm(u);
-            converged = true;
+            return {scale * A.mv(v).dot(u), u, v, true, 0, maxiter, atol, rtol};
         }
+
+        const auto OPTIONS = A.options();
+        const Tensor ATOL = torch::scalar_tensor(atol, OPTIONS);
+        const Tensor RTOL = torch::scalar_tensor(rtol, OPTIONS);
+        Tensor grad_u = torch::empty_like(u);
+        Tensor grad_v = torch::empty_like(v);
+        Tensor sigma_u = torch::empty({}, OPTIONS);
+        Tensor sigma_v = torch::empty({}, OPTIONS);
+        bool converged = false;
+        int64_t steps = 0;
 
         // Perform power-iteration until convergence or until the budget is exhausted.
         // NOTE: At least one iteration must precede the convergence check. Only then is
         //   σ = ⟨u∣Av⟩ = ‖Aᵀu‖ ≥ 0, which the check relies on.
-        for (int64_t i = 0; i < budget && !converged; i++) {
+        do {
             // Perform multiple iterations per convergence check, since `.item<bool>()` is
             //   expensive: it has to wait for the GPU.
             #pragma unroll
@@ -114,42 +142,159 @@ namespace {
                 at::mv_out(grad_v, A_t, u);                         // gᵥ ← Aᵀu
                 at::div_out(v, grad_v, linalg_vector_norm(grad_v)); // v ← gᵥ/‖gᵥ‖
             }
+            steps += INLINE_LOOP_COUNT;
             // convergence check: ‖Av - σu‖ < α + βσ and ‖Aᵀu - σv‖ < α + βσ
-            at::mv_out(grad_u, A, v);                   // gᵤ ← Av
-            at::mv_out(grad_v, A_t, u);                 // gᵥ ← Aᵀu
-            at::dot_out(sigma_u, grad_u, u);            // σᵤ ← ⟨u∣gᵤ⟩
-            at::dot_out(sigma_v, grad_v, v);            // σᵥ ← ⟨v∣gᵥ⟩
-            grad_u = grad_u.addcmul_(sigma_u, u, -1.0); // gᵤ ← gᵤ - σᵤu
-            grad_v = grad_v.addcmul_(sigma_v, v, -1.0); // gᵥ ← gᵥ - σᵥv
+            at::mv_out(grad_u, A, v);          // gᵤ ← Av
+            at::mv_out(grad_v, A_t, u);        // gᵥ ← Aᵀu
+            at::dot_out(sigma_u, grad_u, u);   // σᵤ ← ⟨u∣gᵤ⟩
+            at::dot_out(sigma_v, grad_v, v);   // σᵥ ← ⟨v∣gᵥ⟩
+            grad_u.addcmul_(sigma_u, u, -1.0); // gᵤ ← gᵤ - σᵤu
+            grad_v.addcmul_(sigma_v, v, -1.0); // gᵥ ← gᵥ - σᵥv
             converged = (
                 (linalg_vector_norm(grad_u) < (ATOL + RTOL * sigma_u))
                 & (linalg_vector_norm(grad_v) < (ATOL + RTOL * sigma_v))
             ).item<bool>();
+        } while (!converged && steps + INLINE_LOOP_COUNT <= maxiter);
+
+        return {scale * A.mv(v).dot(u), u, v, converged, steps, maxiter, atol, rtol};
+    }
+
+    // Orthonormalize x in-place against the rows of Q, or set it to 0 if nothing is left.
+    void orthonormalize_(Tensor &x, const Tensor &Q) {
+        const Tensor Q_t = Q.mT();
+        x.addmv_(Q_t, Q.mv(x), 1.0, -1.0); // x ← x - QᵀQx
+        const Tensor norm = linalg_vector_norm(x);
+        x.addmv_(Q_t, Q.mv(x), 1.0, -1.0);
+        const Tensor new_norm = linalg_vector_norm(x);
+        // If the second pass still removes a lot, then x only consists of rounding errors.
+        // Normalizing it would yield a vector that is not orthogonal to Q.
+        const Tensor keep = (new_norm > 0.5 * norm) & (new_norm > 0);
+        x.div_(torch::where(keep, new_norm, std::numeric_limits<double>::infinity()));
+    }
+
+    // Maximize ‖Ax‖ over all unit vectors x in the span of the rows of V. Afterwards, the rows
+    // of V are x, the previous first row, orthonormalized against x, and 0. The rows of AV are
+    // updated accordingly. V_buf and AV_buf are buffers of the same shapes.
+    void rayleigh_ritz_(Tensor &V, Tensor &AV, Tensor &V_buf, Tensor &AV_buf) {
+        // Normalize AV first, since its squared entries can overflow in half precision.
+        at::div_out(AV_buf, AV, linalg_vector_norm(AV));
+        // NOTE: eigh does not support half precision and raises its own error for NaNs. They
+        //   are still in AV, so they are detected at the end.
+        const Tensor gram = AV_buf.mm(AV_buf.mT()).to(at::kDouble).nan_to_num(0.0);
+        const Tensor eigvecs = std::get<1>(at::linalg_eigh(gram));
+        Tensor a = eigvecs.select(1, -1); // the eigenvalues are in ascending order.
+        // The sign of an eigenvector is arbitrary. Pick a₁ ≥ 0, so that v never flips.
+        a = a * at::copysign(torch::ones_like(a[0]), a[0]);
+        // With s = √(a₂² + a₃²), orthonormalizing e₁ against a yields (s, -a₁a₂/s, -a₁a₃/s).
+        // Computing it like this avoids cancellation if a ≈ e₁.
+        const Tensor tail = a.slice(0, 1);
+        const Tensor s = linalg_vector_norm(tail);
+        const Tensor p = at::cat({s.unsqueeze(0), -a[0] * tail / torch::where(s > 0, s, 1.0)});
+        const Tensor coef = at::stack({a, p, torch::zeros_like(a)}).to(V.scalar_type());
+        at::mm_out(V_buf, coef, V);
+        at::mm_out(AV_buf, coef, AV);
+        V.copy_(V_buf);
+        AV.copy_(AV_buf);
+    }
+
+    // The counterpart of `_one_sided_iter` in the Python fallback, with the same contract as
+    // power_iter. Always uses the best u = Av/‖Av‖ for the current v, and maximizes ‖Av‖ over
+    // span{v, Aᵀu, v⁻}, where v⁻ is the previous iterate. Needs two matrix-vector products per
+    // iteration, like the power iteration.
+    auto one_sided_iter(
+        const Tensor &A_in, const Tensor &u0, const Tensor &v0,
+        const int64_t maxiter, const double atol, const double rtol
+    ) -> SingularTripletSolution {
+        // NOTE: These are new tensors, so that the loop can update them in-place.
+        Tensor u = u0 / linalg_vector_norm(u0);
+        Tensor v = v0 / linalg_vector_norm(v0);
+
+        // Normalize A, so that the tolerances do not depend on its magnitude.
+        const Tensor scale = A_in.abs().max();
+        if (scale.item<double>() == 0) {
+            return {scale, u, v, true, 0, maxiter, atol, rtol};
+        }
+        const Tensor A = A_in / scale;
+        const Tensor A_t = A.mT();
+
+        const auto OPTIONS = A.options();
+        const Tensor ATOL = torch::scalar_tensor(atol, OPTIONS);
+        const Tensor RTOL = torch::scalar_tensor(rtol, OPTIONS);
+
+        // The rows of V are the current v, the previous search direction and the new one.
+        Tensor V = torch::zeros({3, A.size(1)}, OPTIONS);
+        Tensor AV = torch::zeros({3, A.size(0)}, OPTIONS);
+        Tensor V_buf = torch::empty_like(V);
+        Tensor AV_buf = torch::empty_like(AV);
+        // These are views, so they always refer to the current content of V and AV.
+        Tensor x = V[0], p = V[1], w = V[2];
+        Tensor Ax = AV[0], Aw = AV[2];
+        const Tensor V_x = V.narrow(0, 0, 1);
+        const Tensor V_xp = V.narrow(0, 0, 2);
+        Tensor AV_xp = AV.narrow(0, 0, 2);
+
+        // Pick the best start in span{v₀, Aᵀu₀}.
+        x.copy_(v);
+        at::mv_out(p, A_t, u);
+        orthonormalize_(p, V_x);
+        at::mm_out(AV_xp, V_xp, A_t);
+        rayleigh_ritz_(V, AV, V_buf, AV_buf);
+
+        // If A is a single row or column, the start is already optimal.
+        bool converged = A.size(0) == 1 || A.size(1) == 1;
+        int64_t steps = 0;
+        while (!converged && (steps == 0 || steps + INLINE_LOOP_COUNT <= maxiter)) {
+            for (int64_t j = 0; j < INLINE_LOOP_COUNT; j++) {
+                const Tensor sigma = linalg_vector_norm(Ax);
+                at::div_out(u, Ax, torch::where(sigma > 0, sigma, 1.0)); // u ← Av/‖Av‖
+                at::mv_out(w, A_t, u);                                   // w ← Aᵀu
+                orthonormalize_(w, V_xp);
+                // Only the last row is new, the other products are already known.
+                at::mv_out(Aw, A, w);
+                rayleigh_ritz_(V, AV, V_buf, AV_buf);
+            }
+            steps += INLINE_LOOP_COUNT;
+            // Remove the rounding errors that accumulated in V and AV. Without this, the
+            //   iteration can stall in single precision.
+            x.div_(linalg_vector_norm(x));
+            orthonormalize_(p, V_x);
+            at::mm_out(AV_xp, V_xp, A_t);
+            // convergence check: ‖Aᵀu - σv‖ < α + βσ
+            // NOTE: Av = σu holds by construction, so there is only one residual to check.
+            const Tensor sigma = linalg_vector_norm(Ax);
+            at::div_out(u, Ax, torch::where(sigma > 0, sigma, 1.0));
+            at::mv_out(w, A_t, u);
+            w.addcmul_(w.dot(x), x, -1.0);
+            converged = (
+                (sigma > 0) & (linalg_vector_norm(w) < (ATOL + RTOL * sigma))
+            ).item<bool>();
         }
 
-        // Emit warning if no convergence within the budget.
-        if (!converged) {
-            TORCH_WARN(
-                "No convergence in ", budget * INLINE_LOOP_COUNT,
-                " iterations for input of shape ", A.sizes()
-            );
-        }
+        at::div_out(u, Ax, linalg_vector_norm(Ax));
+        at::div_out(v, x, linalg_vector_norm(x));
+        return {scale * A.mv(v).dot(u), u, v, converged, steps, maxiter, atol, rtol};
+    }
 
-        // compute sigma, undo the normalization of A
-        const Tensor sigma = scale * A.mv(v).dot(u);
-
-        // check for NaNs, infinities and non-positive values
-        const auto value = sigma.item<double>();
-        TORCH_CHECK(
-            std::isfinite(value) && value > 0,
-            "Computation resulted in invalid singular value σ=",
-            std::isnan(value) ? "nan" : c10::str(value), // the sign of NaN is arbitrary
-            " for input of shape ", A.sizes(), ". ",
-            "Try increasing the number of iterations or the tolerance. ",
-            "Currently maxiter=", maxiter, ", atol=", atol, ", rtol=", rtol, "."
-        );
-
-        return {sigma, u, v};
+    // Numerical kernel. Checks the arguments, samples missing vectors and runs the algorithm.
+    // `maxiter` is rounded down to a multiple of INLINE_LOOP_COUNT, but at least one block of
+    // iterations is always performed.
+    auto singular_triplet_impl(
+        const Tensor &A,
+        const optional<Tensor> &u0,
+        const optional<Tensor> &v0,
+        const int64_t maxiter,
+        const double atol,
+        const double rtol,
+        const std::string_view algorithm
+    ) -> Triplet {
+        check_singular_triplet_args(A, u0, v0, maxiter, atol, rtol, algorithm);
+        const Tensor u = u0.has_value() ? *u0 : torch::randn({A.size(0)}, A.options());
+        const Tensor v = v0.has_value() ? *v0 : torch::randn({A.size(1)}, A.options());
+        const auto solution = algorithm == "power"
+            ? power_iter(A, u, v, maxiter, atol, rtol)
+            : one_sided_iter(A, u, v, maxiter, atol, rtol);
+        solution.diagnose(A.sizes());
+        return {solution.sigma, solution.u, solution.v};
     }
 
     /** @brief Compute the VJP of the singular vectors with respect to A.
@@ -212,13 +357,14 @@ namespace {
         const optional<Tensor> &v0,
         const int64_t maxiter,
         const double atol,
-        const double rtol
+        const double rtol,
+        const std::string_view algorithm
     ) -> Triplet {
         static const auto op = c10::Dispatcher::singleton()
             .findSchemaOrThrow("imtskit_special::singular_triplet", "")
             .typed<decltype(singular_triplet)>();
         const at::AutoDispatchBelowAutograd guard;
-        return op.call(A, u0, v0, maxiter, atol, rtol);
+        return op.call(A, u0, v0, maxiter, atol, rtol, algorithm);
     }
 
     struct SingularTriplet : Function<SingularTriplet> {
@@ -227,9 +373,9 @@ namespace {
         static auto forward(
             AutogradContext *ctx,
             const Tensor &A, const Tensor &u, const Tensor &v,
-            int64_t maxiter, double atol, double rtol
+            int64_t maxiter, double atol, double rtol, std::string_view algorithm
         ) -> variable_list {
-            auto [sigma, left, right] = redispatch_singular_triplet(A, u, v, maxiter, atol, rtol);
+            auto [sigma, left, right] = redispatch_singular_triplet(A, u, v, maxiter, atol, rtol, algorithm);
             ctx->set_materialize_grads(false);
             ctx->save_for_backward({sigma, left, right, A});
             return {sigma, left, right};
@@ -265,7 +411,7 @@ namespace {
                 const Tensor g_sigma = grad_output[0] * outer(u, v);
                 grad = grad.defined() ? grad + g_sigma : g_sigma;
             }
-            return {grad, Tensor(), Tensor(), Tensor(), Tensor(), Tensor()};
+            return {grad, Tensor(), Tensor(), Tensor(), Tensor(), Tensor(), Tensor()};
         }
     };
 
@@ -275,9 +421,10 @@ namespace {
         const optional<Tensor> &v0,
         const int64_t maxiter,
         const double atol,
-        const double rtol
+        const double rtol,
+        const std::string_view algorithm
     ) -> std::tuple<Tensor, Tensor, Tensor> {
-        check_singular_triplet_args(A, u0, v0, maxiter, atol, rtol);
+        check_singular_triplet_args(A, u0, v0, maxiter, atol, rtol, algorithm);
         return {
             A.new_empty({}),                     // sigma
             A.new_empty_symint({A.sym_size(0)}), // u
@@ -286,14 +433,14 @@ namespace {
     }
 } // namespace
 
-/** @brief Compute the dominant singular triplet (σ, u, v) of a matrix by power iteration.
+/** @brief Compute the dominant singular triplet (σ, u, v) of a matrix iteratively.
  *
- * Alternates u ← Av/‖Av‖ and v ← Aᵀu/‖Aᵀu‖ until ‖Av - σu‖ and ‖Aᵀu - σv‖ are both
- * smaller than atol + rtol⋅σ. A is divided by its largest absolute entry beforehand.
+ * Iterates until ‖Av - σu‖ and ‖Aᵀu - σv‖ are both smaller than atol + rtol⋅σ. A is divided
+ * by its largest absolute entry beforehand.
  *
  * @param A The input matrix of shape (M, N).
- * @param u0 The initial left vector of shape (M,). Only used if A = 0, since the first
- *     step overwrites it. Sampled randomly by default.
+ * @param u0 The initial left vector of shape (M,). The power iteration only uses it
+ *     if A = 0, since the first step overwrites it. Sampled randomly by default.
  * @param v0 The initial right vector of shape (N,). Must not be orthogonal to the dominant
  *     right singular vector, otherwise the iteration may silently converge to another
  *     singular triplet. Sampled randomly by default.
@@ -301,11 +448,14 @@ namespace {
  *     least 8, since convergence is only checked every 8 iterations.
  * @param atol The absolute tolerance, relative to the largest absolute entry of A.
  * @param rtol The relative tolerance.
+ * @param algorithm Either "power" for the power iteration, which alternates u ← Av/‖Av‖ and
+ *     v ← Aᵀu/‖Aᵀu‖, or "one_sided" for a locally optimal ascent, which needs far fewer
+ *     iterations if the two largest singular values are close.
  * @return The singular value σ and the unit vectors u and v. The vectors are only unique up
  *     to a common sign. If A = 0, these are zero and the normalized initial vectors.
  *
  * @note Warns if the iteration does not converge, and throws if σ is not finite and positive.
- * @note The iteration converges slowly if the two largest singular values are close. If they
+ * @note The power iteration converges slowly if the two largest singular values are close. If they
  *     are equal, then u and v are neither unique nor differentiable.
  * @note Saves A for the backward pass, so A must not be modified in-place before it. If only
  *     σ is used, the backward pass reduces to ξ ↦ ξ⋅uvᵀ and skips the linear solve.
@@ -318,13 +468,14 @@ auto singular_triplet(
     const optional<Tensor> &v0,
     const int64_t maxiter,
     const double atol,
-    const double rtol
+    const double rtol,
+    const std::string_view algorithm
 ) -> std::tuple<Tensor, Tensor, Tensor> {
-    check_singular_triplet_args(A, u0, v0, maxiter, atol, rtol);
+    check_singular_triplet_args(A, u0, v0, maxiter, atol, rtol, algorithm);
     // Sample outside the opaque kernel, so that tracing records the random number generation.
     const Tensor u = u0.has_value() ? u0->detach() : torch::randn({A.size(0)}, A.options());
     const Tensor v = v0.has_value() ? v0->detach() : torch::randn({A.size(1)}, A.options());
-    auto output = SingularTriplet::apply(A, u, v, maxiter, atol, rtol);
+    auto output = SingularTriplet::apply(A, u, v, maxiter, atol, rtol, algorithm);
     return {output[0], output[1], output[2]};
 }
 
@@ -336,7 +487,8 @@ TORCH_LIBRARY_FRAGMENT(imtskit_special, m) {
         "Tensor? v0=None,"
         "int maxiter=2048,"
         "float atol=1e-6,"
-        "float rtol=1e-6"
+        "float rtol=1e-6,"
+        "str algorithm='power'"
         ") -> (Tensor, Tensor, Tensor)"
     );
 }

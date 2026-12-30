@@ -98,6 +98,7 @@ def spectral_norm(
     maxiter: int | None = None,
     atol: float = 1e-6,
     rtol: float = 1e-6,
+    algorithm: str = "power",
 ) -> Tensor:
     r"""Compute the spectral norm of a matrix, which is its largest singular value.
 
@@ -121,5 +122,11 @@ def spectral_norm(
           <https://openreview.net/forum?id=B1QRgziT->
     """
     return singular_triplet(
-        A, u0=u0, v0=v0, maxiter=maxiter, atol=atol, rtol=rtol
+        A,
+        u0=u0,
+        v0=v0,
+        maxiter=maxiter,
+        atol=atol,
+        rtol=rtol,
+        algorithm=algorithm,
     ).sigma
