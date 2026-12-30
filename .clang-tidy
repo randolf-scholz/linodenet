@@ -2,9 +2,9 @@
 Checks: >
   bugprone-*,-bugprone-easily-swappable-parameters,
   clang-analyzer-*,
-  cppcoreguidelines-*,
+  cppcoreguidelines-*,-cppcoreguidelines-pro-bounds-avoid-unchecked-container-access,
   performance-*,
-  portability-*,
+  portability-*,-portability-avoid-pragma-once,
   modernize-*,
   misc-*,
   readability-container-size-empty,
@@ -15,6 +15,7 @@ Checks: >
 
 CheckOptions:
   misc-include-cleaner.IgnoreHeaders: 'ATen/.*;torch/.*;c10/.*'
+  misc-non-private-member-variables-in-classes.IgnoreClassesWithAllMemberVariablesBeingPublic: true
 
 WarningsAsErrors: ''
 
