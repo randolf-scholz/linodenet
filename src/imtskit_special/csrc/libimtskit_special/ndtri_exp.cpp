@@ -79,20 +79,11 @@ namespace {
         return x1 - x0;
     }
 
-    auto finfo_min(const at::ScalarType &scalar_type) -> double {
-        return AT_DISPATCH_FLOATING_TYPES_AND2(
-                at::kHalf, at::kBFloat16, scalar_type, "finfo_min",
-                [&] {
-                return static_cast<double>(std::numeric_limits<scalar_t>::lowest());
-                }
-            );
+    // Standalone LibTorch lacks the Python Meta registration for aten::isnan.
+    auto ndtri_exp_meta(const Tensor &log_p) -> Tensor {
+        TORCH_CHECK_TYPE(log_p.is_floating_point(), "ndtri_exp: log_p must be a floating point tensor.");
+        return torch::empty_like(log_p);
     }
-
-// Standalone LibTorch lacks the Python Meta registration for aten::isnan.
-auto ndtri_exp_meta(const Tensor &log_p) -> Tensor {
-    TORCH_CHECK_TYPE(log_p.is_floating_point(), "ndtri_exp: log_p must be a floating point tensor.");
-    return torch::empty_like(log_p);
-}
 } // namespace
 
 auto ndtri_exp(const Tensor &log_p) -> Tensor {
