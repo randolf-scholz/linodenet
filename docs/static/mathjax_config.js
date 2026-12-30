@@ -171,7 +171,7 @@ const unicodeLetterModifiersToTeX = (s) => s.replace(
 // SEE: https://www.sphinx-doc.org/en/master/usage/extensions/math.html#module-sphinx.ext.mathjax
 // SEE: https://docs.mathjax.org/en/v4.0/advanced/synchronize/filters.html#converting-unicode-numeric-superscripts-to-tex-ones
 window.MathJax = {
-    loader: {load: ["[tex]/ams", "[tex]/mathtools", "[tex]/physics", "[tex]/newcommand"]},
+    loader: {load: ["[tex]/mathtools", "[tex]/physics"]},
     tex: {
         processEscapes: true,  // https://zensical.org/docs/authoring/math/
         processEnvironments: true,  // https://zensical.org/docs/authoring/math/
@@ -200,8 +200,10 @@ window.MathJax = {
             NdtriExp: "\\operatorname{ndtri\\_exp}",
             Seq: "\\operatorname{Seq}",  // sequence space
             Var: "\\operatorname{\\mathbf{Var}}",  // variance
+            adj: "\\operatorname{adj}",  // adjugate matrix
             argmax: "\\operatorname*{arg\\,max}",
             argmin: "\\operatorname*{arg\\,min}",
+            asinh: "\\operatorname{asinh}",
             chol: "\\operatorname{chol}",  // cholesky decomposition
             diag: "\\operatorname{diag}",
             dist: "\\operatorname{dist}",
@@ -216,13 +218,17 @@ window.MathJax = {
             relu: "\\operatorname{ReLU}",
             rsme: "\\operatorname{\\mathbf{RSME}}",
             sign: "\\operatorname{sign}",
+            softmax: "\\operatorname{softmax}",
             softplus: "\\operatorname{softplus}",
             sym: "\\operatorname{sym}",  // symmetric part
             tr: "\\operatorname{tr}",  // trace
             tril: "\\operatorname{tril}",  // lower triangular
             triu: "\\operatorname{triu}",  // upper triangular
+            vjp: "\\operatorname{vjp}",  // vector-Jacobian product
+            where: "\\operatorname{where}",
             // macros
             bmat: ["\\begin{bmatrix} #1 \\end{bmatrix}", 1],
+            pmat: ["\\begin{pmatrix} #1 \\end{pmatrix}", 1],  // overrides Pauli matrices from physics
             norm: ["\\left\\lVert #1\\right\\rVert", 1],
             abs: ["\\left\\lvert #1\\right\\rvert", 1],
             set: ["\\left\\{ #1 \\right\\}", 1],
