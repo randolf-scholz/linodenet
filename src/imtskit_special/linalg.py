@@ -21,7 +21,67 @@ def principal_eigenvector3(A: Tensor, /) -> Tensor:  # [..., 3, 3] -> [..., 3]
     r"""Unit eigenvector for the largest eigenvalue of a real symmetric 3×3 matrix.
 
     The sign is arbitrary. If the largest eigenvalue is repeated, some unit vector
-    of its eigenspace is returned (for A = c⋅I, a canonical basis vector).
+    of its eigenspace is returned (for $A = c𝕀$, a canonical basis vector up to rounding).
+
+    Note: Derivation
+        **Normalization.** Shifting and scaling $A$ does not change its eigenvectors. With
+        $q = \operatorname{tr}(A)/3$ and $p = ‖A - q𝕀‖_F/√6$, the matrix $B = (A - q𝕀)/p$
+        satisfies $\operatorname{tr}(B) = 0$ and $\operatorname{tr}(B²) = 6$. Therefore, its
+        characteristic polynomial only depends on $r = \det(B)/2$:
+
+        $$ \det(x𝕀 - B) = x³ - 3x - 2r $$
+
+        **Eigenvalues.** Substituting $x = 2\cos θ$ turns this into $2\cos(3θ) - 2r$. Since all
+        eigenvalues are real, $|r| ≤ 1$, and they are
+
+        $$ 2\cos(θ + 2πk/3) \quad\text{with}\quad θ = \arccos(r)/3, \quad k = 0, 1, 2 $$
+
+        **Isolated eigenvalue.** If $r ≥ 0$, then $θ ≤ π/6$, so the largest eigenvalue
+        $λ = 2\cos θ$ is in $[√3, 2]$. The other two, $μ₁$ and $μ₂$, are at least $√3$ below it,
+        but can be arbitrarily close to each other. If $r < 0$, the same holds for $-B$, so
+        the smallest eigenvalue of $B$ is the isolated one. Let $S = B$ if $r ≥ 0$, else $S = -B$,
+        and let $w$ be the unit eigenvector of $S$ for $λ = 2\cos(\arccos(|r|)/3)$.
+
+        **Isolated eigenvector.** The eigenvalues of $S - λ𝕀$ are $0$, $μ₁ - λ$ and $μ₂ - λ$,
+        hence its adjugate has rank one:
+
+        $$ \operatorname{adj}(S - λ𝕀) = g⋅wwᵀ \quad\text{with}\quad g = (λ - μ₁)(λ - μ₂) = 3(λ² - 1) ∈ [6, 9] $$
+
+        Its rows are the cross products of the rows of $S - λ𝕀$. The row with the largest
+        diagonal entry has norm $g|wₖ| ≥ g/√3$, so normalizing it to get $w$ is always safe.
+
+        **Remaining eigenvectors.** If $r ≥ 0$, the result is $w$. Otherwise, $w$ belongs to the
+        smallest eigenvalue $-λ$ of $B$, and the result is orthogonal to it. Let $u, v$ be an
+        orthonormal basis of the complement of $w$. As $\operatorname{tr}(B) = 0$, the
+        restriction of $B$ to it has trace $λ$:
+
+        $$ \begin{pmatrix} a & b \\ b & λ - a \end{pmatrix} \quad\text{with}\quad a = uᵀBu, \quad b = vᵀBu $$
+
+        Its dominant eigenvector is $(\cos ϑ, \sin ϑ)$ with $ϑ = \operatorname{atan2}(2b, 2a - λ)/2$,
+        so the result is $\cos(ϑ)u + \sin(ϑ)v$. This is well-defined even if the two largest
+        eigenvalues are equal, when any unit vector in the span of $u$ and $v$ is a solution.
+
+        This is the noniterative algorithm of Eberly, except that the $2×2$ problem is solved
+        with `atan2` instead of case distinctions. There are no data-dependent branches, so
+        it does not synchronize with the GPU.
+
+    Note:
+        The derivative only exists if the largest eigenvalue is simple. For $A = c𝕀$, the
+        gradient is not finite.
+
+    References:
+        - A Robust Eigensolver for 3 × 3 Symmetric Matrices, Section 5.
+          David Eberly.
+          Geometric Tools, 2021.
+          <https://www.geometrictools.com/Documentation/RobustEigenSymmetric3x3.pdf>
+        - A robust algorithm for finding the eigenvalues and eigenvectors of 3×3 symmetric matrices
+          W. M. Scherzinger and C. R. Dohrmann.
+          Computer Methods in Applied Mechanics and Engineering, 2008.
+          <https://www.sciencedirect.com/science/article/abs/pii/S0045782508001436>
+        - Efficient numerical diagonalization of hermitian 3x3 matrices
+          Joachim Kopp.
+          International Journal of Modern Physics C, 2008.
+          <https://arxiv.org/abs/physics/0610206>
     """
     I = torch.eye(3, dtype=A.dtype, device=A.device)
     tiny = torch.finfo(A.dtype).tiny  # avoids 0/0
