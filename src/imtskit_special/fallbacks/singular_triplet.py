@@ -54,6 +54,8 @@ def _power_iter(
     where $α$ is `atol`, $β$ is `rtol` and $A$ is normalized by its largest absolute entry.
     Only $σ$ is differentiable, $u$ and $v$ are treated as constants.
 
+    If $A$ is a single row or column, a single step is exact, so there is no iteration.
+
     Note:
         The starting vectors `u0` and `v0` must be normalized.
 
@@ -103,7 +105,8 @@ def _power_iter(
     with torch.no_grad():
         # Normalize A, so that the tolerances do not depend on its magnitude.
         scale = A.abs().max()
-        A_scaled = A / torch.where(scale == 0, 1.0, scale)
+        is_zero = scale == 0
+        A_scaled = A / torch.where(is_zero, 1.0, scale)
 
         # Note: `torch.while_loop` cannot capture floats that are symbolic when compiling.
         atol_t = torch.as_tensor(atol, device=A.device, dtype=A.dtype)
@@ -113,11 +116,33 @@ def _power_iter(
         budget = max(1, maxiter // INNER_LOOP_COUNT)
         initial_state = State(
             budget=torch.as_tensor(budget, device=A.device, dtype=torch.int32),
-            converged=scale == 0,  # iterating on A = 0 would yield NaNs.
+            converged=is_zero,  # iterating on A = 0 would yield NaNs.
             u=u0,
             v=v0,
         )
-        final_state = torch.while_loop(cond_fn, body_fn, (initial_state,))
+
+        # Note: Besides being faster, the special cases avoid that Inductor takes very long
+        #   to compile the loop for 1×1 matrices.
+        match A.shape:
+            case [1, _]:  # u = ±1 and v = Aᵀu/‖A‖
+                sign = torch.ones_like(u0).copysign(A_scaled.mv(v0))
+                row = A_scaled.mT.mv(sign)
+                final_state = State(
+                    budget=initial_state.budget,
+                    converged=torch.ones_like(is_zero),
+                    u=torch.where(is_zero, u0, sign),
+                    v=torch.where(is_zero, v0, row / vector_norm(row)),
+                )
+            case [_, 1]:  # v = ±1 and u = Av/‖A‖
+                col = A_scaled.mv(v0)
+                final_state = State(
+                    budget=initial_state.budget,
+                    converged=torch.ones_like(is_zero),
+                    u=torch.where(is_zero, u0, col / vector_norm(col)),
+                    v=v0.clone(),  # a custom backward cannot save an input returned as output.
+                )
+            case _:
+                final_state = torch.while_loop(cond_fn, body_fn, (initial_state,))
 
     # Use the original A with gradient tracking, so that ∂σ/∂A = uvᵀ.
     sigma: Tensor = torch.einsum("ij, i, j ->", A, final_state.u, final_state.v)

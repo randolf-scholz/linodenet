@@ -189,6 +189,42 @@ def test_nonpositive_maxiter_raises(
         impl(torch.eye(2), maxiter=maxiter)
 
 
+@pytest.mark.filterwarnings("error:No convergence")
+@pytest.mark.parametrize("device", DEVICES)
+@pytest.mark.parametrize("impl", [singular_triplet_cpp, singular_triplet_py])
+@pytest.mark.parametrize(
+    ("A", "v0", "u", "v"),
+    [
+        pytest.param([[-2.0]], [3.0], [-1.0], [1.0], id="1x1"),
+        pytest.param([[3.0, 4.0]], [1.0, 0.0], [1.0], [0.6, 0.8], id="row"),
+        pytest.param([[3.0, 4.0]], [-1.0, 0.0], [-1.0], [-0.6, -0.8], id="row-flipped"),
+        # Power iteration would divide by zero.
+        pytest.param([[1.0, 1.0]], [1, -1], [1], [0.5**0.5] * 2, id="row-orthogonal"),
+        pytest.param([[3.0], [4.0]], [2.0], [0.6, 0.8], [1.0], id="column"),
+        pytest.param([[3.0], [4.0]], [-2.0], [-0.6, -0.8], [-1.0], id="column-flipped"),
+        # At zero, the normalized starting vectors are returned.
+        pytest.param([[0.0]], [-3.0], [1.0], [-1.0], id="1x1-zero"),
+        pytest.param([[0.0, 0.0]], [3.0, 4.0], [1.0], [0.6, 0.8], id="row-zero"),
+        pytest.param([[0.0], [0.0]], [-2.0], [0.5**0.5] * 2, [-1.0], id="column-zero"),
+    ],
+)
+def test_single_row_or_column(
+    impl: Callable[..., tuple[Tensor, Tensor, Tensor]],
+    A: list[list[float]],
+    v0: list[float],
+    u: list[float],
+    v: list[float],
+    device: str,
+) -> None:
+    r"""A matrix with a single row or column is solved exactly, without iterating."""
+    A_ = torch.tensor(A, dtype=torch.float64, device=device, requires_grad=True)
+    fn = partial(impl, u0=A_.new_ones(len(u)), v0=A_.new_tensor(v0), maxiter=1)
+    expected = (torch.linalg.vector_norm(A_), A_.new_tensor(u), A_.new_tensor(v))
+    torch.testing.assert_close(fn(A_), expected, atol=1e-15, rtol=1e-15)
+    if A_.mv(A_.new_tensor(v0)).any():  # otherwise, the sign of u and v jumps.
+        torch.autograd.gradcheck(fn, (A_,))
+
+
 _A = torch.tensor([[3.0, 4.0, 0.0], [0.0, 0.0, 1.0]])
 
 

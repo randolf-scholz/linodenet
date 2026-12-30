@@ -87,10 +87,22 @@ namespace {
         Tensor sigma_u = torch::empty({}, OPTIONS);
         Tensor sigma_v = torch::empty({}, OPTIONS);
 
+        // If A is a single row or column, a single step is exact.
+        if (A.size(0) == 1) { // u = ±1 and v = Aᵀu/‖A‖
+            u = at::copysign(torch::ones_like(u), A.mv(v));
+            v = A_t.mv(u);
+            v = v / linalg_vector_norm(v);
+            converged = true;
+        } else if (A.size(1) == 1) { // v = ±1 and u = Av/‖A‖
+            u = A.mv(v);
+            u = u / linalg_vector_norm(u);
+            converged = true;
+        }
+
         // Perform power-iteration until convergence or until the budget is exhausted.
         // NOTE: At least one iteration must precede the convergence check. Only then is
         //   σ = ⟨u∣Av⟩ = ‖Aᵀu‖ ≥ 0, which the check relies on.
-        for (int64_t i = 0; i < budget; i++) {
+        for (int64_t i = 0; i < budget && !converged; i++) {
             // Perform multiple iterations per convergence check, since `.item<bool>()` is
             //   expensive: it has to wait for the GPU.
             #pragma unroll
@@ -113,7 +125,6 @@ namespace {
                 (linalg_vector_norm(grad_u) < (ATOL + RTOL * sigma_u))
                 & (linalg_vector_norm(grad_v) < (ATOL + RTOL * sigma_v))
             ).item<bool>();
-            if (converged) { break; }
         }
 
         // Emit warning if no convergence within the budget.
