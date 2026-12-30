@@ -1,5 +1,6 @@
 #include "singular_triplet.h"
 
+#include <array>
 #include <cmath>  // std::isfinite, std::isnan
 // ReSharper disable once CppUnusedIncludeDirective
 #include <cstdint>
@@ -71,7 +72,9 @@ namespace {
         double rtol;
 
         // Warn if the iteration did not converge, and raise an error if σ is invalid.
-        void diagnose(const at::IntArrayRef shape) const {
+        void diagnose() const {
+            const std::array<int64_t, 2> sizes{u.size(0), v.size(0)};
+            const at::IntArrayRef shape(sizes); // shape of A
             if (!converged) {
                 TORCH_WARN("No convergence in ", steps, " iterations for input of shape ", shape);
             }
@@ -101,14 +104,9 @@ namespace {
         const Tensor scale = A_in.abs().max();
         if (scale.item<double>() == 0) {
             return {
-                .sigma     = scale,
-                .u         = u,
-                .v         = v,
-                .converged = true,
-                .steps     = 0,
-                .maxiter   = maxiter,
-                .atol      = atol,
-                .rtol      = rtol
+                .sigma     = scale, .u      = u, .v = v,
+                .converged = true, .steps   = 0,
+                .maxiter   = maxiter, .atol = atol, .rtol = rtol
             };
         }
         const Tensor A = A_in / scale;
@@ -121,14 +119,9 @@ namespace {
             v = A_t.mv(u);
             v = v / linalg_vector_norm(v);
             return {
-                .sigma     = scale * A.mv(v).dot(u),
-                .u         = u,
-                .v         = v,
-                .converged = true,
-                .steps     = 0,
-                .maxiter   = maxiter,
-                .atol      = atol,
-                .rtol      = rtol
+                .sigma     = scale * A.mv(v).dot(u), .u = u, .v = v,
+                .converged = true, .steps               = 0,
+                .maxiter   = maxiter, .atol             = atol, .rtol = rtol
             };
         }
         if (A.size(1) == 1) {
@@ -136,14 +129,9 @@ namespace {
             u = A.mv(v);
             u = u / linalg_vector_norm(u);
             return {
-                .sigma     = scale * A.mv(v).dot(u),
-                .u         = u,
-                .v         = v,
-                .converged = true,
-                .steps     = 0,
-                .maxiter   = maxiter,
-                .atol      = atol,
-                .rtol      = rtol
+                .sigma     = scale * A.mv(v).dot(u), .u = u, .v = v,
+                .converged = true, .steps               = 0,
+                .maxiter   = maxiter, .atol             = atol, .rtol = rtol
             };
         }
 
@@ -189,14 +177,9 @@ namespace {
         } while (!converged && steps + INLINE_LOOP_COUNT <= maxiter);
 
         return {
-            .sigma     = scale * A.mv(v).dot(u),
-            .u         = u,
-            .v         = v,
-            .converged = converged,
-            .steps     = steps,
-            .maxiter   = maxiter,
-            .atol      = atol,
-            .rtol      = rtol
+            .sigma     = scale * A.mv(v).dot(u), .u = u, .v = v,
+            .converged = converged, .steps          = steps,
+            .maxiter   = maxiter, .atol             = atol, .rtol = rtol
         };
     }
 
@@ -219,7 +202,7 @@ namespace {
     // updated accordingly. V_buf and AV_buf are buffers of the same shapes.
     // ReSharper disable CppParameterMayBeConstPtrOrRef
     void rayleigh_ritz_(Tensor &V, Tensor &AV, Tensor &V_buf, Tensor &AV_buf) {
-    // ReSharper restore CppParameterMayBeConstPtrOrRef
+        // ReSharper restore CppParameterMayBeConstPtrOrRef
         // Normalize AV first, since its squared entries can overflow in half precision.
         at::div_out(AV_buf, AV, linalg_vector_norm(AV));
         // NOTE: eigh does not support half precision and raises its own error for NaNs. They
@@ -257,14 +240,9 @@ namespace {
         const Tensor scale = A_in.abs().max();
         if (scale.item<double>() == 0) {
             return {
-                .sigma     = scale,
-                .u         = u,
-                .v         = v,
-                .converged = true,
-                .steps     = 0,
-                .maxiter   = maxiter,
-                .atol      = atol,
-                .rtol      = rtol
+                .sigma     = scale, .u      = u, .v = v,
+                .converged = true, .steps   = 0,
+                .maxiter   = maxiter, .atol = atol, .rtol = rtol
             };
         }
         const Tensor A = A_in / scale;
@@ -279,6 +257,7 @@ namespace {
         Tensor AV = torch::zeros({3, A.size(0)}, OPTIONS);
         Tensor V_buf = torch::empty_like(V);
         Tensor AV_buf = torch::empty_like(AV);
+        Tensor sigma;
         // These are views, so they always refer to the current content of V and AV.
         Tensor x = V[0], p = V[1], w = V[2];
         Tensor Ax = AV[0], Aw = AV[2];
@@ -298,7 +277,7 @@ namespace {
         int64_t steps = 0;
         while (!converged && (steps == 0 || steps + INLINE_LOOP_COUNT <= maxiter)) {
             for (int64_t j = 0; j < INLINE_LOOP_COUNT; j++) {
-                const Tensor sigma = linalg_vector_norm(Ax);
+                sigma = linalg_vector_norm(Ax);
                 at::div_out(u, Ax, torch::where(sigma > 0, sigma, 1.0)); // u ← Av/‖Av‖
                 at::mv_out(w, A_t, u);                                   // w ← Aᵀu
                 orthonormalize_(w, V_xp);
@@ -314,7 +293,7 @@ namespace {
             at::mm_out(AV_xp, V_xp, A_t);
             // convergence check: ‖Aᵀu - σv‖ < α + βσ
             // NOTE: Av = σu holds by construction, so there is only one residual to check.
-            const Tensor sigma = linalg_vector_norm(Ax);
+            sigma = linalg_vector_norm(Ax);
             at::div_out(u, Ax, torch::where(sigma > 0, sigma, 1.0));
             at::mv_out(w, A_t, u);
             w.addcmul_(w.dot(x), x, -1.0);
@@ -326,14 +305,9 @@ namespace {
         at::div_out(u, Ax, linalg_vector_norm(Ax));
         at::div_out(v, x, linalg_vector_norm(x));
         return {
-            .sigma     = scale * A.mv(v).dot(u),
-            .u         = u,
-            .v         = v,
-            .converged = converged,
-            .steps     = steps,
-            .maxiter   = maxiter,
-            .atol      = atol,
-            .rtol      = rtol
+            .sigma     = scale * A.mv(v).dot(u), .u = u, .v = v,
+            .converged = converged, .steps          = steps,
+            .maxiter   = maxiter, .atol             = atol, .rtol = rtol
         };
     }
 
@@ -355,7 +329,7 @@ namespace {
         const auto solution = algorithm == "power"
                               ? power_iter(A, u, v, maxiter, atol, rtol)
                               : one_sided_iter(A, u, v, maxiter, atol, rtol);
-        solution.diagnose(A.sizes());
+        solution.diagnose();
         return {solution.sigma, solution.u, solution.v};
     }
 
