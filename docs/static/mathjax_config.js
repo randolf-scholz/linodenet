@@ -246,15 +246,20 @@ window.MathJax = {
     }
 };
 
-// This integrates MathJax with instant navigation.
+// NOTE: Uncomment this block if `navigation.instant` is enabled in zensical.toml.
+// Without instant navigation, MathJax typesets each page on load by itself.
+// The first event must be skipped: clearCache() would delete the CSS of the math
+// that MathJax has just rendered.
 // See: https://zensical.org/docs/authoring/math/
-document$.subscribe(async () => {
-    await MathJax.startup.promise;
-    MathJax.startup.output.clearCache()
-    MathJax.typesetClear()
-    MathJax.texReset()
-    await MathJax.typesetPromise()
-})
+// let firstLoad = true;
+// document$.subscribe(async () => {
+//     if (firstLoad) { firstLoad = false; return; }
+//     await MathJax.startup.promise;
+//     MathJax.startup.output.clearCache();
+//     MathJax.typesetClear();
+//     MathJax.texReset();
+//     await MathJax.typesetPromise();
+// });
 
 component$.subscribe(({ref}) => {
     if (ref.classList.contains("md-annotation"))
