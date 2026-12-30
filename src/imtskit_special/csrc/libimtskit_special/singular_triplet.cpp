@@ -278,8 +278,8 @@ namespace {
         while (!converged && (steps == 0 || steps + INLINE_LOOP_COUNT <= maxiter)) {
             for (int64_t j = 0; j < INLINE_LOOP_COUNT; j++) {
                 sigma = linalg_vector_norm(Ax);
-                at::div_out(u, Ax, torch::where(sigma > 0, sigma, 1.0)); // u ← Av/‖Av‖
-                at::mv_out(w, A_t, u);                                   // w ← Aᵀu
+                at::div_out(u, Ax, sigma); // u ← Av/‖Av‖
+                at::mv_out(w, A_t, u);     // w ← Aᵀu
                 orthonormalize_(w, V_xp);
                 // Only the last row is new, the other products are already known.
                 at::mv_out(Aw, A, w);
@@ -294,12 +294,10 @@ namespace {
             // convergence check: ‖Aᵀu - σv‖ < α + βσ
             // NOTE: Av = σu holds by construction, so there is only one residual to check.
             sigma = linalg_vector_norm(Ax);
-            at::div_out(u, Ax, torch::where(sigma > 0, sigma, 1.0));
+            at::div_out(u, Ax, sigma);
             at::mv_out(w, A_t, u);
             w.addcmul_(w.dot(x), x, -1.0);
-            converged = (
-                (sigma > 0) & (linalg_vector_norm(w) < (ATOL + RTOL * sigma))
-            ).item<bool>();
+            converged = (linalg_vector_norm(w) < (ATOL + RTOL * sigma)).item<bool>();
         }
 
         at::div_out(u, Ax, linalg_vector_norm(Ax));

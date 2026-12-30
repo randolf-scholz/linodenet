@@ -6,7 +6,7 @@ The math behind this module is explained in `imtskit_special/singular_triplet.md
 __all__ = ["singular_triplet"]
 
 import warnings
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Mapping
 from typing import Final, NamedTuple
 
 import torch
@@ -36,11 +36,12 @@ class SingularTripletSolution(NamedTuple):
     atol: Tensor
     rtol: Tensor
 
-    def diagnose(self, shape: Sequence[int], /) -> None:
+    def diagnose(self) -> None:
         r"""Warn if the iteration did not converge, and raise an error if $σ$ is invalid.
 
         Does nothing in compiled code, since reading the result waits for the GPU.
         """
+        shape = (self.u.shape[-1], self.v.shape[-1])
         if torch.compiler.is_compiling():
             return
         if not self.converged:
@@ -274,7 +275,7 @@ def _one_sided_iter(
         AV = state.AV
         for _ in range(INNER_LOOP_COUNT):
             sigma = vector_norm(AV[0])
-            u = AV[0] / torch.where(sigma > 0, sigma, 1.0)  # u ← Av/‖Av‖
+            u = AV[0] / sigma  # u ← Av/‖Av‖
             w = _orthonormalize(A_scaled.mT.mv(u), V)
             # Only the last row is new, the other products are already known.
             V, AV = _rayleigh_ritz(
@@ -290,9 +291,9 @@ def _one_sided_iter(
 
         # Note: Av = σu holds by construction, so there is only one residual to check.
         sigma = vector_norm(AV[0])
-        grad_v = A_scaled.mT.mv(AV[0] / torch.where(sigma > 0, sigma, 1.0))  # gᵥ ← Aᵀu
+        grad_v = A_scaled.mT.mv(AV[0] / sigma)  # gᵥ ← Aᵀu
         grad_v = grad_v - torch.dot(grad_v, v) * v
-        converged = (sigma > 0) & (vector_norm(grad_v) < rtol_t * sigma + atol_t)
+        converged = vector_norm(grad_v) < rtol_t * sigma + atol_t
         return OneSidedState(state.budget - 1, converged, V, AV)
 
     u0 = u0 / vector_norm(u0)
@@ -416,7 +417,7 @@ class _SingularTriplet(torch.autograd.Function):
         algorithm: str,
     ) -> tuple[Tensor, Tensor, Tensor]:
         solution = ALGORITHMS[algorithm](A, u0, v0, maxiter, atol, rtol)
-        solution.diagnose(A.shape)
+        solution.diagnose()
         return solution.sigma, solution.u, solution.v
 
     @staticmethod
