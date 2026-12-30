@@ -1,9 +1,10 @@
 r"""Linear algebra utility functions."""
 
 __all__ = [
-    "pad",
-    "scaled_norm",
     "geometric_mean",
+    "pad",
+    "principal_eigenvector3",
+    "scaled_norm",
     "spectral_norm",
 ]
 
@@ -25,14 +26,13 @@ def principal_eigenvector3(A: Tensor, /) -> Tensor:  # [..., 3, 3] -> [..., 3]
     I = torch.eye(3, dtype=A.dtype, device=A.device)
     tiny = torch.finfo(A.dtype).tiny  # avoids 0/0
 
-    # Remove the scalar part and rescale to max|B| = 1. Afterwards B = 0 iff A = c⋅I.
-    B = A - A[..., :1, :1] * I
+    # Remove the mean eigenvalue, so that tr(B) = 0, and rescale to max|B| = 1.
+    B = A - A.diagonal(dim1=-2, dim2=-1).mean(-1)[..., None, None] * I
     scale = B.abs().amax(dim=(-2, -1), keepdim=True)
     B = B / scale.clamp_min(tiny)
 
-    # Normalize such that tr(B) = 0 and tr(B²) = 6. The characteristic polynomial
+    # Normalize such that tr(B²) = 6. Since tr(B) = 0, the characteristic polynomial
     # becomes x³ - 3x - 2r with r = det(B) / 2.
-    B = B - B.diagonal(dim1=-2, dim2=-1).mean(-1)[..., None, None] * I
     p = vector_norm(B, dim=(-2, -1), keepdim=True) / 6**0.5
     B = B / p.clamp_min(tiny)
 
