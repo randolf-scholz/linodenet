@@ -1,15 +1,16 @@
 #include "singular_triplet.h"
 
+#include <cmath>  // std::isfinite, std::isnan
+// ReSharper disable once CppUnusedIncludeDirective
+#include <cstdint>
+#include <limits> // std::numeric_limits
+#include <optional>
+#include <string_view>
+#include <tuple>
+#include <vector>
 #include <ATen/ATen.h>
 #include <ATen/core/LegacyTypeDispatch.h>  // at::AutoDispatchBelowAutograd
 #include <ATen/core/dispatch/Dispatcher.h> // c10::Dispatcher
-#include <cmath>  // std::isfinite, std::isnan
-#include <limits> // std::numeric_limits
-#include <string_view>
-#include <vector>
-#include <tuple>
-#include <optional>
-#include <cstdint>
 
 using torch::optional;
 using torch::Tensor;
@@ -99,22 +100,51 @@ namespace {
         // Normalize A, so that the tolerances do not depend on its magnitude.
         const Tensor scale = A_in.abs().max();
         if (scale.item<double>() == 0) {
-            return {scale, u, v, true, 0, maxiter, atol, rtol};
+            return {
+                .sigma     = scale,
+                .u         = u,
+                .v         = v,
+                .converged = true,
+                .steps     = 0,
+                .maxiter   = maxiter,
+                .atol      = atol,
+                .rtol      = rtol
+            };
         }
         const Tensor A = A_in / scale;
         const Tensor A_t = A.mT();
 
         // If A is a single row or column, a single step is exact.
-        if (A.size(0) == 1) { // u = ±1 and v = Aᵀu/‖A‖
+        if (A.size(0) == 1) {
+            // u = ±1 and v = Aᵀu/‖A‖
             u = at::copysign(torch::ones_like(u), A.mv(v));
             v = A_t.mv(u);
             v = v / linalg_vector_norm(v);
-            return {scale * A.mv(v).dot(u), u, v, true, 0, maxiter, atol, rtol};
+            return {
+                .sigma     = scale * A.mv(v).dot(u),
+                .u         = u,
+                .v         = v,
+                .converged = true,
+                .steps     = 0,
+                .maxiter   = maxiter,
+                .atol      = atol,
+                .rtol      = rtol
+            };
         }
-        if (A.size(1) == 1) { // v = ±1 and u = Av/‖A‖
+        if (A.size(1) == 1) {
+            // v = ±1 and u = Av/‖A‖
             u = A.mv(v);
             u = u / linalg_vector_norm(u);
-            return {scale * A.mv(v).dot(u), u, v, true, 0, maxiter, atol, rtol};
+            return {
+                .sigma     = scale * A.mv(v).dot(u),
+                .u         = u,
+                .v         = v,
+                .converged = true,
+                .steps     = 0,
+                .maxiter   = maxiter,
+                .atol      = atol,
+                .rtol      = rtol
+            };
         }
 
         const auto OPTIONS = A.options();
@@ -124,12 +154,14 @@ namespace {
         Tensor grad_v = torch::empty_like(v);
         Tensor sigma_u = torch::empty({}, OPTIONS);
         Tensor sigma_v = torch::empty({}, OPTIONS);
+        // ReSharper disable once CppInitializedValueIsAlwaysRewritten
         bool converged = false;
         int64_t steps = 0;
 
         // Perform power-iteration until convergence or until the budget is exhausted.
         // NOTE: At least one iteration must precede the convergence check. Only then is
         //   σ = ⟨u∣Av⟩ = ‖Aᵀu‖ ≥ 0, which the check relies on.
+        // NOLINTNEXTLINE(cppcoreguidelines-avoid-do-while)
         do {
             // Perform multiple iterations per convergence check, since `.item<bool>()` is
             //   expensive: it has to wait for the GPU.
@@ -156,10 +188,20 @@ namespace {
             ).item<bool>();
         } while (!converged && steps + INLINE_LOOP_COUNT <= maxiter);
 
-        return {scale * A.mv(v).dot(u), u, v, converged, steps, maxiter, atol, rtol};
+        return {
+            .sigma     = scale * A.mv(v).dot(u),
+            .u         = u,
+            .v         = v,
+            .converged = converged,
+            .steps     = steps,
+            .maxiter   = maxiter,
+            .atol      = atol,
+            .rtol      = rtol
+        };
     }
 
     // Orthonormalize x in-place against the rows of Q, or set it to 0 if nothing is left.
+    // ReSharper disable once CppParameterMayBeConstPtrOrRef
     void orthonormalize_(Tensor &x, const Tensor &Q) {
         const Tensor Q_t = Q.mT();
         x.addmv_(Q_t, Q.mv(x), 1.0, -1.0); // x ← x - QᵀQx
@@ -175,7 +217,9 @@ namespace {
     // Maximize ‖Ax‖ over all unit vectors x in the span of the rows of V. Afterwards, the rows
     // of V are x, the previous first row, orthonormalized against x, and 0. The rows of AV are
     // updated accordingly. V_buf and AV_buf are buffers of the same shapes.
+    // ReSharper disable CppParameterMayBeConstPtrOrRef
     void rayleigh_ritz_(Tensor &V, Tensor &AV, Tensor &V_buf, Tensor &AV_buf) {
+    // ReSharper restore CppParameterMayBeConstPtrOrRef
         // Normalize AV first, since its squared entries can overflow in half precision.
         at::div_out(AV_buf, AV, linalg_vector_norm(AV));
         // NOTE: eigh does not support half precision and raises its own error for NaNs. They
@@ -212,7 +256,16 @@ namespace {
         // Normalize A, so that the tolerances do not depend on its magnitude.
         const Tensor scale = A_in.abs().max();
         if (scale.item<double>() == 0) {
-            return {scale, u, v, true, 0, maxiter, atol, rtol};
+            return {
+                .sigma     = scale,
+                .u         = u,
+                .v         = v,
+                .converged = true,
+                .steps     = 0,
+                .maxiter   = maxiter,
+                .atol      = atol,
+                .rtol      = rtol
+            };
         }
         const Tensor A = A_in / scale;
         const Tensor A_t = A.mT();
@@ -272,7 +325,16 @@ namespace {
 
         at::div_out(u, Ax, linalg_vector_norm(Ax));
         at::div_out(v, x, linalg_vector_norm(x));
-        return {scale * A.mv(v).dot(u), u, v, converged, steps, maxiter, atol, rtol};
+        return {
+            .sigma     = scale * A.mv(v).dot(u),
+            .u         = u,
+            .v         = v,
+            .converged = converged,
+            .steps     = steps,
+            .maxiter   = maxiter,
+            .atol      = atol,
+            .rtol      = rtol
+        };
     }
 
     // Numerical kernel. Checks the arguments, samples missing vectors and runs the algorithm.
@@ -291,8 +353,8 @@ namespace {
         const Tensor u = u0.has_value() ? *u0 : torch::randn({A.size(0)}, A.options());
         const Tensor v = v0.has_value() ? *v0 : torch::randn({A.size(1)}, A.options());
         const auto solution = algorithm == "power"
-            ? power_iter(A, u, v, maxiter, atol, rtol)
-            : one_sided_iter(A, u, v, maxiter, atol, rtol);
+                              ? power_iter(A, u, v, maxiter, atol, rtol)
+                              : one_sided_iter(A, u, v, maxiter, atol, rtol);
         solution.diagnose(A.sizes());
         return {solution.sigma, solution.u, solution.v};
     }
@@ -361,16 +423,16 @@ namespace {
         const std::string_view algorithm
     ) -> Triplet {
         static const auto op = c10::Dispatcher::singleton()
-            .findSchemaOrThrow("imtskit_special::singular_triplet", "")
-            .typed<decltype(singular_triplet)>();
+                               .findSchemaOrThrow("imtskit_special::singular_triplet", "")
+                               .typed<decltype(singular_triplet)>();
         const at::AutoDispatchBelowAutograd guard;
         return op.call(A, u0, v0, maxiter, atol, rtol, algorithm);
     }
 
     struct SingularTriplet : Function<SingularTriplet> {
-        static constexpr bool is_traceable = true;
+        [[maybe_unused]] static constexpr bool is_traceable = true;
 
-        static auto forward(
+        [[maybe_unused]] static auto forward(
             AutogradContext *ctx,
             const Tensor &A, const Tensor &u, const Tensor &v,
             int64_t maxiter, double atol, double rtol, std::string_view algorithm
@@ -388,7 +450,7 @@ namespace {
          *
          * where p and q are the solutions of the linear system in singular_vectors_vjp.
          */
-        static auto backward(
+        [[maybe_unused]] static auto backward(
             const AutogradContext *ctx,
             const variable_list &grad_output
         ) -> variable_list {
