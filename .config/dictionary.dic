@@ -179,6 +179,7 @@ tridiagonal
 triu
 tsdm
 twosided
+ulps
 unbatch
 underdetermined
 univariate
