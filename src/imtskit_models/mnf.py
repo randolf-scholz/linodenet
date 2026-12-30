@@ -81,36 +81,42 @@ class ModuleSequence[M: nn.Module](nn.ModuleList, Sequence[M]):
 
 def _centered_cumulative_knots(widths: Tensor, center: Tensor, /) -> Tensor:
     r"""Convert positive increments to centered knot coordinates."""
-    cumwidths = torch.cat(
+    cum_widths = torch.cat(
         [
             widths.new_zeros(*widths.shape[:-1], 1),
             widths.cumsum(dim=-1),
         ],
         dim=-1,
     )
-    num_knots = cumwidths.shape[-1]
+    num_knots = cum_widths.shape[-1]
     if num_knots % 2 == 1:
         center_idx = num_knots // 2
-        center_offset = cumwidths[..., center_idx : center_idx + 1]
+        center_offset = cum_widths[..., center_idx : center_idx + 1]
     else:
         right_center_idx = num_knots // 2
         left_center_idx = right_center_idx - 1
         center_offset = 0.5 * (
-            cumwidths[..., left_center_idx : left_center_idx + 1]
-            + cumwidths[..., right_center_idx : right_center_idx + 1]
+            cum_widths[..., left_center_idx : left_center_idx + 1]
+            + cum_widths[..., right_center_idx : right_center_idx + 1]
         )
 
-    return cumwidths - center_offset + center.unsqueeze(-1)
+    return cum_widths - center_offset + center.unsqueeze(-1)
 
 
 class BinKnots(NamedTuple):
-    r"""Knot parameters that specify a rational linear spline."""
+    r"""Knot parameters that specify a rational linear spline.
 
-    # position of knots as well as derivatives and lambda-parameters
-    x: Tensor  # (..., K+1)
-    y: Tensor  # (..., K+1)
-    lambdas: Tensor  # (..., K)
-    derivatives: Tensor  # (..., K+1)
+    Attributes:
+        x: Input coordinates of the knots.
+        y: Output coordinates of the knots.
+        lambdas: Relative position of the intermediate knot within each bin.
+        derivatives: Derivatives of the spline at the knots.
+    """
+
+    x: Tensor  # Float[..., K+1]
+    y: Tensor  # Float[..., K+1]
+    lambdas: Tensor  # Float[..., K]
+    derivatives: Tensor  # Float[..., K+1]
 
     def to(self, dtype: torch.dtype | None, device: torch.device | None) -> BinKnots:
         return BinKnots(
@@ -125,18 +131,37 @@ class BinKnots(NamedTuple):
 
 
 class SplineCoefficients(NamedTuple):
-    r"""Tuple of coefficients for a rational linear spline."""
+    r"""Tuple of coefficients for a rational linear spline.
 
-    lam: Tensor  # (..., K)
-    wa: Tensor  # (..., K)
-    wb: Tensor  # (..., K)
-    wc: Tensor  # (..., K)
-    ya: Tensor  # (..., K)
-    yb: Tensor  # (..., K)
-    yc: Tensor  # (..., K)
-    xa: Tensor  # (..., K)
-    xb: Tensor  # (..., K)
-    xc: Tensor  # (..., K)
+    Each bin is split at an intermediate knot. The suffixes `a`, `b` and `c` denote
+    the left, right and intermediate knot of the bin, respectively.
+
+    Each coefficient has shape `(..., K)` if created by `from_knots`, and shape `(...)`
+    if created by `from_selected_knots`, which selects a single bin.
+
+    Attributes:
+        lam: Relative position of the intermediate knot within the bin.
+        wa: Weight of the left knot.
+        wb: Weight of the right knot.
+        wc: Weight of the intermediate knot.
+        ya: Output coordinate of the left knot.
+        yb: Output coordinate of the right knot.
+        yc: Output coordinate of the intermediate knot.
+        xa: Input coordinate of the left knot.
+        xb: Input coordinate of the right knot.
+        xc: Input coordinate of the intermediate knot.
+    """
+
+    lam: Tensor  # Float[..., K]
+    wa: Tensor  # Float[..., K]
+    wb: Tensor  # Float[..., K]
+    wc: Tensor  # Float[..., K]
+    ya: Tensor  # Float[..., K]
+    yb: Tensor  # Float[..., K]
+    yc: Tensor  # Float[..., K]
+    xa: Tensor  # Float[..., K]
+    xb: Tensor  # Float[..., K]
+    xc: Tensor  # Float[..., K]
 
     @staticmethod
     def from_knots(knots: BinKnots) -> SplineCoefficients:

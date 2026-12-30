@@ -21,12 +21,14 @@ class UniformParams(NamedTuple):
     device, satisfying `low < high` elementwise. Construction does not validate
     or broadcast bounds; use `Uniform` for that. The tuple is immutable, but its
     tensors remain mutable.
+
+    Attributes:
+        low: Lower interval bound.
+        high: Upper interval bound.
     """
 
-    low: Tensor
-    r"""Lower interval bound."""
-    high: Tensor
-    r"""Upper interval bound."""
+    low: Tensor  # Float[...]
+    high: Tensor  # Float[...]
 
     @property
     def mean(self) -> Tensor:

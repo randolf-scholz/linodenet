@@ -405,12 +405,21 @@ class GRUODEBayesConfig:
 
 
 class GRUODEBayesTrace(NamedTuple):
-    r"""Filtering trace returned by [`GRU_ODE_Bayes.filter`][imtskit_models.gru_ode_bayes.GRU_ODE_Bayes.filter]."""
+    r"""Filtering trace returned by [`GRU_ODE_Bayes.filter`][imtskit_models.gru_ode_bayes.GRU_ODE_Bayes.filter].
 
-    prior_means: Tensor
-    prior_logvars: Tensor
-    posterior_means: Tensor
-    posterior_logvars: Tensor
+    All entries are NaN at invalid time steps.
+
+    Attributes:
+        prior_means: Predictive means before the update at each time step.
+        prior_logvars: Predictive log-variances before the update at each time step.
+        posterior_means: Predictive means after the update at each time step.
+        posterior_logvars: Predictive log-variances after the update at each time step.
+    """
+
+    prior_means: Tensor  # Float[..., $T, D], padded NaN
+    prior_logvars: Tensor  # Float[..., $T, D], padded NaN
+    posterior_means: Tensor  # Float[..., $T, D], padded NaN
+    posterior_logvars: Tensor  # Float[..., $T, D], padded NaN
 
 
 class GRU_ODE_Bayes(nn.Module):
@@ -608,16 +617,16 @@ class GRU_ODE_Bayes(nn.Module):
 
         # 1. compute μ_bayes = (σ²_obs / (σ²_pre + σ²_obs)) * μ_pre + (σ²_pre / (σ²_pre + σ²_obs)) * μ_obs
         #    log-space: compute normalized precisions wᵢ = τᵢ / (τ_pre + τ_obs), where τᵢ = 1 / σ²ᵢ.
-        logprec_pre = -logvar_pre
-        logprec_obs = -logvar_obs
-        logprec_bayes = torch.logaddexp(logprec_pre, logprec_obs)
-        weight_pre = torch.exp(logprec_pre - logprec_bayes)
-        weight_obs = torch.exp(logprec_obs - logprec_bayes)
+        log_precision_pre = -logvar_pre
+        log_precision_obs = -logvar_obs
+        log_precision_bayes = torch.logaddexp(log_precision_pre, log_precision_obs)
+        weight_pre = torch.exp(log_precision_pre - log_precision_bayes)
+        weight_obs = torch.exp(log_precision_obs - log_precision_bayes)
         mu_bayes = weight_pre * mu_pre + weight_obs * mu_obs
 
         # 2. compute σ²_bayes = (σ²_pre * σ²_obs) / (σ²_pre + σ²_obs)
         #    log-space: σ²_bayes = 1 / (τ_pre + τ_obs).
-        logvar_bayes = -logprec_bayes
+        logvar_bayes = -log_precision_bayes
 
         # 3. compute marginal KL-divergence
         #  KL(N(μ₁, σ₁²), N(μ₂, σ₂²)) = ½(log(σ₂²/σ₁²) + σ₁²/σ₂² + (μ₁ - μ₂)²/σ₂² - 1)

@@ -22,19 +22,28 @@ r"""The number of iterations between two convergence checks."""
 
 
 class SingularTripletSolution(NamedTuple):
-    r"""Dominant singular triplet with diagnostic information."""
+    r"""Dominant singular triplet with diagnostic information.
 
-    sigma: Tensor
-    u: Tensor
-    v: Tensor
-    converged: Tensor
-    r"""Whether the iteration stopped within the tolerance."""
-    steps: Tensor
-    r"""The number of iterations."""
+    Attributes:
+        sigma: The largest singular value.
+        u: The left singular vector.
+        v: The right singular vector.
+        converged: Whether the iteration stopped within the tolerance.
+        steps: The number of iterations.
+        maxiter: The maximum number of iterations.
+        atol: The absolute tolerance.
+        rtol: The relative tolerance.
+    """
 
-    maxiter: Tensor
-    atol: Tensor
-    rtol: Tensor
+    sigma: Tensor  # Float[]
+    u: Tensor  # Float[m]
+    v: Tensor  # Float[n]
+    converged: Tensor  # Bool[]
+    steps: Tensor  # Integer[]
+
+    maxiter: Tensor  # Integer[]
+    atol: Tensor  # Float[]
+    rtol: Tensor  # Float[]
 
     def diagnose(self) -> None:
         r"""Warn if the iteration did not converge, and raise an error if $σ$ is invalid.
@@ -61,16 +70,19 @@ class SingularTripletSolution(NamedTuple):
 
 
 class State(NamedTuple):
-    r"""The loop state of `_power_iter`."""
+    r"""The loop state of `_power_iter`.
 
-    budget: Tensor
-    r"""The number of remaining blocks of iterations."""
-    converged: Tensor
-    r"""Whether the last block of iterations reached the tolerance."""
-    u: Tensor
-    r"""The current estimate of the left singular vector."""
-    v: Tensor
-    r"""The current estimate of the right singular vector."""
+    Attributes:
+        budget: The number of remaining blocks of iterations.
+        converged: Whether the last block of iterations reached the tolerance.
+        u: The current estimate of the left singular vector.
+        v: The current estimate of the right singular vector.
+    """
+
+    budget: Tensor  # Integer[]
+    converged: Tensor  # Bool[]
+    u: Tensor  # Float[m]
+    v: Tensor  # Float[n]
 
 
 def _power_iter(
@@ -191,16 +203,19 @@ def _power_iter(
 
 
 class OneSidedState(NamedTuple):
-    r"""The loop state of `_one_sided_iter`."""
+    r"""The loop state of `_one_sided_iter`.
 
-    budget: Tensor
-    r"""The number of remaining blocks of iterations."""
-    converged: Tensor
-    r"""Whether the last block of iterations reached the tolerance."""
-    V: Tensor
-    r"""The rows are the current $v$ and the previous search direction, shape `(2, n)`."""
-    AV: Tensor
-    r"""The products of $A$ with the rows of `V`, shape `(2, m)`."""
+    Attributes:
+        budget: The number of remaining blocks of iterations.
+        converged: Whether the last block of iterations reached the tolerance.
+        V: The rows are the current $v$ and the previous search direction.
+        AV: The products of $A$ with the rows of `V`.
+    """
+
+    budget: Tensor  # Integer[]
+    converged: Tensor  # Bool[]
+    V: Tensor  # Float[2, n]
+    AV: Tensor  # Float[2, m]
 
 
 def _orthonormalize(x: Tensor, Q: Tensor, /) -> Tensor:

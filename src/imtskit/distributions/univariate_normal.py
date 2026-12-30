@@ -26,12 +26,14 @@ class NormalParams(NamedTuple):
     and device, satisfying `scale > 0` elementwise. Construction does not
     validate or broadcast parameters; use `Normal` for that. The tuple is
     immutable, but its tensors remain mutable.
+
+    Attributes:
+        loc: Mean of the distribution.
+        scale: Standard deviation of the distribution.
     """
 
-    loc: Tensor
-    r"""Mean of the distribution."""
-    scale: Tensor
-    r"""Standard deviation of the distribution."""
+    loc: Tensor  # Float[...]
+    scale: Tensor  # Float[...]
 
     @property
     def mean(self) -> Tensor:

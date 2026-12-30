@@ -160,12 +160,14 @@ class CovarianceParams(NamedTuple):
     Construction does not validate or broadcast inputs. Tensors must have
     compatible batch shapes, dtype, and device. The tuple is immutable, but its
     tensors remain mutable.
+
+    Attributes:
+        mean: Mean vector.
+        covariance: Covariance matrix.
     """
 
-    mean: Tensor
-    r"""Mean vector with shape `(..., D)`."""
-    covariance: Tensor
-    r"""Covariance matrix with shape `(..., D, D)`."""
+    mean: Tensor  # Float[..., D]
+    covariance: Tensor  # Float[..., D, D]
 
     @property
     def covariance_type(self) -> Literal[CovarianceType.COVARIANCE]:
@@ -235,12 +237,14 @@ class PrecisionParams(NamedTuple):
     Construction does not validate or broadcast inputs. Tensors must have
     compatible batch shapes, dtype, and device. The tuple is immutable, but its
     tensors remain mutable.
+
+    Attributes:
+        mean: Mean vector.
+        precision: Precision matrix.
     """
 
-    mean: Tensor
-    r"""Mean vector with shape `(..., D)`."""
-    precision: Tensor
-    r"""Precision matrix with shape `(..., D, D)`."""
+    mean: Tensor  # Float[..., D]
+    precision: Tensor  # Float[..., D, D]
 
     @property
     def covariance_type(self) -> Literal[CovarianceType.PRECISION]:
@@ -312,12 +316,14 @@ class CholeskyParams(NamedTuple):
     Construction does not validate or broadcast inputs. Tensors must have
     compatible batch shapes, dtype, and device. The tuple is immutable, but its
     tensors remain mutable.
+
+    Attributes:
+        mean: Mean vector.
+        scale_tril: Lower-triangular factor of the covariance with positive diagonal.
     """
 
-    mean: Tensor
-    r"""Mean vector with shape `(..., D)`."""
-    scale_tril: Tensor
-    r"""Lower-triangular factor of the covariance with positive diagonal."""
+    mean: Tensor  # Float[..., D]
+    scale_tril: Tensor  # Float[..., D, D]
 
     @property
     def covariance_type(self) -> Literal[CovarianceType.CHOLESKY]:
@@ -393,12 +399,15 @@ class LogCholeskyParams(NamedTuple):
     Construction does not validate or broadcast inputs. Tensors must have
     compatible batch shapes, dtype, and device. The tuple is immutable, but its
     tensors remain mutable.
+
+    Attributes:
+        mean: Mean vector.
+        log_scale_tril: Lower-triangular matrix with log diagonal and unchanged
+            off-diagonal entries.
     """
 
-    mean: Tensor
-    r"""Mean vector with shape `(..., D)`."""
-    log_scale_tril: Tensor
-    r"""Lower-triangular matrix with log diagonal and unchanged off-diagonal entries."""
+    mean: Tensor  # Float[..., D]
+    log_scale_tril: Tensor  # Float[..., D, D]
 
     @property
     def covariance_type(self) -> Literal[CovarianceType.LOG_CHOLESKY]:

@@ -164,14 +164,17 @@ class NdtriExp(Protocol):
 
 
 class SingularTripletResult(NamedTuple):
-    r"""The dominant singular triplet of a matrix."""
+    r"""The dominant singular triplet of a matrix.
 
-    sigma: Tensor
-    r"""The largest singular value, a scalar."""
-    u: Tensor
-    r"""The left singular vector, shape `(m,)`."""
-    v: Tensor
-    r"""The right singular vector, shape `(n,)`."""
+    Attributes:
+        sigma: The largest singular value.
+        u: The left singular vector.
+        v: The right singular vector.
+    """
+
+    sigma: Tensor  # Float[]
+    u: Tensor  # Float[m]
+    v: Tensor  # Float[n]
 
 
 class SingularTriplet(Protocol):

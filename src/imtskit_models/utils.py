@@ -216,22 +216,32 @@ def is_prefix_mask(x: Tensor, /, *, dim: int = -1) -> Tensor:
 
 
 class EventBatch(NamedTuple):
-    r"""Lightweight alternative to JointTimeData."""
+    r"""Lightweight alternative to JointTimeData.
+
+    Attributes:
+        timestamps: Combined context and query timestamps.
+        context_mask: Mask of the observed context values.
+        context_values: Context values, NaN where `context_mask` is false.
+        context_indices: Advanced index tuple recovering `(..., N, D)` from
+            `context_mask`. Its entries broadcast against each other.
+        query_mask: Mask of the queried values.
+        query_indices: Advanced index tuple recovering `(..., K, F)` from
+            `query_mask`. Its entries broadcast against each other.
+        target_values: Target values, NaN where `query_mask` is false. Only
+            available during training, otherwise `None`.
+        static_covariates: Time-independent covariates, or `None` if there are none.
+    """
 
     timestamps: Tensor  # Float[..., $T], padded NaN, non-decreasing
 
     context_mask: Tensor  # Bool[..., $T, D], padded False
     context_values: Tensor  # Float[..., $T, D], padded NaN, sparse
-    context_indices: tuple[Tensor, ...]
-    r"""Advanced index tuple recovering `(..., N, D)` from `context_mask`."""
+    context_indices: tuple[Tensor, ...]  # Long[..., $N], up to broadcasting
 
     query_mask: Tensor  # Bool[..., $T, F], padded False
-    query_indices: tuple[Tensor, ...]
-    r"""Advanced index tuple recovering `(..., K, F)` from `query_mask`."""
+    query_indices: tuple[Tensor, ...]  # Long[..., $K], up to broadcasting
 
     target_values: Tensor | None = None  # Float[..., $T, F], padded NaN, sparse
-    r"""Only available during training, otherwise `None`."""
-
     static_covariates: Tensor | None = None  # Float[..., M], padded NaN, sparse
 
     @staticmethod
@@ -368,22 +378,31 @@ class DiscreteTimeEventBatch(NamedTuple):
     Padded step entries are canonicalized to zero in the returned joint step
     tensor. Validity is represented by the context/query masks, not by sentinel
     step values.
+
+    Attributes:
+        steps: Combined context and query steps.
+        context_mask: Mask of the observed context values.
+        context_values: Context values, NaN where `context_mask` is false.
+        context_indices: Advanced index tuple recovering `(..., N, D)` from
+            `context_mask`. Its entries broadcast against each other.
+        query_mask: Mask of the queried values.
+        query_indices: Advanced index tuple recovering `(..., K, F)` from
+            `query_mask`. Its entries broadcast against each other.
+        target_values: Target values, NaN where `query_mask` is false. Only
+            available during training, otherwise `None`.
+        static_covariates: Time-independent covariates, or `None` if there are none.
     """
 
     steps: Tensor  # Long[..., $T], padded 0, non-decreasing over valid entries
 
     context_mask: Tensor  # Bool[..., $T, D], padded False
     context_values: Tensor  # Float[..., $T, D], padded NaN, sparse
-    context_indices: tuple[Tensor, ...]
-    r"""Advanced index tuple recovering `(..., K, D)` from `context_mask`."""
+    context_indices: tuple[Tensor, ...]  # Long[..., $N], up to broadcasting
 
     query_mask: Tensor  # Bool[..., $T, F], padded False
-    query_indices: tuple[Tensor, ...]
-    r"""Advanced index tuple recovering `(..., K, F)` from `query_mask`."""
+    query_indices: tuple[Tensor, ...]  # Long[..., $K], up to broadcasting
 
     target_values: Tensor | None = None  # Float[..., $T, F], padded NaN, sparse
-    r"""Only available during training, otherwise `None`."""
-
     static_covariates: Tensor | None = None  # Float[..., M], padded NaN, sparse
 
     @staticmethod

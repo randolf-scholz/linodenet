@@ -19,20 +19,27 @@ _DEFAULT_MAXITER: Final[int] = 256
 
 
 class FixpointSolution(NamedTuple):
-    r"""Fixed point solution with diagnostic information."""
+    r"""Fixed point solution with diagnostic information.
 
-    x: Tensor
-    r"""The solution, the only differentiable field."""
-    residual: Tensor
-    r"""The elementwise change $|f(x) - x|$ in the last evaluation."""
-    converged: Tensor
-    r"""Whether the iteration stopped within the tolerance and all elements are finite."""
-    steps: Tensor
-    r"""The number of iterations."""
+    Attributes:
+        x: The solution, the only differentiable field.
+        residual: The elementwise change $|f(x) - x|$ in the last evaluation.
+        converged: Whether the iteration stopped within the tolerance and all
+            elements are finite.
+        steps: The number of iterations.
+        maxiter: The maximum number of iterations.
+        atol: The absolute tolerance.
+        rtol: The relative tolerance.
+    """
 
-    maxiter: Tensor
-    atol: Tensor
-    rtol: Tensor
+    x: Tensor  # Float[...]
+    residual: Tensor  # Float[...]
+    converged: Tensor  # Bool[]
+    steps: Tensor  # Integer[]
+
+    maxiter: Tensor  # Integer[]
+    atol: Tensor  # Float[]
+    rtol: Tensor  # Float[]
 
     def diagnose(self, name: str, /) -> None:
         r"""Warn if the solve called `name` did not converge.
@@ -56,9 +63,17 @@ class FixpointSolution(NamedTuple):
 
 
 class State(NamedTuple):
-    budget: Tensor
-    converged: Tensor
-    x: Tensor
+    r"""The loop state of `_iterate` and `_iterate_python`.
+
+    Attributes:
+        budget: The number of remaining iterations.
+        converged: Whether the last iteration reached the tolerance.
+        x: The current iterate.
+    """
+
+    budget: Tensor  # Integer[]
+    converged: Tensor  # Bool[]
+    x: Tensor  # Float[...]
 
 
 def _iterate(
