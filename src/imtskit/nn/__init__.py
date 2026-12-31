@@ -22,7 +22,7 @@ __all__ = [
 ]
 
 from . import activations, containers
-from .activations import *  # noqa: F403
+from .activations import *  # ruff: ignore[F403]
 from .containers import ModuleMapping, ModuleSequence
 from .mlp import MLP
 from .resnet import ResNet
