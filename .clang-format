@@ -22,8 +22,6 @@ AllowShortFunctionsOnASingleLine: Empty
 BreakStringLiterals: false
 BreakBeforeCloseBracketFunction: false
 
-# Break after `=` instead of aligning chained method calls far to the right.
-PenaltyIndentedWhitespace: 20
 # Break inside the parameter list instead of after the leading `auto`.
 PenaltyBreakBeforeFirstCallParameter: 0
 PenaltyReturnTypeOnItsOwnLine: 1000
