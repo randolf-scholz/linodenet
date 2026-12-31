@@ -14,31 +14,33 @@ namespace {
     void check_matrix_log_args(const Tensor &x) {
         TORCH_CHECK_TYPE(
             x.is_floating_point() || x.is_complex(),
-            "matrix_log: x must be a floating point or complex tensor."
+            "matrix_log: x must be a floating point or complex tensor." // trailing comma
         );
         TORCH_CHECK_VALUE(
             x.dim() >= 2 && x.sym_size(-2) == x.sym_size(-1),
-            "matrix_log: x must have shape (..., d, d)."
+            "matrix_log: x must have shape (..., d, d)." // trailing comma
         );
     }
 
     void check_principal_eigenvector3_args(const Tensor &A) {
         TORCH_CHECK_TYPE(
             A.is_floating_point(),
-            "principal_eigenvector3: A must be a floating point tensor."
+            "principal_eigenvector3: A must be a floating point tensor." // trailing comma
         );
         TORCH_CHECK_VALUE(
             A.dim() >= 2 && A.sym_size(-2) == 3 && A.sym_size(-1) == 3,
-            "principal_eigenvector3: A must have shape (..., 3, 3)."
+            "principal_eigenvector3: A must have shape (..., 3, 3)." // trailing comma
         );
     }
 
     // Smallest positive normal number, the counterpart of torch.finfo(dtype).tiny.
     auto smallest_normal(const at::ScalarType dtype) -> double {
         return AT_DISPATCH_FLOATING_TYPES_AND2(
-                at::kHalf, at::kBFloat16, dtype, "smallest_normal",
-                []() -> double { return static_cast<double>(std::numeric_limits<scalar_t>::min()); }
-            );
+            at::kHalf,
+            at::kBFloat16,
+            dtype,
+            "smallest_normal",
+            []() -> double { return static_cast<double>(std::numeric_limits<scalar_t>::min()); });
     }
 
     // Standalone LibTorch lacks the Python Meta registrations for some of the used operators.
