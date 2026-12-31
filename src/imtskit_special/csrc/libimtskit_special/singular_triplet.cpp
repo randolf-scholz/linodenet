@@ -405,7 +405,8 @@ namespace {
         [[maybe_unused]] static auto forward(
             AutogradContext *ctx,
             const Tensor &A, const Tensor &u, const Tensor &v,
-            int64_t maxiter, double atol, double rtol, std::string_view algorithm
+            const int64_t maxiter, const double atol, const double rtol,
+            const std::string_view algorithm
         ) -> variable_list {
             auto [sigma, left, right] = redispatch_singular_triplet(A, u, v, maxiter, atol, rtol, algorithm);
             ctx->set_materialize_grads(false);

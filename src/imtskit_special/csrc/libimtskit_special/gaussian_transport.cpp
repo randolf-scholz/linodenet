@@ -372,7 +372,8 @@ namespace {
     }
 
     auto gaussian_to_bimodal_impl(
-        const Tensor &y, const Tensor &mu, const Tensor &sigma, int64_t maxiter
+        const Tensor &y, const Tensor &mu, const Tensor &sigma,
+        const int64_t maxiter
     ) -> Tensor {
         return std::get<0>(gaussian_to_bimodal_value_and_grad_impl(y, mu, sigma, maxiter));
     }
@@ -384,7 +385,8 @@ namespace {
     }
 
     auto gaussian_to_mixture_impl(
-        const Tensor &y, const Tensor &weights, const Tensor &mus, const Tensor &sigmas, int64_t maxiter
+        const Tensor &y, const Tensor &weights, const Tensor &mus, const Tensor &sigmas,
+        const int64_t maxiter
     ) -> Tensor {
         return std::get<0>(gaussian_to_mixture_value_and_grad_impl(y, weights, mus, sigmas, maxiter));
     }
