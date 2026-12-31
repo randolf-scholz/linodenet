@@ -28,9 +28,10 @@ The generator creates the entire reference section, including the landing page
 at `build/sources/reference/index.md` with its heading and package list.
 
 Browser files live in `static/`: stylesheets in `static/css/` and MathJax
-configuration in `static/mathjax_config.js`. The build copies the entire
-directory into `build/sources/static/`, preserving its layout. Local static paths
-in `zensical.toml` also exist relative to this directory before building.
+configuration in `static/mathjax_config.js`, which loads the shared TeX macros
+from `static/mathoperators.js`. The build copies the entire directory into
+`build/sources/static/`, preserving its layout. Local static paths in
+`zensical.toml` also exist relative to this directory before building.
 HTML templates live separately in `templates/`. Zensical loads them directly;
 they are not copied into the site sources.
 

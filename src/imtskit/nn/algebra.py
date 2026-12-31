@@ -247,10 +247,10 @@ class FunctionalMixin(Fn, Protocol):
         \end{aligned}$$
 
         The shared-input construction is a weak meet on function spaces.
-        Here $\op{Fun}(X,Y)$ denotes the set of functions from $X$ to $Y$.
+        Here $\Fun(X,Y)$ denotes the set of functions from $X$ to $Y$.
 
         $$\begin{aligned}
-            \op{Fun}(X₁,Y₁)×…×\op{Fun}(Xₙ,Yₙ) &→ \op{Fun}(X₁∩…∩Xₙ,Y₁×…×Yₙ) \\
+            \Fun(X₁,Y₁)×…×\Fun(Xₙ,Yₙ) &→ \Fun(X₁∩…∩Xₙ,Y₁×…×Yₙ) \\
             (f₁,…,fₙ) &↦ \op{meet}(f₁,…,fₙ)
         \end{aligned}$$
 
@@ -274,10 +274,10 @@ class FunctionalMixin(Fn, Protocol):
         \end{aligned}$$
 
         The shared-input construction is a weak meet on function spaces.
-        Here $\op{Fun}(X,Y)$ denotes the set of functions from $X$ to $Y$.
+        Here $\Fun(X,Y)$ denotes the set of functions from $X$ to $Y$.
 
         $$\begin{aligned}
-            \op{Fun}(X₁,Y₁)×…×\op{Fun}(Xₙ,Yₙ) &→ \op{Fun}(X₁∩…∩Xₙ,Y₁×…×Yₙ) \\
+            \Fun(X₁,Y₁)×…×\Fun(Xₙ,Yₙ) &→ \Fun(X₁∩…∩Xₙ,Y₁×…×Yₙ) \\
             (f₁,…,fₙ) &↦ \op{meet}(f₁,…,fₙ)
         \end{aligned}$$
         """
@@ -317,7 +317,7 @@ class FunctionalMixin(Fn, Protocol):
         outside $Xᵢ$. The function-space construction and its evaluation are
 
         $$\begin{aligned}
-            \op{Fun}(X₁,Y₁)×…×\op{Fun}(Xₙ,Yₙ) &→ \op{Fun}(X₁∪…∪Xₙ,Y₁′×…×Yₙ′) \\
+            \Fun(X₁,Y₁)×…×\Fun(Xₙ,Yₙ) &→ \Fun(X₁∪…∪Xₙ,Y₁′×…×Yₙ′) \\
             (f₁,…,fₙ) &↦ \op{join}(f₁,…,fₙ)
         \end{aligned}$$
 
@@ -349,7 +349,7 @@ class FunctionalMixin(Fn, Protocol):
         outside $Xᵢ$. The function-space construction and its evaluation are
 
         $$\begin{aligned}
-            \op{Fun}(X₁,Y₁)×…×\op{Fun}(Xₙ,Yₙ) &→ \op{Fun}(X₁∪…∪Xₙ,Y₁′×…×Yₙ′) \\
+            \Fun(X₁,Y₁)×…×\Fun(Xₙ,Yₙ) &→ \Fun(X₁∪…∪Xₙ,Y₁′×…×Yₙ′) \\
             (f₁,…,fₙ) &↦ \op{join}(f₁,…,fₙ)
         \end{aligned}$$
 

@@ -171,11 +171,18 @@ const unicodeLetterModifiersToTeX = (s) => s.replace(
 // SEE: https://www.sphinx-doc.org/en/master/usage/extensions/math.html#module-sphinx.ext.mathjax
 // SEE: https://docs.mathjax.org/en/v4.0/advanced/synchronize/filters.html#converting-unicode-numeric-superscripts-to-tex-ones
 window.MathJax = {
-    loader: {load: ["[tex]/mathtools", "[tex]/physics"]},
+    loader: {
+        load: [
+            "[tex]/mathtools",
+            "[mathoperators]/mathoperators.js",
+        ],
+        // Resolve relative to this file, since pages live at different depths.
+        paths: {mathoperators: new URL(".", document.currentScript.src).href.replace(/\/$/, "")},
+    },
     tex: {
         processEscapes: true,  // https://zensical.org/docs/authoring/math/
         processEnvironments: true,  // https://zensical.org/docs/authoring/math/
-        packages: {"[+]": ["ams", "mathtools", "physics", "newcommand"]},
+        packages: {"[+]": ["ams", "mathtools", "newcommand", "mathoperators"]},
         preFilters: [
             // Define pre-filter to convert Unicode superscripts to TeX syntax
             // NOTE: math is a MathItem object, math.math is a string.
@@ -197,51 +204,10 @@ window.MathJax = {
             "∜": "\\sqrt[4]",  // U+221C Fourth Root
             "⁄": "\\over",  // U+2044 Fraction Slash
         },
-        macros: {
+        macros: {  // see also mathoperators.js
             // operators
-            Cov: "\\operatorname{Cov}",  // covariance
-            E: "\\operatorname{\\mathbf{E}}",  // expected value
-            KL: "\\operatorname{KL}",  // kullback-leibler divergence
-            Median: "\\operatorname{Median}",
             NdtriExp: "\\operatorname{ndtri\\_exp}",
-            Seq: "\\operatorname{Seq}",  // sequence space
-            Var: "\\operatorname{\\mathbf{Var}}",  // variance
-            adj: "\\operatorname{adj}",  // adjugate matrix
-            argmax: "\\operatorname*{arg\\,max}",
-            argmin: "\\operatorname*{arg\\,min}",
-            asinh: "\\operatorname{asinh}",
-            chol: "\\operatorname{chol}",  // cholesky decomposition
-            diag: "\\operatorname{diag}",
-            dist: "\\operatorname{dist}",
-            logsumexp: "\\operatorname{logsumexp}",
-            mae: "\\operatorname{\\mathbf{MAE}}",  // mean absolute error
-            mse: "\\operatorname{\\mathbf{MSE}}",  // mean squared error
-            nan: "\\texttt{NaN}",
-            nd: "\\operatorname{\\mathbf{ND}}",
-            nrmse: "\\operatorname{\\mathbf{NRMSE}}",
-            orth: "\\operatorname{orth}",  // orthogonal projection / QR decom
-            rank: "\\operatorname{rank}",
-            relu: "\\operatorname{ReLU}",
-            rsme: "\\operatorname{\\mathbf{RSME}}",
-            sign: "\\operatorname{sign}",
-            softmax: "\\operatorname{softmax}",
-            softplus: "\\operatorname{softplus}",
-            sym: "\\operatorname{sym}",  // symmetric part
-            tr: "\\operatorname{tr}",  // trace
-            tril: "\\operatorname{tril}",  // lower triangular
-            triu: "\\operatorname{triu}",  // upper triangular
-            vjp: "\\operatorname{vjp}",  // vector-Jacobian product
-            where: "\\operatorname{where}",
             // macros
-            bmat: ["\\begin{bmatrix} #1 \\end{bmatrix}", 1],
-            pmat: ["\\begin{pmatrix} #1 \\end{pmatrix}", 1],  // overrides Pauli matrices from physics
-            norm: ["\\left\\lVert #1\\right\\rVert", 1],
-            abs: ["\\left\\lvert #1\\right\\rvert", 1],
-            set: ["\\left\\{ #1 \\right\\}", 1],
-            seq: ["\\left( #1 \\right)", 1],
-            tuple: ["\\left( #1 \\right)", 1],
-            floor: ["\\left\\lfloor #1 \\right\\rfloor", 1],
-            ceil: ["\\left\\lceil #1 \\right\\rceil", 1],
             op: ["\\operatorname{#1}", 1],
         },
 

@@ -53,7 +53,7 @@ class ExampleWithKnownSVD:
 
         The gradient is analytically given as:
 
-        ..math:: \dv{‖A‖₂}{A} = uvᵀ
+        ..math:: \dv[‖A‖₂]{A} = uvᵀ
         """
         u, _, v = self.singular_triplet
         return torch.einsum("...m, ...n -> ...mn", u, v)
