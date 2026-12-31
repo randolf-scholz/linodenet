@@ -25,7 +25,6 @@ __all__ = [
     "ProFITi",
 ]
 
-
 from .base import (
     PathForecastingModel,
     PointForecastingModel,
@@ -43,7 +42,7 @@ from .neural_flow import NeuralFlow
 from .normalizing_kalman_filter import ContinuousTimeNKF, DiscreteTimeNKF
 from .profiti import ProFITi
 
-# TODO: allow time marginal gaussian models to be treated as point predictiors.
+# TODO: allow time marginal gaussian models to be treated as point predictors.
 POINT_FORECASTING_MODELS: dict[str, type[PointForecastingModel]] = {
     "Grafiti": Grafiti,
     "GRU_D": GRU_D,
