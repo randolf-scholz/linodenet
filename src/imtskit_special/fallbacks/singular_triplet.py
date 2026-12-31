@@ -19,6 +19,8 @@ from torch.linalg import vecdot, vector_norm
 from imtskit_special._export import _exportable
 from imtskit_special.interfaces import POWER_MAXITER, SingularTripletResult
 
+from .linalg import principal_eigenvector3
+
 INNER_LOOP_COUNT: Final[int] = 8
 r"""The number of iterations between two convergence checks."""
 
@@ -93,14 +95,14 @@ class OneSidedState(NamedTuple):
     Attributes:
         budget: The number of remaining blocks of iterations.
         converged: Whether the last block of iterations reached the tolerance.
-        V: The rows are the current $v$ and the previous search direction.
-        AV: The products of $A$ with the rows of `V`.
+        V: The columns are the current $v$ and the previous search direction.
+        AV: The matrix product of $A$ and `V`.
     """
 
     budget: Tensor  # Integer[]
     converged: Tensor  # Bool[]
-    V: Tensor  # Float[2, n]
-    AV: Tensor  # Float[2, m]
+    V: Tensor  # Float[n, 2]
+    AV: Tensor  # Float[m, 2]
 
 
 def _power_iter(
@@ -221,10 +223,10 @@ def _power_iter(
 
 
 def _orthonormalize(x: Tensor, Q: Tensor, /) -> Tensor:
-    r"""Orthonormalize `x` against the rows of `Q`, or return 0 if nothing is left."""
-    x = x - Q.mT.mv(Q.mv(x))
+    r"""Orthonormalize `x` against the columns of `Q`, or return 0 if nothing is left."""
+    x = x - Q.mv(Q.mT.mv(x))
     norm = vector_norm(x)
-    x = x - Q.mT.mv(Q.mv(x))
+    x = x - Q.mv(Q.mT.mv(x))
     new_norm = vector_norm(x)
     # If the second pass still removes a lot, then x only consists of rounding errors.
     # Normalizing it would yield a vector that is not orthogonal to Q.
@@ -233,26 +235,26 @@ def _orthonormalize(x: Tensor, Q: Tensor, /) -> Tensor:
 
 
 def _rayleigh_ritz(V: Tensor, AV: Tensor, /) -> tuple[Tensor, Tensor]:
-    r"""Maximize $‖Ax‖$ over all unit vectors $x$ in the span of the rows of $V$.
+    r"""Maximize $‖Ax‖$ over all unit vectors $x$ in the span of the three columns of $V$.
 
-    Returns the new $V$ and $AV$. The rows of the new $V$ are the maximizer $x$ and the
-    first row of the old $V$, orthonormalized against $x$.
+    The columns of $V$ must be orthonormal, except that the last two may be zero.
+
+    Returns the new $V$ and $AV$. The columns of the new $V$ are the maximizer $x$ and
+    the first column of the old $V$, orthonormalized against $x$.
     """
     # Normalize AV first, since its squared entries can overflow in half precision.
     AV_unit = AV / vector_norm(AV)
-    # Note: `eigh` does not support half precision and raises its own error for NaNs. They
-    #   are still in AV, so `diagnose` detects them.
-    gram = (AV_unit @ AV_unit.mT).to(torch.float64).nan_to_num(nan=0.0)
-    _, eigvecs = torch.linalg.eigh(gram)
-    a = eigvecs[:, -1]  # the eigenvalues are in ascending order.
+    # Note: Half precision is too coarse for the eigenvector and needs more iterations.
+    gram = (AV_unit.mT @ AV_unit).to(torch.promote_types(V.dtype, torch.float32))
+    a = principal_eigenvector3(gram)
     # The sign of an eigenvector is arbitrary. Pick a₁ ≥ 0, so that v never flips.
     a = a * torch.ones_like(a[0]).copysign(a[0])
     # With s = √(a₂² + a₃²), orthonormalizing e₁ against a yields (s, -a₁a₂/s, -a₁a₃/s).
     # Computing it like this avoids cancellation if a ≈ e₁.
     s = vector_norm(a[1:])
     p = torch.cat([s.unsqueeze(0), -a[0] * a[1:] / torch.where(s > 0, s, 1.0)])
-    coef = torch.stack([a, p]).to(V.dtype)
-    return coef @ V, coef @ AV
+    C = torch.column_stack([a, p]).to(V.dtype)
+    return V @ C, AV @ C
 
 
 def _one_sided_iter(
@@ -276,6 +278,9 @@ def _one_sided_iter(
     step needs two matrix-vector products, but far fewer steps are needed if the largest
     singular values are close.
 
+    If $m < n$, this is applied to $Aᵀ$ instead, since fewer steps are needed if $v$ is the
+    shorter vector.
+
     The convergence criterion is the same as in `_power_iter`.
 
     The starting vectors `u0` and `v0` need not be normalized, and are not modified.
@@ -283,6 +288,13 @@ def _one_sided_iter(
     Note:
         This is not differentiable, `_SingularTriplet` implements the derivative.
     """
+    if A.shape[0] < A.shape[1]:
+        solution = _one_sided_iter(A.mT, v0, u0, maxiter, atol, rtol)
+        # The signs follow u₀ now, but they should follow v₀, regardless of the shape.
+        sign = torch.ones_like(solution.sigma).copysign(torch.dot(solution.u, v0))
+        return solution._replace(  # ruff: ignore[SLF001]
+            u=sign * solution.v, v=sign * solution.u
+        )
 
     def cond_fn(state: OneSidedState, /) -> Tensor:
         return (state.budget > 0) & ~state.converged
@@ -291,24 +303,24 @@ def _one_sided_iter(
         V = state.V
         AV = state.AV
         for _ in range(INNER_LOOP_COUNT):
-            sigma = vector_norm(AV[0])
-            u = AV[0] / sigma  # u ← Av/‖Av‖
+            sigma = vector_norm(AV[:, 0])
+            u = AV[:, 0] / sigma  # u ← Av/‖Av‖
             w = _orthonormalize(A_scaled.mT.mv(u), V)
-            # Only the last row is new, the other products are already known.
+            # Only the last column is new, the other products are already known.
             V, AV = _rayleigh_ritz(
-                torch.cat([V, w.unsqueeze(0)]),
-                torch.cat([AV, A_scaled.mv(w).unsqueeze(0)]),
+                torch.column_stack([V, w]),
+                torch.column_stack([AV, A_scaled.mv(w)]),
             )
 
         # Remove the rounding errors that accumulated in V and AV. Without this, the
         #   iteration can stall in single precision.
-        v = V[0] / vector_norm(V[0])
-        V = torch.stack([v, _orthonormalize(V[1], v.unsqueeze(0))])
-        AV = V @ A_scaled.mT
+        v = V[:, 0] / vector_norm(V[:, 0])
+        V = torch.column_stack([v, _orthonormalize(V[:, 1], v.unsqueeze(1))])
+        AV = A_scaled @ V
 
         # Note: Av = σu holds by construction, so there is only one residual to check.
-        sigma = vector_norm(AV[0])
-        grad_v = A_scaled.mT.mv(AV[0] / sigma)  # gᵥ ← Aᵀu
+        sigma = vector_norm(AV[:, 0])
+        grad_v = A_scaled.mT.mv(AV[:, 0] / sigma)  # gᵥ ← Aᵀu
         grad_v = grad_v - torch.dot(grad_v, v) * v
         converged = vector_norm(grad_v) < rtol_t * sigma + atol_t
         return OneSidedState(state.budget - 1, converged, V, AV)
@@ -325,9 +337,11 @@ def _one_sided_iter(
     atol_t = torch.as_tensor(atol, device=A.device, dtype=A.dtype)
     rtol_t = torch.as_tensor(rtol, device=A.device, dtype=A.dtype)
 
-    # Pick the best start in span{v₀, Aᵀu₀}.
-    V = torch.stack([v0, _orthonormalize(A_scaled.mT.mv(u0), v0.unsqueeze(0))])
-    V, AV = _rayleigh_ritz(V, V @ A_scaled.mT)
+    # Pick the best start in span{v₀, Aᵀu₀}. There is no third direction yet.
+    p0 = _orthonormalize(A_scaled.mT.mv(u0), v0.unsqueeze(1))
+    # Note: If A = 0, this yields NaNs, which are replaced by u₀ and v₀ at the end.
+    V = torch.column_stack([v0, p0, torch.zeros_like(v0)])
+    V, AV = _rayleigh_ritz(V, A_scaled @ V)
 
     # Convergence is only checked once per block of iterations.
     budget = torch.as_tensor(
@@ -339,8 +353,8 @@ def _one_sided_iter(
     if not is_exact:
         final_state = torch.while_loop(cond_fn, body_fn, (final_state,))
 
-    v = final_state.V[0]
-    Av = final_state.AV[0]
+    v = final_state.V[:, 0]
+    Av = final_state.AV[:, 0]
     u = torch.where(is_zero, u0, Av / vector_norm(Av))
     v = torch.where(is_zero, v0, v / vector_norm(v))
     return SingularTripletSolution(

@@ -51,7 +51,8 @@ whose Riemannian gradient is $r = Aᵀu - σv$ with $σ = ‖Av‖$. Each iterat
 $$ v⁺ = \operatorname{argmax} ‖Ax‖ \quad\text{s.t.}\quad x ∈ \operatorname{span}\{v, r, v⁻\}, ‖x‖ = 1 $$
 
 where $v⁻$ is the previous iterate. Given an orthonormal basis $V$ of the subspace, $v⁺ = Vc$, where $c$ is the dominant
-eigenvector of the $3×3$ matrix $(AV)ᵀ(AV)$. This is LOBPCG for $AᵀA$ with block size 1 and no preconditioner.
+eigenvector of the $3×3$ matrix $(AV)ᵀ(AV)$, computed in closed form by `principal_eigenvector3`. This is LOBPCG for
+$AᵀA$ with block size 1 and no preconditioner.
 
 - **It never does worse than a power iteration from the same $v$,** since that yields $Aᵀu/‖Aᵀu‖$, which is in the
   subspace. In terms of $v$, power iteration is a gradient step with the fixed step size $1/σ$.
@@ -59,6 +60,8 @@ eigenvector of the $3×3$ matrix $(AV)ᵀ(AV)$. This is LOBPCG for $AᵀA$ with 
   small gaps $δ = 1 - σ₂/σ₁$.
 - **It also needs two matrix-vector products per iteration,** $Aᵀu$ and $Ar$. The other columns of $AV$ are linear
   combinations of known products. They accumulate rounding errors, so they are recomputed before each convergence check.
+- **The orientation matters.** Fewer iterations are needed if $v$ is the shorter vector, so for $m < n$ the iteration is
+  applied to $Aᵀ$, with $u$ and $v$ swapped.
 - **Both initial vectors matter.** The first search space is $\operatorname{span}\{v₀, Aᵀu₀\}$, which is already exact for
   single rows and columns.
 

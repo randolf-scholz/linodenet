@@ -1,4 +1,5 @@
 #include "singular_triplet.h"
+#include "linalg.h"
 
 #include <cmath> // std::isfinite, std::isnan
 // ReSharper disable once CppUnusedIncludeDirective
@@ -8,6 +9,7 @@
 #include <optional>
 #include <string_view>
 #include <tuple>
+#include <utility> // std::swap
 #include <vector>
 #include <ATen/ATen.h>
 #include <ATen/core/LegacyTypeDispatch.h>  // at::AutoDispatchBelowAutograd
@@ -229,13 +231,13 @@ auto power_iter(
     };
 }
 
-// Orthonormalize x in-place against the rows of Q.
+// Orthonormalize x in-place against the columns of Q.
 // ReSharper disable once CppParameterMayBeConstPtrOrRef
 void orthonormalize_(Tensor &x, const Tensor &Q) {
     const Tensor Q_t = Q.mT();
-    x.addmv_(Q_t, Q.mv(x), 1.0, -1.0); // x ← x - QᵀQx
+    x.addmv_(Q, Q_t.mv(x), 1.0, -1.0); // x ← x - QQᵀx
     const Tensor norm = linalg_vector_norm(x);
-    x.addmv_(Q_t, Q.mv(x), 1.0, -1.0);
+    x.addmv_(Q, Q_t.mv(x), 1.0, -1.0);
     const Tensor new_norm = linalg_vector_norm(x);
     // If the second pass still removes a lot, then x only consists of rounding
     // errors. Normalizing it would yield a vector that is not orthogonal to Q.
@@ -243,20 +245,18 @@ void orthonormalize_(Tensor &x, const Tensor &Q) {
     x.div_(where(keep, new_norm, std::numeric_limits<double>::infinity()));
 }
 
-// Maximize ‖Ax‖ over all unit vectors x in the span of the rows of V.
-// Afterwards, the rows of V are x, the previous first row.
-// Orthonormalized against x and 0.
-// The rows of AV are updated accordingly.
+// Maximize ‖Ax‖ over all unit vectors x in the span of the columns of V.
+// Afterwards, the columns of V are x, the previous first column orthonormalized
+// against x, and 0. The columns of AV are updated accordingly.
 // ReSharper disable CppParameterMayBeConstPtrOrRef
 void rayleigh_ritz_(Tensor &V, Tensor &AV, Tensor &V_buf, Tensor &AV_buf) {
     // ReSharper restore CppParameterMayBeConstPtrOrRef
     // Normalize AV first, since its squared entries can overflow in half precision.
     at::div_out(AV_buf, AV, linalg_vector_norm(AV));
-    // NOTE: eigh does not support half precision and raises its own error for NaNs.
-    // They are still in AV, so they are detected at the end.
-    const Tensor gram = AV_buf.mm(AV_buf.mT()).to(at::kDouble).nan_to_num(0.0);
-    const Tensor eigvecs = std::get<1>(at::linalg_eigh(gram));
-    Tensor a = eigvecs.select(1, -1); // the eigenvalues are in ascending order.
+    // NOTE: Half precision is too coarse for the eigenvector and needs more iterations.
+    const auto dtype = c10::promoteTypes(V.scalar_type(), at::kFloat);
+    const Tensor gram = AV_buf.mT().mm(AV_buf).to(dtype);
+    Tensor a = principal_eigenvector3(gram);
     // The sign of an eigenvector is arbitrary. Pick a₁ ≥ 0, so that v never flips.
     a = a * at::copysign(torch::ones_like(a[0]), a[0]);
     // With s = √(a₂² + a₃²), orthonormalizing e₁ against a yields
@@ -267,9 +267,9 @@ void rayleigh_ritz_(Tensor &V, Tensor &AV, Tensor &V_buf, Tensor &AV_buf) {
         s.unsqueeze(0),
         -a[0] * tail / where(s > 0, s, 1.0) // comma
     });
-    const Tensor coef = at::stack({a, p, torch::zeros_like(a)}).to(V.dtype());
-    at::mm_out(V_buf, coef, V);
-    at::mm_out(AV_buf, coef, AV);
+    const Tensor coef = at::stack({a, p, torch::zeros_like(a)}, 1).to(V.dtype());
+    at::mm_out(V_buf, V, coef);
+    at::mm_out(AV_buf, AV, coef);
     V.copy_(V_buf);
     AV.copy_(AV_buf);
 }
@@ -278,6 +278,8 @@ void rayleigh_ritz_(Tensor &V, Tensor &AV, Tensor &V_buf, Tensor &AV_buf) {
 // contract as power_iter. Always uses the best u = Av/‖Av‖ for the current v,
 // and maximizes ‖Av‖ over span{v, Aᵀu, v⁻}, where v⁻ is the previous iterate.
 // Needs two matrix-vector products per iteration, like the power iteration.
+// If M < N, this is applied to Aᵀ instead, since fewer steps are needed if v is the
+// shorter vector.
 auto one_sided_iter(
     const Tensor &A_in,
     const Tensor &u0,
@@ -286,6 +288,17 @@ auto one_sided_iter(
     const double atol,
     const double rtol // comma
 ) -> SingularTripletSolution {
+    if (A_in.size(-2) < A_in.size(-1)) {
+        auto solution = one_sided_iter(A_in.mT(), v0, u0, maxiter, atol, rtol);
+        std::swap(solution.u, solution.v);
+        // The signs follow u₀ now, but they should follow v₀, regardless of the shape.
+        const Tensor sign =
+            at::copysign(torch::ones_like(solution.sigma), solution.v.dot(v0));
+        solution.u = sign * solution.u;
+        solution.v = sign * solution.v;
+        return solution;
+    }
+
     // NOTE: These are new tensors, so that the loop can update them in-place.
     Tensor u = u0 / linalg_vector_norm(u0);
     Tensor v = v0 / linalg_vector_norm(v0);
@@ -311,24 +324,25 @@ auto one_sided_iter(
     const Tensor ATOL = torch::scalar_tensor(atol, OPTIONS);
     const Tensor RTOL = torch::scalar_tensor(rtol, OPTIONS);
 
-    // The rows of V are the current v, and the previous and new search direction.
-    Tensor V = torch::zeros({3, A.size(-1)}, OPTIONS);
-    Tensor AV = torch::zeros({3, A.size(-2)}, OPTIONS);
+    // The columns of V are the current v, and the previous and new search direction.
+    // NOTE: Transposing 3×N and 3×M buffers keeps each column contiguous in memory.
+    Tensor V = torch::zeros({3, A.size(-1)}, OPTIONS).mT();
+    Tensor AV = torch::zeros({3, A.size(-2)}, OPTIONS).mT();
     Tensor V_buf = torch::empty_like(V);
     Tensor AV_buf = torch::empty_like(AV);
     Tensor sigma;
     // These are views, so they always refer to the current content of V and AV.
-    Tensor x = V[0], p = V[1], w = V[2];
-    Tensor Ax = AV[0], Aw = AV[2];
-    const Tensor V_x = V.narrow(0, 0, 1);
-    const Tensor V_xp = V.narrow(0, 0, 2);
-    Tensor AV_xp = AV.narrow(0, 0, 2);
+    Tensor x = V.select(1, 0), p = V.select(1, 1), w = V.select(1, 2);
+    Tensor Ax = AV.select(1, 0), Aw = AV.select(1, 2);
+    const Tensor V_x = V.narrow(1, 0, 1);
+    const Tensor V_xp = V.narrow(1, 0, 2);
+    Tensor AV_xp = AV.narrow(1, 0, 2);
 
     // Pick the best start in span{v₀, Aᵀu₀}.
     x.copy_(v);
     at::mv_out(p, A_t, u);
     orthonormalize_(p, V_x);
-    at::mm_out(AV_xp, V_xp, A_t);
+    at::mm_out(AV_xp, A, V_xp);
     rayleigh_ritz_(V, AV, V_buf, AV_buf);
 
     // If A is a single row or column, the start is already optimal.
@@ -340,7 +354,7 @@ auto one_sided_iter(
             at::div_out(u, Ax, sigma); // u ← Av/‖Av‖
             at::mv_out(w, A_t, u);     // w ← Aᵀu
             orthonormalize_(w, V_xp);
-            // Only the last row is new, the other products are already known.
+            // Only the last column is new, the other products are already known.
             at::mv_out(Aw, A, w);
             rayleigh_ritz_(V, AV, V_buf, AV_buf);
         }
@@ -349,7 +363,7 @@ auto one_sided_iter(
         // Without this, the iteration can stall in single precision.
         x.div_(linalg_vector_norm(x));
         orthonormalize_(p, V_x);
-        at::mm_out(AV_xp, V_xp, A_t);
+        at::mm_out(AV_xp, A, V_xp);
         // convergence check: ‖Aᵀu - σv‖ < α + βσ
         // NOTE: Av=σu holds by construction, so only one residual needs checking.
         sigma = linalg_vector_norm(Ax);
