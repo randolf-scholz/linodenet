@@ -62,7 +62,8 @@ namespace {
         const Tensor z_minus = (x - mu_abs) / sigma;
         const Tensor log_p = LOG_HALF + at::logaddexp(log_ndtr(z_plus), log_ndtr(z_minus));
         const Tensor log_q = LOG_HALF + at::logaddexp(log_ndtr(-z_plus), log_ndtr(-z_minus));
-        // Switch between lower-tail and upper-tail evaluations to avoid cancellation near 0 and 1.
+        // Switch between lower-tail and upper-tail evaluations to avoid cancellation
+        // near 0 and 1.
         const Tensor y = where(
             log_p < LOG_HALF,
             ndtri_exp(log_p),
@@ -94,7 +95,7 @@ namespace {
         const Tensor hi = maximum(log_phi_plus, log_phi_minus);
         const Tensor lo = minimum(log_phi_plus, log_phi_minus);
 
-        // The analytic slope lives in [exp(-½(m/σ)²)/σ, 1/σ]; clamp only to absorb drift.
+        // The analytic slope is in [exp(-½(m/σ)²)/σ, 1/σ]; clamp only to absorb drift.
         const Tensor lower_bound = exp(-0.5 * (mu_abs / sigma).square()) / sigma;
         const Tensor upper_bound = sigma.reciprocal();
 
@@ -175,7 +176,8 @@ namespace {
         const Tensor log_q = logsumexp(log_w + log_ndtr(-z), -1);
         const Tensor lower = std::get<0>(z.min(-1));
         const Tensor upper = std::get<0>(z.max(-1));
-        // Switch between lower-tail and upper-tail evaluations to avoid cancellation near 0 and 1.
+        // Switch between lower-tail and upper-tail evaluations to avoid cancellation
+        // near 0 and 1.
         const Tensor y = where(
             log_p < LOG_HALF,
             ndtri_exp(log_p),
@@ -212,9 +214,9 @@ namespace {
         const Tensor d_sigmas = z * -scaled_ratio;
 
         // ∂y/∂ωₖ = √(2π) ℯ^{½y²}⋅(Φ(zₖ) - (1/n)∑ⱼΦ(zⱼ)).
-        // Factor out max(log Φ(±zₖ)) to keep the centered CDF difference in a stable range.
+        // Factor max(log Φ(±zₖ)) to keep the centered CDF difference in a stable range.
         const Tensor log_pdf_u = (-0.5 * (LOG_2PI + y2)).unsqueeze(-1);
-        // When y ≥ 0, use Φ(z) = 1 - Φ(-z) to avoid cancellation between CDFs close to 1.
+        // When y≥0, use Φ(z) = 1 - Φ(-z) to avoid cancellation between CDFs close to 1.
         const Tensor sign = where(y < 0, 1.0, -1.0).to(y.dtype()).unsqueeze(-1);
         const Tensor log_phi = log_ndtr(sign * z);
         const Tensor log_phi_max = std::get<0>(log_phi.max(-1, true));
@@ -244,7 +246,7 @@ namespace {
         const Tensor d_sigmas = -z * scaled_ratio;
 
         const Tensor log_pdf_u = (-0.5 * (LOG_2PI + y2)).unsqueeze(-1);
-        // When y ≥ 0, use Φ(z) = 1 - Φ(-z) to avoid cancellation between CDFs close to 1.
+        // When y≥0, use Φ(z) = 1 - Φ(-z) to avoid cancellation between CDFs close to 1.
         const Tensor sign = where(y < 0, 1.0, -1.0).to(y.dtype()).unsqueeze(-1);
         const Tensor log_phi = log_ndtr(sign * z);
         const Tensor log_phi_max = std::get<0>(log_phi.max(-1, true));

@@ -13,7 +13,8 @@
 #include <ATen/core/LegacyTypeDispatch.h>  // at::AutoDispatchBelowAutograd
 #include <ATen/core/dispatch/Dispatcher.h> // c10::Dispatcher
 
-// The math behind this file is explained in `singular_triplet.md`, in the root of the package.
+// The math behind this file is explained in `singular_triplet.md`,
+// in the root of the package.
 namespace imtskit_special {
 using torch::optional, torch::outer, torch::where, torch::randn;
 using torch::autograd::variable_list;
@@ -183,8 +184,8 @@ namespace {
         //   σ = ⟨u∣Av⟩ = ‖Aᵀu‖ ≥ 0, which the check relies on.
         // NOLINTNEXTLINE(cppcoreguidelines-avoid-do-while)
         do {
-            // Perform multiple iterations per convergence check, since `.item<bool>()` is
-            //   expensive: it has to wait for the GPU.
+            // Perform multiple iterations per convergence check,
+            // since `.item<bool>()` is expensive: it has to wait for the GPU.
             for (int64_t j = 0; j < INLINE_LOOP_COUNT; j++) {
                 // update u
                 at::mv_out(grad_u, A, v);                           // gᵤ ← Av
@@ -219,7 +220,7 @@ namespace {
         };
     }
 
-    // Orthonormalize x in-place against the rows of Q, or set it to 0 if nothing is left.
+    // Orthonormalize x in-place against the rows of Q.
     // ReSharper disable once CppParameterMayBeConstPtrOrRef
     void orthonormalize_(Tensor &x, const Tensor &Q) {
         const Tensor Q_t = Q.mT();
@@ -227,29 +228,30 @@ namespace {
         const Tensor norm = linalg_vector_norm(x);
         x.addmv_(Q_t, Q.mv(x), 1.0, -1.0);
         const Tensor new_norm = linalg_vector_norm(x);
-        // If the second pass still removes a lot, then x only consists of rounding errors.
-        // Normalizing it would yield a vector that is not orthogonal to Q.
+        // If the second pass still removes a lot, then x only consists of rounding
+        // errors. Normalizing it would yield a vector that is not orthogonal to Q.
         const Tensor keep = (new_norm > 0.5 * norm) & (new_norm > 0);
         x.div_(where(keep, new_norm, std::numeric_limits<double>::infinity()));
     }
 
-    // Maximize ‖Ax‖ over all unit vectors x in the span of the rows of V. Afterwards, the rows
-    // of V are x, the previous first row, orthonormalized against x, and 0. The rows of AV are
-    // updated accordingly. V_buf and AV_buf are buffers of the same shapes.
+    // Maximize ‖Ax‖ over all unit vectors x in the span of the rows of V.
+    // Afterwards, the rows of V are x, the previous first row.
+    // Orthonormalized against x and 0.
+    // The rows of AV are updated accordingly.
     // ReSharper disable CppParameterMayBeConstPtrOrRef
     void rayleigh_ritz_(Tensor &V, Tensor &AV, Tensor &V_buf, Tensor &AV_buf) {
         // ReSharper restore CppParameterMayBeConstPtrOrRef
         // Normalize AV first, since its squared entries can overflow in half precision.
         at::div_out(AV_buf, AV, linalg_vector_norm(AV));
-        // NOTE: eigh does not support half precision and raises its own error for NaNs. They
-        //   are still in AV, so they are detected at the end.
+        // NOTE: eigh does not support half precision and raises its own error for NaNs.
+        // They are still in AV, so they are detected at the end.
         const Tensor gram = AV_buf.mm(AV_buf.mT()).to(at::kDouble).nan_to_num(0.0);
         const Tensor eigvecs = std::get<1>(at::linalg_eigh(gram));
         Tensor a = eigvecs.select(1, -1); // the eigenvalues are in ascending order.
         // The sign of an eigenvector is arbitrary. Pick a₁ ≥ 0, so that v never flips.
         a = a * at::copysign(torch::ones_like(a[0]), a[0]);
-        // With s = √(a₂² + a₃²), orthonormalizing e₁ against a yields (s, -a₁a₂/s, -a₁a₃/s).
-        // Computing it like this avoids cancellation if a ≈ e₁.
+        // With s = √(a₂² + a₃²), orthonormalizing e₁ against a yields
+        // (s, -a₁a₂/s, -a₁a₃/s). Computing it like this avoids cancellation if a ≈ e₁.
         const Tensor tail = a.slice(0, 1);
         const Tensor s = linalg_vector_norm(tail);
         const Tensor p = at::cat({s.unsqueeze(0), -a[0] * tail / where(s > 0, s, 1.0)});
@@ -260,10 +262,10 @@ namespace {
         AV.copy_(AV_buf);
     }
 
-    // The counterpart of `_one_sided_iter` in the Python fallback, with the same contract as
-    // power_iter. Always uses the best u = Av/‖Av‖ for the current v, and maximizes ‖Av‖ over
-    // span{v, Aᵀu, v⁻}, where v⁻ is the previous iterate. Needs two matrix-vector products per
-    // iteration, like the power iteration.
+    // The counterpart of `_one_sided_iter` in the Python fallback, with the same
+    // contract as power_iter. Always uses the best u = Av/‖Av‖ for the current v,
+    // and maximizes ‖Av‖ over span{v, Aᵀu, v⁻}, where v⁻ is the previous iterate.
+    // Needs two matrix-vector products per iteration, like the power iteration.
     auto one_sided_iter(
         const Tensor &A_in,
         const Tensor &u0,
@@ -297,7 +299,7 @@ namespace {
         const Tensor ATOL = torch::scalar_tensor(atol, OPTIONS);
         const Tensor RTOL = torch::scalar_tensor(rtol, OPTIONS);
 
-        // The rows of V are the current v, the previous search direction and the new one.
+        // The rows of V are the current v, and the previous and new search direction.
         Tensor V = torch::zeros({3, A.size(1)}, OPTIONS);
         Tensor AV = torch::zeros({3, A.size(0)}, OPTIONS);
         Tensor V_buf = torch::empty_like(V);
@@ -331,13 +333,13 @@ namespace {
                 rayleigh_ritz_(V, AV, V_buf, AV_buf);
             }
             steps += INLINE_LOOP_COUNT;
-            // Remove the rounding errors that accumulated in V and AV. Without this, the
-            //   iteration can stall in single precision.
+            // Remove the rounding errors that accumulated in V and AV.
+            // Without this, the iteration can stall in single precision.
             x.div_(linalg_vector_norm(x));
             orthonormalize_(p, V_x);
             at::mm_out(AV_xp, V_xp, A_t);
             // convergence check: ‖Aᵀu - σv‖ < α + βσ
-            // NOTE: Av = σu holds by construction, so there is only one residual to check.
+            // NOTE: Av=σu holds by construction, so there is only one residual to check.
             sigma = linalg_vector_norm(Ax);
             at::div_out(u, Ax, sigma);
             at::mv_out(w, A_t, u);
@@ -359,9 +361,9 @@ namespace {
         };
     }
 
-    // Numerical kernel. Checks the arguments, samples missing vectors and runs the algorithm.
-    // `maxiter` is rounded down to a multiple of INLINE_LOOP_COUNT, but at least one block of
-    // iterations is always performed.
+    // Numerical kernel. Checks the arguments, samples missing vectors and runs the
+    // algorithm. `maxiter` is rounded down to a multiple of INLINE_LOOP_COUNT,
+    // but at least one block of iterations is always performed.
     auto singular_triplet_impl(
         const Tensor &A,
         const optional<Tensor> &u0,
@@ -406,7 +408,8 @@ namespace {
         const auto N = A.sym_size(1);
         const Tensor is_zero = sigma_in == 0;
         const Tensor sigma = where(is_zero, 1.0, sigma_in);
-        // Divide the system by σ. With B = A/σ, ϕ = (𝕀ₘ-uuᵀ)g_u/σ and ψ = (𝕀ₙ-vvᵀ)g_v/σ, it becomes
+        // Divide the system by σ.
+        // With B = A/σ, ϕ = (𝕀ₘ-uuᵀ)g_u/σ and ψ = (𝕀ₙ-vvᵀ)g_v/σ, it becomes
         //   p - Bq = ϕ  and  q - Bᵀp = ψ
         // This avoids σ², which can overflow or underflow.
         const Tensor B = A / sigma;
@@ -414,9 +417,10 @@ namespace {
         const Tensor phi = where(is_zero, 0.0, (g_u - at::linalg_vecdot(u, g_u) * u) / sigma);
         const Tensor psi = where(is_zero, 0.0, (g_v - at::linalg_vecdot(v, g_v) * v) / sigma);
 
-        // Eliminate the larger unknown. The remaining matrix is singular, since BBᵀu = u and
-        //   BᵀBv = v. Adding uuᵀ or vvᵀ makes it regular if σ is a simple singular value, and
-        //   does not change the solution, since p ⟂ u and q ⟂ v.
+        // Eliminate the larger unknown. The remaining matrix is singular,
+        // since BBᵀu = u and BᵀBv = v.
+        // Adding uuᵀ or vvᵀ makes it regular if σ is a simple singular value,
+        // and does not change the solution, since p ⟂ u and q ⟂ v.
         Tensor p;
         Tensor q;
         if (M < N) {
@@ -437,8 +441,8 @@ namespace {
     }
 
     // Call the numerical kernel through the dispatcher, which keeps its data-dependent
-    // stopping criterion opaque to tracing. The guard skips the Autograd kernel, which is
-    // the caller of this function and would otherwise recurse infinitely.
+    // stopping criterion opaque to tracing. The guard skips the Autograd kernel,
+    // which is the caller of this function and would otherwise recurse infinitely.
     auto redispatch_singular_triplet(
         const Tensor &A,
         const optional<Tensor> &u0,
@@ -533,30 +537,35 @@ namespace {
 
 /** @brief Compute the dominant singular triplet (σ, u, v) of a matrix iteratively.
  *
- * Iterates until ‖Av - σu‖ and ‖Aᵀu - σv‖ are both smaller than atol + rtol⋅σ. A is divided
- * by its largest absolute entry beforehand.
+ * Iterates until ‖Av - σu‖ and ‖Aᵀu - σv‖ are both smaller than atol + rtol⋅σ. A is
+ * divided by its largest absolute entry beforehand.
  *
  * @param A The input matrix of shape (M, N).
  * @param u0 The initial left vector of shape (M,). The power iteration only uses it
  *     if A = 0, since the first step overwrites it. Sampled randomly by default.
- * @param v0 The initial right vector of shape (N,). Must not be orthogonal to the dominant
- *     right singular vector, otherwise the iteration may silently converge to another
- *     singular triplet. Sampled randomly by default.
- * @param maxiter The maximum number of iterations. Rounded down to a multiple of 8, but at
- *     least 8, since convergence is only checked every 8 iterations.
+ * @param v0 The initial right vector of shape (N,).
+ *      Must not be orthogonal to the dominant right singular vector,
+ *      otherwise the iteration may silently converge to another singular triplet.
+ *      Sampled randomly by default.
+ * @param maxiter The maximum number of iterations.
+ *      Rounded down to a multiple of 8, but at least 8,
+ *      since convergence is only checked every 8 iterations.
  * @param atol The absolute tolerance, relative to the largest absolute entry of A.
  * @param rtol The relative tolerance.
- * @param algorithm Either "power" for the power iteration, which alternates u ← Av/‖Av‖ and
- *     v ← Aᵀu/‖Aᵀu‖, or "one_sided" for a locally optimal ascent, which needs far fewer
- *     iterations if the two largest singular values are close.
- * @return The singular value σ and the unit vectors u and v. The vectors are only unique up
- *     to a common sign. If A = 0, these are zero and the normalized initial vectors.
+ * @param algorithm Either "power" for the power iteration,
+ *      which alternates u ← Av/‖Av‖ and v ← Aᵀu/‖Aᵀu‖,
+ *      or "one_sided" for a locally optimal ascent, which needs far fewer
+ *      iterations if the two largest singular values are close.
+ * @return The singular value σ and the unit vectors u and v.
+ *      The vectors are only unique up to a common sign.
+ *      If A = 0, these are zero and the normalized initial vectors.
  *
- * @note Warns if the iteration does not converge, and throws if σ is not finite and positive.
- * @note The power iteration converges slowly if the two largest singular values are close. If they
- *     are equal, then u and v are neither unique nor differentiable.
- * @note Saves A for the backward pass, so A must not be modified in-place before it. If only
- *     σ is used, the backward pass reduces to ξ ↦ ξ⋅uvᵀ and skips the linear solve.
+ * @note Warns if the iteration does not converge,
+ *      and throws if σ is not finite and positive.
+ * @note The power iteration converges slowly if the two largest singular values are
+ *      close. If they are equal, then u and v are neither unique nor differentiable.
+ * @note Saves A for the backward pass, so A must not be modified in-place before it.
+ *      If only σ is used, the backward pass reduces to ξ ↦ ξ⋅uvᵀ and skips the linear solve.
  *
  * This function is the Autograd kernel. The iteration happens in singular_triplet_impl.
  */
@@ -570,7 +579,7 @@ auto singular_triplet(
     const std::string_view algorithm // trailing comma
 ) -> std::tuple<Tensor, Tensor, Tensor> {
     check_singular_triplet_args(A, u0, v0, maxiter, atol, rtol, algorithm);
-    // Sample outside the opaque kernel, so that tracing records the random number generation.
+    // Sample outside the opaque kernel, so that tracing records the rng.
     const Tensor u = u0.has_value() ? u0->detach() : randn({A.size(0)}, A.options());
     const Tensor v = v0.has_value() ? v0->detach() : randn({A.size(1)}, A.options());
     auto output = SingularTriplet::apply(A, u, v, maxiter, atol, rtol, algorithm);

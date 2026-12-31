@@ -43,7 +43,8 @@ namespace {
             []() -> double { return static_cast<double>(std::numeric_limits<scalar_t>::min()); });
     }
 
-    // Standalone LibTorch lacks the Python Meta registrations for some of the used operators.
+    // Standalone LibTorch lacks the Python Meta registrations
+    // for some of the used operators.
     auto matrix_log_meta(const Tensor &x) -> Tensor {
         check_matrix_log_args(x);
         return torch::empty_like(x, x.options().dtype(c10::toComplexType(x.scalar_type())));
@@ -73,9 +74,10 @@ auto matrix_log(const Tensor &x) -> Tensor {
  *
  * The sign is arbitrary. If the largest eigenvalue is repeated, some unit vector of its
  * eigenspace is returned. There are no data-dependent branches, so this does not
- * synchronize with the GPU. The derivation is given in the docstring of the Python fallback.
+ * synchronize with the GPU. The derivation is given in the docstring of the Python
+ * fallback.
  *
- * @param A The input tensor of shape (..., 3, 3). Must be symmetric, which is not checked.
+ * @param A The input tensor of shape (..., 3, 3). Must be symmetric (unchecked).
  * @return Tensor of shape (..., 3).
  *
  * @note The derivative only exists if the largest eigenvalue is simple. For A = c𝕀, the
