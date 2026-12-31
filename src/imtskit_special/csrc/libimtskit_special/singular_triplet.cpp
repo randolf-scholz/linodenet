@@ -39,12 +39,20 @@ namespace {
         const auto M = A.sym_size(0);
         const auto N = A.sym_size(1);
         if (u0.has_value()) {
-            TORCH_CHECK_TYPE(u0->dim() == 1 && u0->sym_size(0) == M, "u0 must have shape (M,).");
-            TORCH_CHECK_TYPE(u0.value().dtype() == A.dtype(), "u0 must have the same dtype as A.");
+            TORCH_CHECK_TYPE(
+                u0->dim() == 1 && u0->sym_size(0) == M,
+                "u0 must have shape (M,).");
+            TORCH_CHECK_TYPE(
+                u0.value().dtype() == A.dtype(),
+                "u0 must have the same dtype as A.");
         }
         if (v0.has_value()) {
-            TORCH_CHECK_TYPE(v0->dim() == 1 && v0->sym_size(0) == N, "v0 must have shape (N,).");
-            TORCH_CHECK_TYPE(v0.value().dtype() == A.dtype(), "v0 must have the same dtype as A.");
+            TORCH_CHECK_TYPE(
+                v0->dim() == 1 && v0->sym_size(0) == N,
+                "v0 must have shape (N,).");
+            TORCH_CHECK_TYPE(
+                v0.value().dtype() == A.dtype(),
+                "v0 must have the same dtype as A.");
         }
         TORCH_CHECK_VALUE(
             maxiter > 0,
@@ -81,7 +89,8 @@ namespace {
 
         // Warn if the iteration did not converge, and raise an error if σ is invalid.
         void diagnose() const {
-            const auto shape = std::format("[{}, {}]", u.size(0), v.size(0)); // shape of A
+            const auto shape =
+                std::format("[{}, {}]", u.size(0), v.size(0)); // shape of A
             if (!converged) {
                 TORCH_WARN(
                     std::format(
@@ -414,8 +423,16 @@ namespace {
         // This avoids σ², which can overflow or underflow.
         const Tensor B = A / sigma;
         const Tensor B_t = B.mT();
-        const Tensor phi = where(is_zero, 0.0, (g_u - at::linalg_vecdot(u, g_u) * u) / sigma);
-        const Tensor psi = where(is_zero, 0.0, (g_v - at::linalg_vecdot(v, g_v) * v) / sigma);
+        const Tensor phi = where(
+            is_zero,
+            0.0,
+            (g_u - at::linalg_vecdot(u, g_u) * u) / sigma // trailing comma
+        );
+        const Tensor psi = where(
+            is_zero,
+            0.0,
+            (g_v - at::linalg_vecdot(v, g_v) * v) / sigma  // trailing comma
+        );
 
         // Eliminate the larger unknown. The remaining matrix is singular,
         // since BBᵀu = u and BᵀBv = v.
@@ -565,7 +582,7 @@ namespace {
  * @note The power iteration converges slowly if the two largest singular values are
  *      close. If they are equal, then u and v are neither unique nor differentiable.
  * @note Saves A for the backward pass, so A must not be modified in-place before it.
- *      If only σ is used, the backward pass reduces to ξ ↦ ξ⋅uvᵀ and skips the linear solve.
+ *      If only σ is used, the backward reduces to ξ ↦ ξ⋅uvᵀ and skips the linear solve.
  *
  * This function is the Autograd kernel. The iteration happens in singular_triplet_impl.
  */
