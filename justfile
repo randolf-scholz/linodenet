@@ -19,6 +19,7 @@ tombi := "uvx tombi@1.12.0"
 tach := "uvx tach@0.35.3"
 mypy := "uvx mypy@2.5.0"
 pyclean := "uvx pyclean"
+clang-format := "uvx clang-format@23.1.8"
 tuna := "uvx tuna"
 
 export TOX_PARALLEL := env("TOX_PARALLEL", "auto")
@@ -128,6 +129,12 @@ pyrefly *args:
 format:
     {{ ruff }} check --select I --fix
     {{ ruff }} format
+
+[doc("Format the C++ extension. Pass --dry-run -Werror to only check the formatting.")]
+[group("quality")]
+clang-format *args:
+    find {{ quote(SOURCE_DIR / "imtskit_special" / "csrc") }} -type f \( -name '*.cpp' -o -name '*.h' \) \
+        -exec {{ clang-format }} -i "$@" {} +
 
 [doc("Run tombi format (toml format).")]
 [group("quality")]

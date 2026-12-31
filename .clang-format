@@ -1,0 +1,32 @@
+---
+Language: Cpp
+BasedOnStyle: LLVM
+Standard: c++20
+
+ColumnLimit: 100
+IndentWidth: 4
+ContinuationIndentWidth: 4
+AccessModifierOffset: -4
+NamespaceIndentation: Inner
+
+# Put the closing parenthesis on its own line, and either all arguments on one line or one per line.
+AlignAfterOpenBracket: BlockIndent
+AlignOperands: DontAlign
+BinPackArguments: false
+BinPackParameters: OnePerLine
+AllowAllArgumentsOnNextLine: false
+AllowAllParametersOfDeclarationOnNextLine: false
+BreakBeforeBinaryOperators: NonAssignment
+AllowShortFunctionsOnASingleLine: Empty
+# Keep operator schemas in one piece, even if they exceed the column limit.
+BreakStringLiterals: false
+BreakBeforeCloseBracketFunction: false
+
+# Break after `=` instead of aligning chained method calls far to the right.
+PenaltyIndentedWhitespace: 20
+# Break inside the parameter list instead of after the leading `auto`.
+PenaltyBreakBeforeFirstCallParameter: 0
+PenaltyReturnTypeOnItsOwnLine: 1000
+
+SortIncludes: Never
+SortUsingDeclarations: Never
