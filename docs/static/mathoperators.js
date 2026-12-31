@@ -7,11 +7,12 @@
 // Entries in `tex.macros` take precedence over the definitions in this file.
 (() => {
     const {Configuration} = MathJax._.input.tex.Configuration;
-    const {CommandMap} = MathJax._.input.tex.TokenMap;
+    const {CommandMap, DelimiterMap} = MathJax._.input.tex.TokenMap;
     const {Macro} = MathJax._.input.tex.base.BaseMethods.default;
+    const ParseMethods = MathJax._.input.tex.ParseMethods.default;
 
     /**
-     * Parse ``\\dv^n[f]{x}`` and ``\\pdv^n[f]{x}``, where ``^n`` and ``[f]`` are optional.
+     * Parse ``\\dv^n[f]{x}``, ``\\pdv^n[f]{x}``, and ``\\fdv^n[f]{x}``, where ``^n`` and ``[f]`` are optional.
      *
      * MathJax lacks ``\\NewDocumentCommand``, so this ports the ``e{^} o m`` signature by hand.
      *
@@ -51,11 +52,15 @@
         Re: [Macro, "\\operatorname{Re}"],  // real part
         abs: [Macro, "\\left\\lvert #1\\right\\rvert", 1],  // |x|
         ceil: [Macro, "\\left\\lceil #1 \\right\\rceil", 1],  // ⌈x⌉
+        eval: [Macro, "\\left.#1\\right\\rvert", 1],  // evaluate at, e.g. \\eval{f}_{x=0}
         floor: [Macro, "\\left\\lfloor #1 \\right\\rfloor", 1], // ⌊x⌋
+        gen: [Macro, "\\left\\langle #1 \\right\\rangle", 1],  // ⟨x⟩ inner product, generated group, …
+        iverson: [Macro, "\\left⟦ #1 \\right⟧", 1],  // ⟦x⟧ Iverson bracket
         norm: [Macro, "\\left\\lVert #1\\right\\rVert", 1], // ‖x‖
+        op: [Macro, "\\operatorname{#1}", 1],  // ad-hoc operator name
         qq: [Macro, "\\quad\\text{#1}\\quad", 1],  // text with surrounding space
         set: [Macro, "\\left\\{ #1 \\right\\}", 1],  // {x}
-        seq: ["\\left( #1 \\right)", 1],  // (x)
+        seq: [Macro, "\\left( #1 \\right)", 1],  // (x)
         tuple: [Macro, "\\left( #1 \\right)", 1],  // (x)
 
         // --- constants ---
@@ -105,6 +110,15 @@
         smat: [Macro, "\\begin{smallmatrix*}[#1] #2 \\end{smallmatrix*}", 2, "c"],  // A (blank)
         vsmat: [Macro, "\\begin{vsmallmatrix*}[#1] #2 \\end{vsmallmatrix*}", 2, "c"],  // |A| (vertical)
 
+        // --- functions and sets ---
+        aff: [Macro, "\\operatorname{aff}"],  // affine hull
+        codom: [Macro, "\\operatorname{codom}"],  // codomain
+        cone: [Macro, "\\operatorname{cone}"],  // conical hull
+        conv: [Macro, "\\operatorname{conv}"],  // convex hull
+        dom: [Macro, "\\operatorname{dom}"],  // domain
+        supp: [Macro, "\\operatorname{supp}"],  // support
+        vol: [Macro, "\\operatorname{vol}"],  // volume
+
         // --- spaces ---
         Fun: [Macro, "\\operatorname{Fun}"],  // space of functions
         GL: [Macro, "\\operatorname{GL}"],  // general linear group
@@ -126,6 +140,7 @@
         dd: [Macro, "\\mathop{}\\!\\mathrm{d}"],  // differential
         divg: [Macro, "\\operatorname{div}"],  // divergence
         dv: [parseDerivative, "\\dd"],  // derivative
+        fdv: [parseDerivative, "\\delta"],  // functional derivative
         grad: [Macro, "\\operatorname{grad}"],  // gradient
         hvp: [Macro, "\\operatorname{hvp}"],  // Hessian-vector product
         jvp: [Macro, "\\operatorname{jvp}"],  // Jacobian-vector product
@@ -173,17 +188,29 @@
         Cov: [Macro, "\\operatorname{Cov}"],  // covariance
         E: [Macro, "\\operatorname{\\mathbf{E}}"],  // expected value
         KL: [Macro, "\\operatorname{KL}"],  // kullback-leibler divergence
+        Law: [Macro, "\\operatorname{Law}"],  // distribution of a random variable
         Median: [Macro, "\\operatorname{Median}"],
         Var: [Macro, "\\operatorname{\\mathbf{Var}}"],  // variance
+        corr: [Macro, "\\operatorname{corr}"],  // correlation
+        given: [Macro, "\\mid"],  // conditional probability
+        iidsim: [Macro, "\\mathrel{\\overset{\\mathclap{\\scriptscriptstyle\\mathsf{iid}}}{\\sim}}"],  // independent and identically distributed
+        indep: [Macro, "\\mathrel{\\perp\\!\\!\\!\\perp}"],  // independence
+        std: [Macro, "\\operatorname{std}"],  // standard deviation
 
         // --- machine learning ---
+        CRPS: [Macro, "\\operatorname*{CRPS}"],  // continuous ranked probability score
+        NLL: [Macro, "\\operatorname*{NLL}"],  // negative log-likelihood
+        clip: [Macro, "\\operatorname{clip}"],  // clipping operator
+        logit: [Macro, "\\operatorname{logit}"],  // log-odds
         logsumexp: [Macro, "\\operatorname{logsumexp}"],  // logarithm of the sum of exponentials
         mae: [Macro, "\\operatorname{\\mathbf{MAE}}"],  // mean absolute error
         mse: [Macro, "\\operatorname{\\mathbf{MSE}}"],  // mean squared error
         nd: [Macro, "\\operatorname{\\mathbf{ND}}"],  // normalized deviation
         nrmse: [Macro, "\\operatorname{\\mathbf{NRMSE}}"],  // normalized root mean squared error
+        prox: [Macro, "\\operatorname{prox}"],  // proximal operator
         relu: [Macro, "\\operatorname{ReLU}"],  // rectified linear unit
         rmse: [Macro, "\\operatorname{\\mathbf{RMSE}}"],  // root mean squared error
+        sigmoid: [Macro, "\\operatorname{sigmoid}"],  // logistic function
         softmax: [Macro, "\\operatorname{softmax}"],  // normalized exponential
         softplus: [Macro, "\\operatorname{softplus}"],  // smooth approximation of ReLU
 
@@ -192,7 +219,12 @@
         where: [Macro, "\\operatorname{where}"],
     });
 
+    // Let \\left and \\right accept these characters, which MathJax does not support by default.
+    new DelimiterMap("mathoperators-delimiters", ParseMethods.delimiter, {"⟦": "⟦", "⟧": "⟧"});
+
     // Mark the extension as compatible; otherwise the loader warns about a missing version.
     MathJax.loader.checkVersion("[mathoperators]/mathoperators.js", MathJax.version, "tex-extension");
-    Configuration.create("mathoperators", {handler: {macro: ["mathoperators"]}});
+    Configuration.create("mathoperators", {
+        handler: {macro: ["mathoperators"], delimiter: ["mathoperators-delimiters"]},
+    });
 })();

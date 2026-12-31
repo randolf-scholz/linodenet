@@ -204,13 +204,7 @@ window.MathJax = {
             "∜": "\\sqrt[4]",  // U+221C Fourth Root
             "⁄": "\\over",  // U+2044 Fraction Slash
         },
-        macros: {  // see also mathoperators.js
-            // operators
-            NdtriExp: "\\operatorname{ndtri\\_exp}",
-            // macros
-            op: ["\\operatorname{#1}", 1],
-        },
-
+        // NOTE: TeX macros are defined in mathoperators.js
     },
     options: {  // added for https://zensical.org/docs/authoring/math/
         ignoreHtmlClass: ".*|",
