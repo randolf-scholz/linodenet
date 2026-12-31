@@ -40,14 +40,18 @@ namespace {
             at::kBFloat16,
             dtype,
             "smallest_normal",
-            []() -> double { return static_cast<double>(std::numeric_limits<scalar_t>::min()); });
+            []() -> double {
+                return static_cast<double>(std::numeric_limits<scalar_t>::min());
+            });
     }
 
     // Standalone LibTorch lacks the Python Meta registrations
     // for some of the used operators.
     auto matrix_log_meta(const Tensor &x) -> Tensor {
         check_matrix_log_args(x);
-        return torch::empty_like(x, x.options().dtype(c10::toComplexType(x.scalar_type())));
+        return torch::empty_like(
+            x,
+            x.options().dtype(c10::toComplexType(x.scalar_type())));
     }
 
     auto principal_eigenvector3_meta(const Tensor &A) -> Tensor {
@@ -104,14 +108,15 @@ auto principal_eigenvector3(const Tensor &A) -> Tensor {
     const Tensor det = at::linalg_vecdot(rows[0], at::linalg_cross(rows[1], rows[2]));
     const Tensor flip = det < 0;
     const Tensor S = where(flip.unsqueeze(-1).unsqueeze(-1), -B, B);
-    const Tensor λ = 2 * cos(acos((0.5 * det).abs().clamp_max(1.0)) / 3.0); // in [√3, 2]
+    const Tensor λ =
+        2 * cos(acos((0.5 * det).abs().clamp_max(1.0)) / 3.0); // in [√3, 2]
 
     // Cross products of the rows of M = S - λ𝕀 give adj(M) = g⋅wwᵀ with g ∈ [6, 9].
     // Its largest row has norm ≥ g/√3, so the normalization is always safe.
     const Tensor M = S - λ.unsqueeze(-1).unsqueeze(-1) * I;
     const Tensor C = at::linalg_cross(M.roll(-1, -2), M.roll(-2, -2));
     const Tensor row = C.diagonal(0, -2, -1).argmax(-1, /*keepdim=*/true);
-    Tensor w = at::linalg_vecdot(C, I.index({row})); // C⋅eₖ, which is row k, since C is symmetric.
+    Tensor w = at::linalg_vecdot(C, I.index({row})); // C⋅eₖ, note C symmetric
     w = w / at::linalg_vector_norm(w, 2, -1, /*keepdim=*/true);
 
     // Orthonormal basis (u, v) of the complement of w.

@@ -22,32 +22,32 @@ namespace {
     constexpr double LOG_HALF = -std::numbers::ln2;
     constexpr double LOG_2PI = 1.8378770664093453;
 
-    void check_bimodal_args(const Tensor &x, const Tensor &mu, const Tensor &sigma) {
-        TORCH_CHECK_TYPE(x.is_floating_point(), "x must be a floating point tensor.");
-        TORCH_CHECK_TYPE(mu.is_floating_point(), "mu must be a floating point tensor.");
-        TORCH_CHECK_TYPE(sigma.is_floating_point(), "sigma must be a floating point tensor.");
-        TORCH_CHECK_TYPE(x.dtype() == mu.dtype(), "x and mu must have the same dtype.");
-        TORCH_CHECK_TYPE(x.dtype() == sigma.dtype(), "x and sigma must have the same dtype.");
+    void check_bimodal_args(const Tensor &x, const Tensor &μ, const Tensor &σ) {
+        TORCH_CHECK_TYPE(x.is_floating_point(), "x must be a float tensor.");
+        TORCH_CHECK_TYPE(μ.is_floating_point(), "μ must be a float tensor.");
+        TORCH_CHECK_TYPE(σ.is_floating_point(), "σ must be a float tensor.");
+        TORCH_CHECK_TYPE(x.dtype() == μ.dtype(), "x and μ must have the same dtype.");
+        TORCH_CHECK_TYPE(x.dtype() == σ.dtype(), "x and σ must have the same dtype.");
     }
 
     void check_mixture_args(
         const Tensor &x,
-        const Tensor &weights,
-        const Tensor &mus,
-        const Tensor &sigmas // trailing comma
+        const Tensor &ω,
+        const Tensor &μ,
+        const Tensor &σ // trailing comma
     ) {
-        TORCH_CHECK_TYPE(x.is_floating_point(), "x must be a floating point tensor.");
-        TORCH_CHECK_TYPE(weights.is_floating_point(), "weights must be a floating point tensor.");
-        TORCH_CHECK_TYPE(mus.is_floating_point(), "mus must be a floating point tensor.");
-        TORCH_CHECK_TYPE(sigmas.is_floating_point(), "sigmas must be a floating point tensor.");
-        TORCH_CHECK_TYPE(weights.dtype() == x.dtype(), "weights must have the same dtype as x.");
-        TORCH_CHECK_TYPE(mus.dtype() == x.dtype(), "mus must have the same dtype as x.");
-        TORCH_CHECK_TYPE(sigmas.dtype() == x.dtype(), "sigmas must have the same dtype as x.");
-        TORCH_CHECK_TYPE(weights.dim() == 1, "weights must be 1D.");
-        TORCH_CHECK_TYPE(mus.dim() == 1, "mus must be 1D.");
-        TORCH_CHECK_TYPE(sigmas.dim() == 1, "sigmas must be 1D.");
+        TORCH_CHECK_TYPE(x.is_floating_point(), "x must be a float tensor.");
+        TORCH_CHECK_TYPE(ω.is_floating_point(), "ω must be a float tensor.");
+        TORCH_CHECK_TYPE(μ.is_floating_point(), "μ must be a float tensor.");
+        TORCH_CHECK_TYPE(σ.is_floating_point(), "σ must be a float tensor.");
+        TORCH_CHECK_TYPE(ω.dtype() == x.dtype(), "ω and x must have the same dtype.");
+        TORCH_CHECK_TYPE(μ.dtype() == x.dtype(), "μ and x must have the same dtype.");
+        TORCH_CHECK_TYPE(σ.dtype() == x.dtype(), "σ and x must have the same dtype.");
+        TORCH_CHECK_TYPE(ω.dim() == 1, "weights must be 1D.");
+        TORCH_CHECK_TYPE(μ.dim() == 1, "mus must be 1D.");
+        TORCH_CHECK_TYPE(σ.dim() == 1, "sigmas must be 1D.");
         TORCH_CHECK_TYPE(
-            weights.size(0) == mus.size(0) && weights.size(0) == sigmas.size(0),
+            ω.size(0) == μ.size(0) && ω.size(0) == σ.size(0),
             "weights, mus, and sigmas must have the same number of components." // trailing comma
         );
     }
@@ -60,8 +60,10 @@ namespace {
         const Tensor mu_abs = mu.abs();
         const Tensor z_plus = (x + mu_abs) / sigma;
         const Tensor z_minus = (x - mu_abs) / sigma;
-        const Tensor log_p = LOG_HALF + at::logaddexp(log_ndtr(z_plus), log_ndtr(z_minus));
-        const Tensor log_q = LOG_HALF + at::logaddexp(log_ndtr(-z_plus), log_ndtr(-z_minus));
+        const Tensor log_p =
+            LOG_HALF + at::logaddexp(log_ndtr(z_plus), log_ndtr(z_minus));
+        const Tensor log_q =
+            LOG_HALF + at::logaddexp(log_ndtr(-z_plus), log_ndtr(-z_minus));
         // Switch between lower-tail and upper-tail evaluations to avoid cancellation
         // near 0 and 1.
         const Tensor y = where(
@@ -91,7 +93,8 @@ namespace {
         const Tensor y2 = y.square();
         // Evaluate the two mode contributions in log space to avoid tail underflow.
         const Tensor log_phi_plus = LOG_HALF + 0.5 * (y2 - z_plus.square()) - log_sigma;
-        const Tensor log_phi_minus = LOG_HALF + 0.5 * (y2 - z_minus.square()) - log_sigma;
+        const Tensor log_phi_minus =
+            LOG_HALF + 0.5 * (y2 - z_minus.square()) - log_sigma;
         const Tensor hi = maximum(log_phi_plus, log_phi_minus);
         const Tensor lo = minimum(log_phi_plus, log_phi_minus);
 
@@ -100,8 +103,10 @@ namespace {
         const Tensor upper_bound = sigma.reciprocal();
 
         const Tensor d_x =
-            exp(logaddexp(log_phi_plus, log_phi_minus)).clamp_(lower_bound, upper_bound);
-        const Tensor d_mu_abs = sign(log_phi_plus - log_phi_minus) * exp(hi + log1p(-exp(lo - hi)));
+            exp(logaddexp(log_phi_plus, log_phi_minus))
+                .clamp_(lower_bound, upper_bound);
+        const Tensor d_mu_abs =
+            sign(log_phi_plus - log_phi_minus) * exp(hi + log1p(-exp(lo - hi)));
         const Tensor d_mu = mu_sign * d_mu_abs.clamp_(-upper_bound, upper_bound);
         const Tensor d_sigma = -(x * d_x + mu_abs * d_mu_abs) / sigma;
 
@@ -121,7 +126,8 @@ namespace {
         const Tensor mu_sign = mu.sign();
         const Tensor y2 = y.square();
         const Tensor log_phi_plus = 0.5 * (y2 - z_plus.square()) - log_sigma + LOG_HALF;
-        const Tensor log_phi_minus = 0.5 * (y2 - z_minus.square()) - log_sigma + LOG_HALF;
+        const Tensor log_phi_minus =
+            0.5 * (y2 - z_minus.square()) - log_sigma + LOG_HALF;
         const Tensor log_norm = at::logaddexp(log_phi_plus, log_phi_minus);
 
         Tensor d_x = log_norm.exp();
@@ -222,7 +228,8 @@ namespace {
         const Tensor log_phi_max = std::get<0>(log_phi.max(-1, true));
         const Tensor scaled_phi = exp(log_phi - log_phi_max);
         const Tensor centered_scaled_phi = scaled_phi - scaled_phi.mean(-1, true);
-        const Tensor d_weights = sign * exp(log_phi_max - log_pdf_u) * centered_scaled_phi;
+        const Tensor d_weights =
+            sign * exp(log_phi_max - log_pdf_u) * centered_scaled_phi;
 
         return {d_x, d_weights, d_mus, d_sigmas};
     }
@@ -252,7 +259,8 @@ namespace {
         const Tensor log_phi_max = std::get<0>(log_phi.max(-1, true));
         const Tensor scaled_phi = (log_phi - log_phi_max).exp();
         const Tensor centered_scaled_phi = scaled_phi - scaled_phi.mean(-1, true);
-        const Tensor d_weights = sign * (log_phi_max - log_pdf_u).exp() * centered_scaled_phi;
+        const Tensor d_weights =
+            sign * (log_phi_max - log_pdf_u).exp() * centered_scaled_phi;
 
         // Eₖ / σₖ reappears in multiple mixed second derivatives, so keep that
         // common factor grouped before forming the final Jacobian entries.
@@ -262,14 +270,15 @@ namespace {
             y.unsqueeze(-1) * d_x.unsqueeze(-1) * d_weights // <br>
             + e_over_sigma                                  // <br>
             - e_over_sigma.mean(-1, true);
-        const Tensor d2_mus = y.unsqueeze(-1) * d_x.unsqueeze(-1) * d_mus - d_sigmas / sigmas;
+        const Tensor d2_mus =
+            y.unsqueeze(-1) * d_x.unsqueeze(-1) * d_mus - d_sigmas / sigmas;
         const Tensor d2_sigmas = y.unsqueeze(-1) * d_x.unsqueeze(-1) * d_sigmas
             + (z.square() - 1) * scaled_ratio / sigmas;
 
         return {d_x, d_weights, d_mus, d_sigmas, d2_x, d2_weights, d2_mus, d2_sigmas};
     }
 
-    auto bimodal_to_gaussian_value_and_grad_impl(
+    auto bimodal_to_gaussian_with_grad_impl(
         const Tensor &x,
         const Tensor &mu,
         const Tensor &sigma // trailing comma
@@ -280,7 +289,8 @@ namespace {
         const Tensor upper_bound = sigma.reciprocal();
         const Tensor y2 = fx.square();
         const Tensor log_phi_plus = 0.5 * (y2 - z_plus.square()) - log_sigma + LOG_HALF;
-        const Tensor log_phi_minus = 0.5 * (y2 - z_minus.square()) - log_sigma + LOG_HALF;
+        const Tensor log_phi_minus =
+            0.5 * (y2 - z_minus.square()) - log_sigma + LOG_HALF;
         const Tensor d_fx =                             // <br>
             exp(logaddexp(log_phi_plus, log_phi_minus)) // <br>
                 .clamp_(lower_bound, upper_bound);
@@ -288,7 +298,7 @@ namespace {
         return {fx, d_fx};
     }
 
-    auto gaussian_to_bimodal_value_and_grad_impl(
+    auto gaussian_to_bimodal_with_grad_impl(
         const Tensor &y,
         const Tensor &mu,
         const Tensor &sigma,
@@ -299,7 +309,7 @@ namespace {
         Tensor upper = sigma * y + m;
         Tensor x = gaussian_to_bimodal_guess(y, mu, sigma);
         x = x.clamp_(lower, upper);
-        auto [fx, d_fx] = bimodal_to_gaussian_value_and_grad_impl(x, mu, sigma);
+        auto [fx, d_fx] = bimodal_to_gaussian_with_grad_impl(x, mu, sigma);
         Tensor residual = fx - y;
 
         for (int64_t i = 0; i < maxiter; ++i) {
@@ -314,14 +324,14 @@ namespace {
                 x_newton,
                 x_bisect // trailing comma
             ).clamp_(lower, upper);
-            std::tie(fx, d_fx) = bimodal_to_gaussian_value_and_grad_impl(x, mu, sigma);
+            std::tie(fx, d_fx) = bimodal_to_gaussian_with_grad_impl(x, mu, sigma);
             residual = fx - y;
         }
 
         return {x, d_fx.reciprocal()};
     }
 
-    auto mixture_to_gaussian_value_and_grad_impl(
+    auto mixture_to_gaussian_with_grad_impl(
         const Tensor &x,
         const Tensor &weights,
         const Tensor &mus,
@@ -334,7 +344,7 @@ namespace {
         return {fx, d_fx};
     }
 
-    auto gaussian_to_mixture_value_and_grad_impl(
+    auto gaussian_to_mixture_with_grad_impl(
         const Tensor &y,
         const Tensor &weights,
         const Tensor &mus,
@@ -350,7 +360,7 @@ namespace {
         Tensor upper = std::get<0>(lines.max(-1));
         Tensor x = at::linalg_vecdot(weights, lines, -1);
         x = x.clamp_(lower, upper);
-        auto [fx, d_fx] = mixture_to_gaussian_value_and_grad_impl(x, weights, mus, sigmas);
+        auto [fx, d_fx] = mixture_to_gaussian_with_grad_impl(x, weights, mus, sigmas);
         Tensor residual = fx - y;
 
         for (int64_t i = 0; i < maxiter; ++i) {
@@ -365,7 +375,8 @@ namespace {
                 x_newton,
                 x_bisect // trailing comma
             ).clamp_(lower, upper);
-            std::tie(fx, d_fx) = mixture_to_gaussian_value_and_grad_impl(x, weights, mus, sigmas);
+            std::tie(fx, d_fx) =
+                mixture_to_gaussian_with_grad_impl(x, weights, mus, sigmas);
             residual = fx - y;
         }
 
@@ -386,7 +397,7 @@ namespace {
         const Tensor &sigma,
         const int64_t maxiter // trailing comma
     ) -> Tensor {
-        return std::get<0>(gaussian_to_bimodal_value_and_grad_impl(y, mu, sigma, maxiter));
+        return std::get<0>(gaussian_to_bimodal_with_grad_impl(y, mu, sigma, maxiter));
     }
 
     auto mixture_to_gaussian_impl(
@@ -406,7 +417,7 @@ namespace {
         const int64_t maxiter // trailing comma
     ) -> Tensor {
         return std::get<0>(
-            gaussian_to_mixture_value_and_grad_impl(y, weights, mus, sigmas, maxiter));
+            gaussian_to_mixture_with_grad_impl(y, weights, mus, sigmas, maxiter));
     }
 
     struct BimodalToGaussian : Function<BimodalToGaussian> {
@@ -434,7 +445,8 @@ namespace {
             const Tensor &y = saved[3];
 
             const Tensor &g = grad_output[0];
-            const auto [d_x, d_mu, d_sigma] = bimodal_to_gaussian_derivatives(x, mu, sigma, y);
+            const auto [d_x, d_mu, d_sigma] =
+                bimodal_to_gaussian_derivatives(x, mu, sigma, y);
 
             return {
                 g * d_x,
@@ -453,7 +465,7 @@ namespace {
             const Tensor &mu,
             const Tensor &sigma // trailing comma
         ) -> variable_list {
-            const auto [y, d_x] = bimodal_to_gaussian_value_and_grad_impl(x, mu, sigma);
+            const auto [y, d_x] = bimodal_to_gaussian_with_grad_impl(x, mu, sigma);
             ctx->save_for_backward({x, mu, sigma, y});
             return {y, d_x};
         }
@@ -514,7 +526,8 @@ namespace {
             const Tensor &y = saved[3];
             const Tensor &g = grad_output[0];
 
-            const auto [d_x, d_mu, d_sigma] = bimodal_to_gaussian_derivatives(x, mu, sigma, y);
+            const auto [d_x, d_mu, d_sigma] =
+                bimodal_to_gaussian_derivatives(x, mu, sigma, y);
 
             const Tensor upper_bound = sigma * exp(0.5 * (mu / sigma).square());
 
@@ -541,7 +554,8 @@ namespace {
             const Tensor &sigma,
             const int64_t maxiter // trailing comma
         ) -> variable_list {
-            const auto [x, d_fx] = gaussian_to_bimodal_value_and_grad_impl(y, mu, sigma, maxiter);
+            const auto [x, d_fx] =
+                gaussian_to_bimodal_with_grad_impl(y, mu, sigma, maxiter);
             ctx->save_for_backward({x, mu, sigma, y});
             return {x, d_fx};
         }
@@ -641,7 +655,8 @@ namespace {
             const Tensor &mus,
             const Tensor &sigmas // trailing comma
         ) -> variable_list {
-            const auto [y, d_x] = mixture_to_gaussian_value_and_grad_impl(x, weights, mus, sigmas);
+            const auto [y, d_x] =
+                mixture_to_gaussian_with_grad_impl(x, weights, mus, sigmas);
             ctx->save_for_backward({x, weights, mus, sigmas, y});
             return {y, d_x};
         }
@@ -692,8 +707,10 @@ namespace {
     ) -> std::tuple<Tensor, Tensor> {
         static const auto op =
             c10::Dispatcher::singleton()
-                .findSchemaOrThrow("imtskit_special::gaussian_to_mixture_value_and_grad", "")
-                .typed<decltype(gaussian_to_mixture_value_and_grad_impl)>();
+                .findSchemaOrThrow(
+                    "imtskit_special::gaussian_to_mixture_value_and_grad",
+                    "")
+                .typed<decltype(gaussian_to_mixture_with_grad_impl)>();
         const at::AutoDispatchBelowAutograd guard;
         return op.call(y, weights, mus, sigmas, maxiter);
     }
@@ -709,8 +726,12 @@ namespace {
             const Tensor &sigmas,
             const int64_t maxiter // trailing comma
         ) -> Tensor {
-            const auto [x, _] =
-                redispatch_gaussian_to_mixture_value_and_grad(y, weights, mus, sigmas, maxiter);
+            const auto [x, _] = redispatch_gaussian_to_mixture_value_and_grad(
+                y,
+                weights,
+                mus,
+                sigmas,
+                maxiter);
             ctx->save_for_backward({x, weights, mus, sigmas, y});
             return x;
         }
@@ -757,8 +778,12 @@ namespace {
             const Tensor &sigmas,
             const int64_t maxiter // trailing comma
         ) -> variable_list {
-            const auto [x, d_fx] =
-                redispatch_gaussian_to_mixture_value_and_grad(y, weights, mus, sigmas, maxiter);
+            const auto [x, d_fx] = redispatch_gaussian_to_mixture_value_and_grad(
+                y,
+                weights,
+                mus,
+                sigmas,
+                maxiter);
             ctx->save_for_backward({x, weights, mus, sigmas});
             return {x, d_fx};
         }
@@ -798,8 +823,8 @@ namespace {
             const Tensor j_weights =
                 (d2_x.unsqueeze(-1) * d_weights - d2_weights * d_x.unsqueeze(-1))
                 * dx_inv3.unsqueeze(-1);
-            const Tensor j_mus =
-                dx_inv3.unsqueeze(-1) * (d2_x.unsqueeze(-1) * d_mus - d2_mus * d_x.unsqueeze(-1));
+            const Tensor j_mus = dx_inv3.unsqueeze(-1)
+                * (d2_x.unsqueeze(-1) * d_mus - d2_mus * d_x.unsqueeze(-1));
             const Tensor j_sigmas = dx_inv3.unsqueeze(-1)
                 * (d2_x.unsqueeze(-1) * d_sigmas - d2_sigmas * d_x.unsqueeze(-1));
             return {
@@ -824,7 +849,7 @@ namespace {
         return torch::empty_like(tensors[0]);
     }
 
-    auto bimodal_to_gaussian_value_and_grad_meta(
+    auto bimodal_to_gaussian_with_grad_meta(
         const Tensor &x,
         const Tensor &mu,
         const Tensor &sigma // trailing comma
@@ -845,7 +870,7 @@ namespace {
         return torch::empty_like(tensors[0]);
     }
 
-    auto gaussian_to_bimodal_value_and_grad_meta(
+    auto gaussian_to_bimodal_with_grad_meta(
         const Tensor &y,
         const Tensor &mu,
         const Tensor &sigma,
@@ -865,7 +890,7 @@ namespace {
         return torch::empty_like(x);
     }
 
-    auto mixture_to_gaussian_value_and_grad_meta(
+    auto mixture_to_gaussian_with_grad_meta(
         const Tensor &x,
         const Tensor &weights,
         const Tensor &mus,
@@ -887,7 +912,7 @@ namespace {
         return torch::empty_like(y);
     }
 
-    auto gaussian_to_mixture_value_and_grad_meta(
+    auto gaussian_to_mixture_with_grad_meta(
         const Tensor &y,
         const Tensor &weights,
         const Tensor &mus,
@@ -971,28 +996,48 @@ auto gaussian_to_mixture_value_and_grad(
     const Tensor &sigmas,
     const int64_t maxiter // trailing comma
 ) -> std::tuple<Tensor, Tensor> {
-    auto output = GaussianToMixtureValueAndGrad::apply(y, weights, mus, sigmas, maxiter);
+    auto output =
+        GaussianToMixtureValueAndGrad::apply(y, weights, mus, sigmas, maxiter);
     return {output[0], output[1]};
 }
 
 TORCH_LIBRARY_FRAGMENT(imtskit_special, m) {
-    m.def("bimodal_to_gaussian(Tensor _, Tensor mu, Tensor sigma) -> Tensor");
-    m.def("gaussian_to_bimodal(Tensor _, Tensor mu, Tensor sigma, int maxiter) -> Tensor");
-    m.def("mixture_to_gaussian(Tensor _, Tensor weights, Tensor mus, Tensor sigmas) -> Tensor");
     m.def(
-        "gaussian_to_mixture(Tensor _, Tensor weights, Tensor mus, Tensor sigmas, int maxiter) -> Tensor" // trailing comma
+        "bimodal_to_gaussian("
+        "Tensor _, Tensor mu, Tensor sigma"
+        ") -> Tensor");
+    m.def(
+        "gaussian_to_bimodal("
+        "Tensor _, Tensor mu, Tensor sigma, int maxiter"
+        ") -> Tensor");
+    m.def(
+        "mixture_to_gaussian("
+        "Tensor _, Tensor weights, Tensor mus, Tensor sigmas"
+        ") -> Tensor");
+    m.def(
+        "gaussian_to_mixture("
+        "Tensor _, Tensor weights, Tensor mus, Tensor sigmas, int maxiter"
+        ") -> Tensor" // trailing comma
     );
     m.def(
-        "bimodal_to_gaussian_value_and_grad(Tensor _, Tensor mu, Tensor sigma) -> (Tensor, Tensor)" // trailing comma
+        "bimodal_to_gaussian_value_and_grad("
+        "Tensor _, Tensor mu, Tensor sigma"
+        ") -> (Tensor, Tensor)" // trailing comma
     );
     m.def(
-        "gaussian_to_bimodal_value_and_grad(Tensor _, Tensor mu, Tensor sigma, int maxiter) -> (Tensor, Tensor)" // trailing comma
+        "gaussian_to_bimodal_value_and_grad("
+        "Tensor _, Tensor mu, Tensor sigma, int maxiter"
+        ") -> (Tensor, Tensor)" // trailing comma
     );
     m.def(
-        "mixture_to_gaussian_value_and_grad(Tensor _, Tensor weights, Tensor mus, Tensor sigmas) -> (Tensor, Tensor)" // trailing comma
+        "mixture_to_gaussian_value_and_grad("
+        "Tensor _, Tensor weights, Tensor mus, Tensor sigmas"
+        ") -> (Tensor, Tensor)" // trailing comma
     );
     m.def(
-        "gaussian_to_mixture_value_and_grad(Tensor _, Tensor weights, Tensor mus, Tensor sigmas, int maxiter) -> (Tensor, Tensor)" // trailing comma
+        "gaussian_to_mixture_value_and_grad("
+        "Tensor _, Tensor weights, Tensor mus, Tensor sigmas, int maxiter"
+        ") -> (Tensor, Tensor)" // trailing comma
     );
 }
 
@@ -1004,10 +1049,10 @@ TORCH_LIBRARY_IMPL(imtskit_special, CompositeExplicitAutograd, m) {
     m.impl("gaussian_to_bimodal", &gaussian_to_bimodal_impl);
     m.impl("mixture_to_gaussian", &mixture_to_gaussian_impl);
     m.impl("gaussian_to_mixture", &gaussian_to_mixture_impl);
-    m.impl("bimodal_to_gaussian_value_and_grad", &bimodal_to_gaussian_value_and_grad_impl);
-    m.impl("gaussian_to_bimodal_value_and_grad", &gaussian_to_bimodal_value_and_grad_impl);
-    m.impl("mixture_to_gaussian_value_and_grad", &mixture_to_gaussian_value_and_grad_impl);
-    m.impl("gaussian_to_mixture_value_and_grad", &gaussian_to_mixture_value_and_grad_impl);
+    m.impl("bimodal_to_gaussian_value_and_grad", &bimodal_to_gaussian_with_grad_impl);
+    m.impl("gaussian_to_bimodal_value_and_grad", &gaussian_to_bimodal_with_grad_impl);
+    m.impl("mixture_to_gaussian_value_and_grad", &mixture_to_gaussian_with_grad_impl);
+    m.impl("gaussian_to_mixture_value_and_grad", &gaussian_to_mixture_with_grad_impl);
 }
 
 // Autograd selects the Function::apply wrappers during the forward call.
@@ -1029,9 +1074,9 @@ TORCH_LIBRARY_IMPL(imtskit_special, Meta, m) {
     m.impl("gaussian_to_bimodal", &gaussian_to_bimodal_meta);
     m.impl("mixture_to_gaussian", &mixture_to_gaussian_meta);
     m.impl("gaussian_to_mixture", &gaussian_to_mixture_meta);
-    m.impl("bimodal_to_gaussian_value_and_grad", &bimodal_to_gaussian_value_and_grad_meta);
-    m.impl("gaussian_to_bimodal_value_and_grad", &gaussian_to_bimodal_value_and_grad_meta);
-    m.impl("mixture_to_gaussian_value_and_grad", &mixture_to_gaussian_value_and_grad_meta);
-    m.impl("gaussian_to_mixture_value_and_grad", &gaussian_to_mixture_value_and_grad_meta);
+    m.impl("bimodal_to_gaussian_value_and_grad", &bimodal_to_gaussian_with_grad_meta);
+    m.impl("gaussian_to_bimodal_value_and_grad", &gaussian_to_bimodal_with_grad_meta);
+    m.impl("mixture_to_gaussian_value_and_grad", &mixture_to_gaussian_with_grad_meta);
+    m.impl("gaussian_to_mixture_value_and_grad", &gaussian_to_mixture_with_grad_meta);
 }
 } // namespace imtskit_special

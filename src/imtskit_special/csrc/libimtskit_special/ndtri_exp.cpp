@@ -107,7 +107,8 @@ auto ndtri_exp(const Tensor &log_p) -> Tensor {
     const Tensor large_input = where(large_mask, log_p, dummy);
 
     const Tensor neg_infinity = at::scalar_tensor(NEG_INFINITY, log_p.options());
-    const Tensor invalid = at::full({}, std::numeric_limits<double>::quiet_NaN(), log_p.options());
+    const Tensor invalid =
+        at::full({}, std::numeric_limits<double>::quiet_NaN(), log_p.options());
     const Tensor small = ndtri_exp_small(small_input);
     const Tensor medium = ndtri(medium_input.exp());
     const Tensor large = -ndtri(-large_input.expm1());
