@@ -126,7 +126,7 @@ def log_det_exp(x: Tensor, /, *, p: float = 1.0, size_normalize: bool = True) ->
 # region matrix groups -----------------------------------------------------------------
 @signature("(..., m, n) -> (...)")
 def identity(
-    x: Tensor, /, *, p: str | int = "fro", size_normalize: bool = False
+    X: Tensor, /, *, p: str | int = "fro", size_normalize: bool = False
 ) -> Tensor:
     r"""Bias the matrix towards the identity matrix.
 
@@ -135,9 +135,8 @@ def identity(
     Here $𝕀$ is the identity matrix with the same shape as $A$; for rectangular
     inputs, its main diagonal contains ones and all other entries are zero.
     """
-    identity = torch.eye(*x.shape[-2:], dtype=x.dtype, device=x.device)
-    r = x - identity
-    return matrix_norm(r, p=p, size_normalize=size_normalize)
+    I = torch.eye(*X.shape[-2:], dtype=X.dtype, device=X.device)
+    return matrix_norm(X - I, p=p, size_normalize=size_normalize)
 
 
 @signature("(..., m, n) -> (...)")
@@ -306,9 +305,9 @@ def diagonally_dominant(
     Each $dᵢ$ is the deficit in row $i$; it is zero when
     $|Aᵢᵢ| ≥ ∑_{j≠i}|Aᵢⱼ|$.
     """
-    diagonal = torch.diagonal(x, dim1=-1, dim2=-2).abs()
-    row_sums = x.abs().sum(dim=-1) - diagonal
-    deficit = torch.relu(row_sums - diagonal)
+    diag = torch.diagonal(x, dim1=-1, dim2=-2).abs()
+    row_sums = x.abs().sum(dim=-1) - diag
+    deficit = torch.relu(row_sums - diag)
     return vector_norm(deficit, p=p, size_normalize=size_normalize)
 
 
