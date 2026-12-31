@@ -47,7 +47,7 @@ void check_mixture_args(
     TORCH_CHECK_TYPE(μ.dim() == 1, "mus must be 1D.");
     TORCH_CHECK_TYPE(σ.dim() == 1, "sigmas must be 1D.");
     TORCH_CHECK_TYPE(
-        ω.size(0) == μ.size(0) && ω.size(0) == σ.size(0),
+        ω.size(-1) == μ.size(-1) && ω.size(-1) == σ.size(-1),
         "weights, mus, and sigmas must have the same number of components." // comma
     );
 }
@@ -60,8 +60,7 @@ auto bimodal_value_and_stats(
     const Tensor μ_abs = μ.abs();
     const Tensor z_plus = (x + μ_abs) / σ;
     const Tensor z_minus = (x - μ_abs) / σ;
-    const Tensor log_p =
-        LOG_HALF + at::logaddexp(log_ndtr(z_plus), log_ndtr(z_minus));
+    const Tensor log_p = LOG_HALF + at::logaddexp(log_ndtr(z_plus), log_ndtr(z_minus));
     const Tensor log_q =
         LOG_HALF + at::logaddexp(log_ndtr(-z_plus), log_ndtr(-z_minus));
     // Switch between lower-tail and upper-tail evaluations to avoid cancellation
@@ -131,8 +130,7 @@ auto bimodal_to_gaussian_derivatives2(
     const Tensor w_plus = (log_ϕ_plus - log_norm).exp();
     const Tensor w_minus = (log_ϕ_minus - log_norm).exp();
     const Tensor d_μ_abs = d_x * (w_plus - w_minus);
-    const Tensor d_σ_exact =
-        -(0.5 * (z_plus + z_minus) * d_x + (μ_abs / σ) * d_μ_abs);
+    const Tensor d_σ_exact = -(0.5 * (z_plus + z_minus) * d_x + (μ_abs / σ) * d_μ_abs);
 
     const Tensor lower_bound = (-0.5 * (μ_abs / σ).square()).exp() / σ;
     const Tensor upper_bound = σ.reciprocal();
@@ -274,8 +272,8 @@ auto mixture_to_gaussian_derivatives2(
         + e_over_σ                                // <br>
         - e_over_σ.mean(-1, true);
     const Tensor d2_μ = y.unsqueeze(-1) * d_x.unsqueeze(-1) * d_μ - d_σ / σ;
-    const Tensor d2_σ = y.unsqueeze(-1) * d_x.unsqueeze(-1) * d_σ
-        + (z.square() - 1) * scaled_ratio / σ;
+    const Tensor d2_σ =
+        y.unsqueeze(-1) * d_x.unsqueeze(-1) * d_σ + (z.square() - 1) * scaled_ratio / σ;
 
     return {d_x, d_ω, d_μ, d_σ, d2_x, d2_ω, d2_μ, d2_σ};
 }

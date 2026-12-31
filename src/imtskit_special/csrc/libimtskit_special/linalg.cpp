@@ -7,6 +7,7 @@
 
 namespace imtskit_special {
 using torch::cos, torch::sin, torch::acos, torch::atan2, torch::where;
+using torch::linalg_vector_norm, torch::linalg_vecdot, torch::linalg_cross;
 
 namespace {
 const double SQRT6 = std::sqrt(6.0);
@@ -49,9 +50,7 @@ auto smallest_normal(const at::ScalarType dtype) -> double {
 // for some of the used operators.
 auto matrix_log_meta(const Tensor &x) -> Tensor {
     check_matrix_log_args(x);
-    return torch::empty_like(
-        x,
-        x.options().dtype(c10::toComplexType(x.scalar_type())));
+    return torch::empty_like(x, x.options().dtype(c10::toComplexType(x.scalar_type())));
 }
 
 auto principal_eigenvector3_meta(const Tensor &A) -> Tensor {
@@ -98,14 +97,13 @@ auto principal_eigenvector3(const Tensor &A) -> Tensor {
     // Normalize such that tr(B²) = 6. Since tr(B) = 0, the characteristic polynomial
     // becomes x³ - 3x - det(B).
     // Rescale to max|B| = 1 first to avoid overflow in the norm.
-    B = B / B.abs().amax({-2, -1}, /*keepdim=*/true).clamp_min(tiny);
-    const Tensor p = at::linalg_vector_norm(B, 2, {{-2, -1}}, /*keepdim=*/true) / SQRT6;
-    B = B / p.clamp_min(tiny);
+    B = B / B.abs().amax({-2, -1}, true).clamp_min(tiny);
+    B = B / (linalg_vector_norm(B, 2, {-2, -1}, true) / SQRT6).clamp_min(tiny);
 
     // The most isolated eigenvalue is the largest if det(B) ≥ 0, else the smallest.
     // Flip the sign in the latter case, so that it is always the largest one of S.
     const auto rows = B.unbind(-2);
-    const Tensor det = at::linalg_vecdot(rows[0], at::linalg_cross(rows[1], rows[2]));
+    const Tensor det = linalg_vecdot(rows[0], linalg_cross(rows[1], rows[2]));
     const Tensor flip = det < 0;
     const Tensor S = where(flip.unsqueeze(-1).unsqueeze(-1), -B, B);
     const Tensor λ =
@@ -114,22 +112,22 @@ auto principal_eigenvector3(const Tensor &A) -> Tensor {
     // Cross products of the rows of M = S - λ𝕀 give adj(M) = g⋅wwᵀ with g ∈ [6, 9].
     // Its largest row has norm ≥ g/√3, so the normalization is always safe.
     const Tensor M = S - λ.unsqueeze(-1).unsqueeze(-1) * I;
-    const Tensor C = at::linalg_cross(M.roll(-1, -2), M.roll(-2, -2));
-    const Tensor row = C.diagonal(0, -2, -1).argmax(-1, /*keepdim=*/true);
-    Tensor w = at::linalg_vecdot(C, I.index({row})); // C⋅eₖ, note C symmetric
-    w = w / at::linalg_vector_norm(w, 2, -1, /*keepdim=*/true);
+    const Tensor C = linalg_cross(M.roll(-1, -2), M.roll(-2, -2));
+    const Tensor row = C.diagonal(0, -2, -1).argmax(-1, true);
+    Tensor w = linalg_vecdot(C, I.index({row})); // C⋅eₖ, note C symmetric
+    w = w / linalg_vector_norm(w, 2, -1, true);
 
     // Orthonormal basis (u, v) of the complement of w.
-    const Tensor axis = w.abs().argmin(-1, /*keepdim=*/true);
-    Tensor u = at::linalg_cross(w, I.index({axis}).squeeze(-2));
-    u = u / at::linalg_vector_norm(u, 2, -1, /*keepdim=*/true);
-    const Tensor v = at::linalg_cross(w, u);
+    const Tensor axis = w.abs().argmin(-1, true);
+    Tensor u = linalg_cross(w, I.index({axis}).squeeze(-2));
+    u = u / linalg_vector_norm(u, 2, -1, true);
+    const Tensor v = linalg_cross(w, u);
 
     // If flipped, Bw = -λw, and the answer is the top eigenvector of B restricted to
     // span(u, v), i.e. of [[a, b], [b, λ - a]] (the trace is λ as tr(B) = 0).
-    const Tensor Bu = at::linalg_vecdot(B, u.unsqueeze(-2));
-    const Tensor a = at::linalg_vecdot(u, Bu);
-    const Tensor b = at::linalg_vecdot(v, Bu);
+    const Tensor Bu = linalg_vecdot(B, u.unsqueeze(-2));
+    const Tensor a = linalg_vecdot(u, Bu);
+    const Tensor b = linalg_vecdot(v, Bu);
     const Tensor θ = 0.5 * atan2(2 * b, 2 * a - λ).unsqueeze(-1);
     const Tensor x = cos(θ) * u + sin(θ) * v;
 

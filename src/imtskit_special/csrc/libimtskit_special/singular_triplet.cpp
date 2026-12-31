@@ -36,11 +36,11 @@ void check_singular_triplet_args(
 ) {
     TORCH_CHECK_TYPE(A.dim() == 2, "Input must be a 2D matrix.");
     TORCH_CHECK_TYPE(A.is_floating_point(), "Input must be a float tensor.");
-    const auto M = A.sym_size(0);
-    const auto N = A.sym_size(1);
+    const auto M = A.sym_size(-2);
+    const auto N = A.sym_size(-1);
     if (u0.has_value()) {
         TORCH_CHECK_TYPE(
-            u0->dim() == 1 && u0->sym_size(0) == M,
+            u0->dim() == 1 && u0->sym_size(-1) == M,
             "u0 must have shape (M,).");
         TORCH_CHECK_TYPE(
             u0.value().dtype() == A.dtype(),
@@ -48,7 +48,7 @@ void check_singular_triplet_args(
     }
     if (v0.has_value()) {
         TORCH_CHECK_TYPE(
-            v0->dim() == 1 && v0->sym_size(0) == N,
+            v0->dim() == 1 && v0->sym_size(-1) == N,
             "v0 must have shape (N,).");
         TORCH_CHECK_TYPE(
             v0.value().dtype() == A.dtype(),
@@ -89,8 +89,7 @@ struct SingularTripletSolution {
 
     // Warn if the iteration did not converge, and raise an error if σ is invalid.
     void diagnose() const {
-        const auto shape =
-            std::format("[{}, {}]", u.size(0), v.size(0)); // shape of A
+        const auto shape = std::format("[{}, {}]", u.size(-1), v.size(-1));
         if (!converged) {
             TORCH_WARN(
                 std::format(
@@ -103,7 +102,8 @@ struct SingularTripletSolution {
         TORCH_CHECK(
             std::isfinite(value) && value >= 0,
             std::format(
-                "Computation resulted in invalid singular value σ={:g} for input of shape {}."
+                "Computation resulted in invalid singular value σ={:g}"
+                " for input of shape {}."
                 " Try increasing the number of iterations or the tolerance."
                 " Currently maxiter={}, atol={:g}, rtol={:g}.",
                 std::isnan(value) ? std::abs(value) : value, // the sign of NaN is arbitrary
@@ -145,7 +145,7 @@ auto power_iter(
     const Tensor A_t = A.mT();
 
     // If A is a single row or column, a single step is exact.
-    if (A.size(0) == 1) {
+    if (A.size(-2) == 1) {
         // u = ±1 and v = Aᵀu/‖A‖
         u = at::copysign(torch::ones_like(u), A.mv(v));
         v = A_t.mv(u);
@@ -161,7 +161,7 @@ auto power_iter(
             .rtol = rtol
         };
     }
-    if (A.size(1) == 1) {
+    if (A.size(-1) == 1) {
         // v = ±1 and u = Av/‖A‖
         u = A.mv(v);
         u = u / linalg_vector_norm(u);
@@ -263,8 +263,11 @@ void rayleigh_ritz_(Tensor &V, Tensor &AV, Tensor &V_buf, Tensor &AV_buf) {
     // (s, -a₁a₂/s, -a₁a₃/s). Computing it like this avoids cancellation if a ≈ e₁.
     const Tensor tail = a.slice(0, 1);
     const Tensor s = linalg_vector_norm(tail);
-    const Tensor p = at::cat({s.unsqueeze(0), -a[0] * tail / where(s > 0, s, 1.0)});
-    const Tensor coef = at::stack({a, p, torch::zeros_like(a)}).to(V.scalar_type());
+    const Tensor p = at::cat({
+        s.unsqueeze(0),
+        -a[0] * tail / where(s > 0, s, 1.0) // comma
+    });
+    const Tensor coef = at::stack({a, p, torch::zeros_like(a)}).to(V.dtype());
     at::mm_out(V_buf, coef, V);
     at::mm_out(AV_buf, coef, AV);
     V.copy_(V_buf);
@@ -309,8 +312,8 @@ auto one_sided_iter(
     const Tensor RTOL = torch::scalar_tensor(rtol, OPTIONS);
 
     // The rows of V are the current v, and the previous and new search direction.
-    Tensor V = torch::zeros({3, A.size(1)}, OPTIONS);
-    Tensor AV = torch::zeros({3, A.size(0)}, OPTIONS);
+    Tensor V = torch::zeros({3, A.size(-1)}, OPTIONS);
+    Tensor AV = torch::zeros({3, A.size(-2)}, OPTIONS);
     Tensor V_buf = torch::empty_like(V);
     Tensor AV_buf = torch::empty_like(AV);
     Tensor sigma;
@@ -329,7 +332,7 @@ auto one_sided_iter(
     rayleigh_ritz_(V, AV, V_buf, AV_buf);
 
     // If A is a single row or column, the start is already optimal.
-    bool converged = A.size(0) == 1 || A.size(1) == 1;
+    bool converged = A.size(-2) == 1 || A.size(-1) == 1;
     int64_t steps = 0;
     while (!converged && (steps == 0 || steps + INLINE_LOOP_COUNT <= maxiter)) {
         for (int64_t j = 0; j < INLINE_LOOP_COUNT; j++) {
@@ -383,8 +386,8 @@ auto singular_triplet_impl(
     const std::string_view algorithm // comma
 ) -> Triplet {
     check_singular_triplet_args(A, u0, v0, maxiter, atol, rtol, algorithm);
-    const Tensor u = u0.has_value() ? *u0 : randn({A.size(0)}, A.options());
-    const Tensor v = v0.has_value() ? *v0 : randn({A.size(1)}, A.options());
+    const Tensor u = u0.has_value() ? *u0 : randn({A.size(-2)}, A.options());
+    const Tensor v = v0.has_value() ? *v0 : randn({A.size(-1)}, A.options());
     const auto solution = algorithm == "power"
         ? power_iter(A, u, v, maxiter, atol, rtol)
         : one_sided_iter(A, u, v, maxiter, atol, rtol);
@@ -413,8 +416,8 @@ auto singular_vectors_vjp(
     const Tensor &g_u,
     const Tensor &g_v // comma
 ) -> Tensor {
-    const auto M = A.sym_size(0);
-    const auto N = A.sym_size(1);
+    const auto M = A.sym_size(-2);
+    const auto N = A.sym_size(-1);
     const Tensor is_zero = sigma_in == 0;
     const Tensor sigma = where(is_zero, 1.0, sigma_in);
     // Divide the system by σ.
@@ -546,8 +549,8 @@ auto singular_triplet_meta(
     check_singular_triplet_args(A, u0, v0, maxiter, atol, rtol, algorithm);
     return {
         A.new_empty({}),                     // sigma
-        A.new_empty_symint({A.sym_size(0)}), // u
-        A.new_empty_symint({A.sym_size(1)})  // v
+        A.new_empty_symint({A.sym_size(-2)}), // u
+        A.new_empty_symint({A.sym_size(-1)})  // v
     };
 }
 } // namespace
@@ -597,8 +600,8 @@ auto singular_triplet(
 ) -> std::tuple<Tensor, Tensor, Tensor> {
     check_singular_triplet_args(A, u0, v0, maxiter, atol, rtol, algorithm);
     // Sample outside the opaque kernel, so that tracing records the rng.
-    const Tensor u = u0.has_value() ? u0->detach() : randn({A.size(0)}, A.options());
-    const Tensor v = v0.has_value() ? v0->detach() : randn({A.size(1)}, A.options());
+    const Tensor u = u0.has_value() ? u0->detach() : randn({A.size(-2)}, A.options());
+    const Tensor v = v0.has_value() ? v0->detach() : randn({A.size(-1)}, A.options());
     auto output = SingularTriplet::apply(A, u, v, maxiter, atol, rtol, algorithm);
     return {output[0], output[1], output[2]};
 }
