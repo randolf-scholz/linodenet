@@ -39,7 +39,7 @@ IntTensor = Tensor
 FloatTensor = Tensor
 ComplexTensor = Tensor
 
-type Makes[T] = dict
+type Makes[T] = dict  # type: ignore
 r"""Configuration dictionary intended to construct an object of type `T`."""
 type PathLike = str | Path | os.PathLike[str]
 r"""Type hint for path-like objects."""
