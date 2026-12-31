@@ -11,4 +11,6 @@ auto hard_bend(
     const Tensor &c,
     const Tensor &m
 ) -> Tensor;
+
+auto inverse_softplus(const Tensor &x) -> Tensor;
 } // namespace imtskit_special

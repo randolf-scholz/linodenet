@@ -1,4 +1,4 @@
-#include "hard_bend.h"
+#include "special.h"
 
 #include <ATen/ATen.h>
 
@@ -31,7 +31,7 @@ auto hard_bend_meta(const Tensor &x, const Tensor &a, const Tensor &c, const Ten
  *     The defaults are chosen to approximate the optimal transport from
  *     $N(0,1)$ to $½N(2,1) + ½N(-2,1)$.
  *
- * Inversion formula: y = f(x, a, c, m) ⟺ x = f(y, 1/a, c, 1/m)
+ * Inversion formula: y = f(x, a, c, m) ⟺ x = f(y, 1/a, c/m, 1/m)
  */
 auto hard_bend(const Tensor &x, const Tensor &a, const Tensor &c, const Tensor &m) -> Tensor {
     const Tensor c_abs = c.abs();
@@ -44,12 +44,27 @@ auto hard_bend(const Tensor &x, const Tensor &a, const Tensor &c, const Tensor &
     );
 }
 
+/**
+ * Inverse of the softplus function, x + log(1 - e⁻ˣ).
+ *
+ * This form avoids the overflow in log(expm1(x)) for large x.
+ *
+ * @param x The input tensor. Positive values are in the inverse's domain.
+ * @return Tensor with the same shape as x.
+ *     Zero yields -∞ as a limiting value, and negative inputs yield NaN.
+ */
+auto inverse_softplus(const Tensor &x) -> Tensor {
+    return x + (-torch::expm1(-x)).log();
+}
+
 TORCH_LIBRARY_FRAGMENT(imtskit_special, m) {
     m.def("hard_bend(Tensor x, Tensor a, Tensor c, Tensor m) -> Tensor");
+    m.def("inverse_softplus(Tensor x) -> Tensor");
 }
 
 TORCH_LIBRARY_IMPL(imtskit_special, CompositeImplicitAutograd, m) {
     m.impl("hard_bend", &hard_bend);
+    m.impl("inverse_softplus", &inverse_softplus);
 }
 
 TORCH_LIBRARY_IMPL(imtskit_special, Meta, m) {

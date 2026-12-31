@@ -54,7 +54,7 @@ r"""Environment variable that enables JIT compilation as a development fallback.
 _OPERATOR_SOURCE_FILES: Final[dict[str, str]] = {
     "singular_triplet": "singular_triplet.cpp",
     "ndtri_exp": "ndtri_exp.cpp",
-    "hard_bend": "hard_bend.cpp",
+    "hard_bend": "special.cpp",
     "bimodal_to_gaussian": "gaussian_transport.cpp",
     "bimodal_to_gaussian_value_and_grad": "gaussian_transport.cpp",
     "gaussian_to_bimodal": "gaussian_transport.cpp",

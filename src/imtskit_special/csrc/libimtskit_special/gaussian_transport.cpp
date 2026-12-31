@@ -8,8 +8,8 @@
 #include <ATen/ATen.h>
 #include <ATen/core/LegacyTypeDispatch.h>
 
-#include "hard_bend.h"
 #include "ndtri_exp.h"
+#include "special.h"
 
 using torch::Tensor;
 using torch::autograd::AutogradContext;

@@ -8,10 +8,37 @@ from torch.nn.functional import softplus
 from imtskit_special.fallbacks import inverse_softplus
 from tests.testing import DEVICES, DTYPES
 
+from .fixtures import Inputs, Operator, TestOperatorRegistration
+
+
+class TestRegistration(TestOperatorRegistration):
+    @pytest.fixture(
+        params=[
+            torch.ops.imtskit_special.inverse_softplus.default,
+            inverse_softplus,
+        ],
+        ids=["cpp", "python"],
+    )
+    def op(self, request: pytest.FixtureRequest) -> Operator:
+        return request.param
+
+    def make_inputs(self, device: str) -> Inputs:
+        x = torch.linspace(0.1, 3.0, steps=9, device=device, requires_grad=True)
+        return (x,), {}
+
 
 @pytest.mark.parametrize("device", DEVICES, ids=str)
 @pytest.mark.parametrize("dtype", DTYPES, ids=str)
 class TestInverseSoftplus:
+    def test_cpp_matches_python(self, dtype: torch.dtype, device: str) -> None:
+        values = torch.tensor(
+            [-1.0, 0.0, 1e-6, 0.5, 1.0, 20.0, 1e3, math.inf, math.nan],
+            dtype=dtype,
+            device=device,
+        )
+        result = torch.ops.imtskit_special.inverse_softplus(values)
+        torch.testing.assert_close(result, inverse_softplus(values), equal_nan=True)
+
     def test_special_values(self, dtype: torch.dtype, device: str) -> None:
         values = torch.tensor([0.0, 1.0, math.inf, -1.0], dtype=dtype, device=device)
         result = inverse_softplus(values)
