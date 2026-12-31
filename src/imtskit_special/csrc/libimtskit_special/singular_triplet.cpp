@@ -13,15 +13,13 @@
 #include <ATen/core/LegacyTypeDispatch.h>  // at::AutoDispatchBelowAutograd
 #include <ATen/core/dispatch/Dispatcher.h> // c10::Dispatcher
 
-using torch::optional;
-using torch::Tensor;
-using torch::outer;
+// The math behind this file is explained in `singular_triplet.md`, in the root of the package.
+namespace imtskit_special {
+using torch::optional, torch::outer, torch::where, torch::randn;
 using torch::autograd::variable_list;
 using torch::autograd::AutogradContext;
 using torch::autograd::Function;
 
-// The math behind this file is explained in `singular_triplet.md`, in the root of the package.
-namespace imtskit_special {
 namespace {
     using Triplet = std::tuple<Tensor, Tensor, Tensor>;
 
@@ -194,7 +192,7 @@ namespace {
         // If the second pass still removes a lot, then x only consists of rounding errors.
         // Normalizing it would yield a vector that is not orthogonal to Q.
         const Tensor keep = (new_norm > 0.5 * norm) & (new_norm > 0);
-        x.div_(torch::where(keep, new_norm, std::numeric_limits<double>::infinity()));
+        x.div_(where(keep, new_norm, std::numeric_limits<double>::infinity()));
     }
 
     // Maximize ‖Ax‖ over all unit vectors x in the span of the rows of V. Afterwards, the rows
@@ -216,7 +214,7 @@ namespace {
         // Computing it like this avoids cancellation if a ≈ e₁.
         const Tensor tail = a.slice(0, 1);
         const Tensor s = linalg_vector_norm(tail);
-        const Tensor p = at::cat({s.unsqueeze(0), -a[0] * tail / torch::where(s > 0, s, 1.0)});
+        const Tensor p = at::cat({s.unsqueeze(0), -a[0] * tail / where(s > 0, s, 1.0)});
         const Tensor coef = at::stack({a, p, torch::zeros_like(a)}).to(V.scalar_type());
         at::mm_out(V_buf, coef, V);
         at::mm_out(AV_buf, coef, AV);
@@ -322,8 +320,8 @@ namespace {
         const std::string_view algorithm
     ) -> Triplet {
         check_singular_triplet_args(A, u0, v0, maxiter, atol, rtol, algorithm);
-        const Tensor u = u0.has_value() ? *u0 : torch::randn({A.size(0)}, A.options());
-        const Tensor v = v0.has_value() ? *v0 : torch::randn({A.size(1)}, A.options());
+        const Tensor u = u0.has_value() ? *u0 : randn({A.size(0)}, A.options());
+        const Tensor v = v0.has_value() ? *v0 : randn({A.size(1)}, A.options());
         const auto solution = algorithm == "power"
                               ? power_iter(A, u, v, maxiter, atol, rtol)
                               : one_sided_iter(A, u, v, maxiter, atol, rtol);
@@ -351,14 +349,14 @@ namespace {
         const auto M = A.sym_size(0);
         const auto N = A.sym_size(1);
         const Tensor is_zero = sigma_in == 0;
-        const Tensor sigma = torch::where(is_zero, 1.0, sigma_in);
+        const Tensor sigma = where(is_zero, 1.0, sigma_in);
         // Divide the system by σ. With B = A/σ, ϕ = (𝕀ₘ-uuᵀ)g_u/σ and ψ = (𝕀ₙ-vvᵀ)g_v/σ, it becomes
         //   p - Bq = ϕ  and  q - Bᵀp = ψ
         // This avoids σ², which can overflow or underflow.
         const Tensor B = A / sigma;
         const Tensor B_t = B.mT();
-        const Tensor phi = torch::where(is_zero, 0.0, (g_u - at::linalg_vecdot(u, g_u) * u) / sigma);
-        const Tensor psi = torch::where(is_zero, 0.0, (g_v - at::linalg_vecdot(v, g_v) * v) / sigma);
+        const Tensor phi = where(is_zero, 0.0, (g_u - at::linalg_vecdot(u, g_u) * u) / sigma);
+        const Tensor psi = where(is_zero, 0.0, (g_v - at::linalg_vecdot(v, g_v) * v) / sigma);
 
         // Eliminate the larger unknown. The remaining matrix is singular, since BBᵀu = u and
         //   BᵀBv = v. Adding uuᵀ or vvᵀ makes it regular if σ is a simple singular value, and
@@ -507,8 +505,8 @@ auto singular_triplet(
 ) -> std::tuple<Tensor, Tensor, Tensor> {
     check_singular_triplet_args(A, u0, v0, maxiter, atol, rtol, algorithm);
     // Sample outside the opaque kernel, so that tracing records the random number generation.
-    const Tensor u = u0.has_value() ? u0->detach() : torch::randn({A.size(0)}, A.options());
-    const Tensor v = v0.has_value() ? v0->detach() : torch::randn({A.size(1)}, A.options());
+    const Tensor u = u0.has_value() ? u0->detach() : randn({A.size(0)}, A.options());
+    const Tensor v = v0.has_value() ? v0->detach() : randn({A.size(1)}, A.options());
     auto output = SingularTriplet::apply(A, u, v, maxiter, atol, rtol, algorithm);
     return {output[0], output[1], output[2]};
 }

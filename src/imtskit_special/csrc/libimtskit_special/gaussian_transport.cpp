@@ -11,13 +11,14 @@
 #include "ndtri_exp.h"
 #include "special.h"
 
-using torch::Tensor;
+
+namespace imtskit_special {
+using torch::where, torch::clamp;
+using torch::special::log_ndtr;
 using torch::autograd::AutogradContext;
 using torch::autograd::Function;
 using torch::autograd::variable_list;
-using torch::special::log_ndtr;
 
-namespace imtskit_special {
 namespace {
     constexpr double LOG_HALF = -std::numbers::ln2;
     constexpr double LOG_2PI = 1.8378770664093453;
@@ -63,10 +64,10 @@ namespace {
         const Tensor log_p = LOG_HALF + at::logaddexp(log_ndtr(z_plus), log_ndtr(z_minus));
         const Tensor log_q = LOG_HALF + at::logaddexp(log_ndtr(-z_plus), log_ndtr(-z_minus));
         // Switch between lower-tail and upper-tail evaluations to avoid cancellation near 0 and 1.
-        const Tensor y = torch::where(
+        const Tensor y = where(
             log_p < LOG_HALF,
-            imtskit_special::ndtri_exp(log_p),
-            -imtskit_special::ndtri_exp(log_q)
+            ndtri_exp(log_p),
+            -ndtri_exp(log_q)
         ).clamp_(z_minus, z_plus);
         return {y, z_plus, z_minus};
     }
@@ -155,7 +156,7 @@ namespace {
         // Match the slope at the origin with the hard-bend surrogate to get a cheap
         // initial guess for the safeguarded Newton iteration.
         const Tensor lambda = exp(-0.5 * (mu / sigma).square()) / sigma;
-        return imtskit_special::hard_bend(x, lambda, mu, sigma.reciprocal());
+        return hard_bend(x, lambda, mu, sigma.reciprocal());
     }
 
     auto mixture_value_and_stats(
@@ -173,8 +174,8 @@ namespace {
         // Switch between lower-tail and upper-tail evaluations to avoid cancellation near 0 and 1.
         const Tensor y = where(
             log_p < LOG_HALF,
-            imtskit_special::ndtri_exp(log_p),
-            -imtskit_special::ndtri_exp(log_q)
+            ndtri_exp(log_p),
+            -ndtri_exp(log_q)
         ).clamp_(lower, upper);
 
         return {y, z, log_w};
@@ -210,7 +211,7 @@ namespace {
         // Factor out max(log Φ(±zₖ)) to keep the centered CDF difference in a stable range.
         const Tensor log_pdf_u = (-0.5 * (LOG_2PI + y2)).unsqueeze(-1);
         // When y ≥ 0, use Φ(z) = 1 - Φ(-z) to avoid cancellation between CDFs close to 1.
-        const Tensor sign = torch::where(y < 0, 1.0, -1.0).to(y.dtype()).unsqueeze(-1);
+        const Tensor sign = where(y < 0, 1.0, -1.0).to(y.dtype()).unsqueeze(-1);
         const Tensor log_phi = log_ndtr(sign * z);
         const Tensor log_phi_max = std::get<0>(log_phi.max(-1, true));
         const Tensor scaled_phi = exp(log_phi - log_phi_max);
@@ -241,7 +242,7 @@ namespace {
 
         const Tensor log_pdf_u = (-0.5 * (LOG_2PI + y2)).unsqueeze(-1);
         // When y ≥ 0, use Φ(z) = 1 - Φ(-z) to avoid cancellation between CDFs close to 1.
-        const Tensor sign = torch::where(y < 0, 1.0, -1.0).to(y.dtype()).unsqueeze(-1);
+        const Tensor sign = where(y < 0, 1.0, -1.0).to(y.dtype()).unsqueeze(-1);
         const Tensor log_phi = log_ndtr(sign * z);
         const Tensor log_phi_max = std::get<0>(log_phi.max(-1, true));
         const Tensor scaled_phi = (log_phi - log_phi_max).exp();
@@ -299,11 +300,11 @@ namespace {
         for (int64_t i = 0; i < maxiter; ++i) {
             // Since T is monotone, the sign of the residual tells us which side of the
             // bracket still contains the inverse solution.
-            lower = torch::where(residual < 0, x, lower);
-            upper = torch::where(residual > 0, x, upper);
+            lower = where(residual < 0, x, lower);
+            upper = where(residual > 0, x, upper);
             const Tensor x_newton = x - residual / d_fx;
             const Tensor x_bisect = 0.5 * (lower + upper);
-            x = torch::where(
+            x = where(
                 (x_newton >= lower) & (x_newton <= upper),
                 x_newton,
                 x_bisect
@@ -342,7 +343,7 @@ namespace {
         const Tensor lines = mus + sigmas * y.unsqueeze(-1);
         Tensor lower = std::get<0>(lines.min(-1));
         Tensor upper = std::get<0>(lines.max(-1));
-        Tensor x = torch::linalg_vecdot(weights, lines, -1);
+        Tensor x = at::linalg_vecdot(weights, lines, -1);
         x = x.clamp_(lower, upper);
         auto [fx, d_fx] = mixture_to_gaussian_value_and_grad_impl(x, weights, mus, sigmas);
         Tensor residual = fx - y;
@@ -350,11 +351,11 @@ namespace {
         for (int64_t i = 0; i < maxiter; ++i) {
             // Since T is monotone, the sign of the residual tells us which side of the
             // bracket still contains the inverse solution.
-            lower = torch::where(residual < 0, x, lower);
-            upper = torch::where(residual > 0, x, upper);
+            lower = where(residual < 0, x, lower);
+            upper = where(residual > 0, x, upper);
             const Tensor x_newton = x - residual / d_fx;
             const Tensor x_bisect = 0.5 * (lower + upper);
-            x = torch::where(
+            x = where(
                 (x_newton >= lower) & (x_newton <= upper),
                 x_newton,
                 x_bisect
@@ -492,8 +493,8 @@ namespace {
 
             const Tensor upper_bound = sigma * exp(0.5 * (mu / sigma).square());
 
-            const Tensor grad_y = torch::clamp(d_x.reciprocal(), sigma, upper_bound);
-            const Tensor grad_mu = torch::clamp(-d_mu * grad_y, -1, +1);
+            const Tensor grad_y = clamp(d_x.reciprocal(), sigma, upper_bound);
+            const Tensor grad_mu = clamp(-d_mu * grad_y, -1, +1);
             const Tensor grad_sigma = -d_sigma * grad_y;
 
             return {
@@ -541,8 +542,8 @@ namespace {
 
 
             const Tensor upper_bound = sigma * (0.5 * (mu / sigma).square()).exp();
-            const Tensor d_y = torch::clamp(dx_inv, sigma, upper_bound);
-            const Tensor d_mu_inv = torch::clamp(-d_mu * dx_inv, -1, +1);
+            const Tensor d_y = clamp(dx_inv, sigma, upper_bound);
+            const Tensor d_mu_inv = clamp(-d_mu * dx_inv, -1, +1);
             const Tensor d_sigma_inv = -d_sigma * dx_inv;
 
             // j = ∂x/∂y = (∂T/∂x)⁻¹, so differentiating the inverse map once more
@@ -658,7 +659,7 @@ namespace {
         const Tensor &weights,
         const Tensor &mus,
         const Tensor &sigmas,
-        int64_t maxiter
+        const int64_t maxiter
     ) -> std::tuple<Tensor, Tensor> {
         static const auto op = c10::Dispatcher::singleton()
                                .findSchemaOrThrow("imtskit_special::gaussian_to_mixture_value_and_grad", "")
@@ -784,7 +785,7 @@ namespace {
 
     auto bimodal_to_gaussian_meta(const Tensor &x, const Tensor &mu, const Tensor &sigma) -> Tensor {
         check_bimodal_args(x, mu, sigma);
-        const auto tensors = torch::broadcast_tensors({x, mu, sigma});
+        const auto tensors = at::broadcast_tensors({x, mu, sigma});
         return torch::empty_like(tensors[0]);
     }
 
@@ -805,7 +806,7 @@ namespace {
     ) -> Tensor {
         check_bimodal_args(y, mu, sigma);
         TORCH_CHECK_VALUE(maxiter >= 0, "maxiter must be a non-negative integer.");
-        const auto tensors = torch::broadcast_tensors({y, mu, sigma});
+        const auto tensors = at::broadcast_tensors({y, mu, sigma});
         return torch::empty_like(tensors[0]);
     }
 

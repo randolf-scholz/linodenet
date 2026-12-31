@@ -11,7 +11,7 @@ auto hard_bend_meta(const Tensor &x, const Tensor &a, const Tensor &c, const Ten
     TORCH_CHECK_TYPE(c.is_floating_point(), "hard_bend: c must be a floating point tensor.");
     TORCH_CHECK_TYPE(m.is_floating_point(), "hard_bend: m must be a floating point tensor.");
 
-    const auto broadcasted = torch::broadcast_tensors({x, a, c, m});
+    const auto broadcasted = at::broadcast_tensors({x, a, c, m});
     return torch::empty_like(broadcasted[0]);
 }
 } // namespace
@@ -35,7 +35,7 @@ auto hard_bend_meta(const Tensor &x, const Tensor &a, const Tensor &c, const Ten
  */
 auto hard_bend(const Tensor &x, const Tensor &a, const Tensor &c, const Tensor &m) -> Tensor {
     const Tensor c_abs = c.abs();
-    const Tensor m_signed = torch::copysign(m, a);
+    const Tensor m_signed = at::copysign(m, a);
     const Tensor z = (a - m_signed) * x;
     return torch::where(
         z.abs() <= c_abs,
@@ -54,7 +54,7 @@ auto hard_bend(const Tensor &x, const Tensor &a, const Tensor &c, const Tensor &
  *     Zero yields -∞ as a limiting value, and negative inputs yield NaN.
  */
 auto inverse_softplus(const Tensor &x) -> Tensor {
-    return x + (-torch::expm1(-x)).log();
+    return x + (-at::expm1(-x)).log();
 }
 
 TORCH_LIBRARY_FRAGMENT(imtskit_special, m) {

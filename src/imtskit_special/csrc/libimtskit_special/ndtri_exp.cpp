@@ -5,7 +5,11 @@
 #include <cstddef>
 #include <limits>
 
+
 namespace imtskit_special {
+using torch::where;
+using torch::special::ndtri;
+
 namespace {
     constexpr double UPPER_CUTOFF = -0.14541345786885906; // log(1-e⁻²)
     constexpr double LOWER_CUTOFF = -2.0;
@@ -70,12 +74,12 @@ namespace {
         const auto coeffs = at::lift_fresh_copy(host).to(log_p.options()).unbind();
         // NOLINTEND(cppcoreguidelines-avoid-magic-numbers)
 
-        const Tensor x = torch::sqrt(-2.0 * log_p);
+        const Tensor x = at::sqrt(-2.0 * log_p);
         const Tensor z = x.reciprocal();
         const Tensor x0 = at::addcmul(x, z, x.log(), -1.0);
         const Tensor x1_small = z * horner(z, coeffs[0]) / horner(z, coeffs[1]);
         const Tensor x1_large = z * horner(z, coeffs[2]) / horner(z, coeffs[3]);
-        const Tensor x1 = torch::where(x < 8.0, x1_small, x1_large);
+        const Tensor x1 = where(x < 8.0, x1_small, x1_large);
         return x1 - x0;
     }
 
@@ -95,27 +99,27 @@ auto ndtri_exp(const Tensor &log_p) -> Tensor {
 
     // Mask the unused part of each branch with a safe dummy value.
     // This prevents propagation of spurious NANs through inactive branches.
-    const Tensor dummy = torch::scalar_tensor(-1.0, log_p.options());
-    const Tensor small_input = torch::where(small_mask, log_p, dummy);
-    const Tensor medium_input = torch::where(medium_mask, log_p, dummy);
-    const Tensor large_input = torch::where(large_mask, log_p, dummy);
+    const Tensor dummy = at::scalar_tensor(-1.0, log_p.options());
+    const Tensor small_input = where(small_mask, log_p, dummy);
+    const Tensor medium_input = where(medium_mask, log_p, dummy);
+    const Tensor large_input = where(large_mask, log_p, dummy);
 
-    const Tensor neg_infinity = torch::scalar_tensor(NEG_INFINITY, log_p.options());
-    const Tensor invalid = torch::full({}, std::numeric_limits<double>::quiet_NaN(), log_p.options());
+    const Tensor neg_infinity = at::scalar_tensor(NEG_INFINITY, log_p.options());
+    const Tensor invalid = at::full({}, std::numeric_limits<double>::quiet_NaN(), log_p.options());
     const Tensor small = ndtri_exp_small(small_input);
-    const Tensor medium = torch::special::ndtri(medium_input.exp());
-    const Tensor large = -torch::special::ndtri(-large_input.expm1());
+    const Tensor medium = ndtri(medium_input.exp());
+    const Tensor large = -ndtri(-large_input.expm1());
 
-    return torch::where(
+    return where(
         invalid_mask,
         invalid,
-        torch::where(
+        where(
             neginf_mask,
             neg_infinity,
-            torch::where(
+            where(
                 small_mask,
                 small,
-                torch::where(medium_mask, medium, large)
+                where(medium_mask, medium, large)
             )
         )
     );
