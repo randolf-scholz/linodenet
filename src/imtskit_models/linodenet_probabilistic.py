@@ -284,7 +284,7 @@ class LinodenetProbabilistic(nn.Module):
     ) -> None:
         super().__init__()
         self.input_size = input_size
-        self.latent_size = input_size  # hard modelling constraint
+        self.latent_size = input_size  # hard modeling constraint
         self.batch_first = batch_first
 
         self.decoder = decoder  # type: ignore

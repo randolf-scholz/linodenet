@@ -25,7 +25,7 @@ def fixpoint_iteration_factor(func, cond, encode, decode):
     return fixpoint_iteration
 ```
 
-### Noteable examples
+### Notable examples
 
 - Gradient Descent schemes
 
@@ -63,7 +63,3 @@ def divide_and_conquer_factory(cond, conquer_fn, divide_fn, combine_fn, encode, 
 
     return divide_and_conquer
 ```
-
-### Notable examples
-
-- merge sort

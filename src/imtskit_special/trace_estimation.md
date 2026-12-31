@@ -45,8 +45,7 @@ after projecting the probe vectors to be orthogonal to the low-rank subspace.
 XTrace is a refinement of the Hutch++ method, which reduces variance through orthogonalization.
 XTrace satisfies an important exchangeability property:
 
-> If the probe vectors are exchangeable, that is the joint distribution of the probe vectors is invariant under permutations,
-then the trace estimates are invariant under permutations of the probe vectors.
+> If the probe vectors are exchangeable, that is the joint distribution of the probe vectors is invariant under permutations, then the trace estimates are invariant under permutations of the probe vectors.
 
 $$\begin{aligned}
     V &= [v₁, ..., vₘ] ∈ ℝ^{n×m}

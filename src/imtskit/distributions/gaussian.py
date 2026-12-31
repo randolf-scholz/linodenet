@@ -679,7 +679,7 @@ def argmin_reverse_kl(
     - $ρ_μ = λ_μ/(1 + λ_μ)$ is the *nominal* mean retention. The realized retention is
         $ρ_μ s / w$, satisfying $\mathrm{odds}(\text{realized}) = \mathrm{odds}(ρ_μ)⋅s$:
         $ρ_μ$ is what the mean would retain if the posterior variance along the innovation
-        equalled the prior's ($s = 1$). Large innovations inflate $s$, so the mean is
+        equaled the prior's ($s = 1$). Large innovations inflate $s$, so the mean is
         retained *more* — this is the bounded-influence property of the reverse KL, and it
         is why $ρ_μ$ cannot be an exact retention the way $ρ_Σ$ is.
 

@@ -70,7 +70,7 @@ class Projection[T = Tensor](Surjection[T, T], Protocol):
     A projection is a mapping $ϕ:X→X$ such that $ϕ∘ϕ=ϕ$. Viewed as a surjection
     $π:X→\operatorname{im}(ϕ), x ↦ ϕ(x)$, its right inverse is the inclusion
     $i:\operatorname{im}(ϕ)→X$, which acts as the identity on the image.
-    Thus $ϕ=i∘π$ and $π∘i$ is the identity on $\operatorname{im}(ϕ)$.
+    Thus, $ϕ=i∘π$ and $π∘i$ is the identity on $\operatorname{im}(ϕ)$.
 
     References:
         - [Projection in mathematics](https://en.wikipedia.org/wiki/Projection_(mathematics))

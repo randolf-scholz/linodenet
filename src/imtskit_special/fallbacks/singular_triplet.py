@@ -266,10 +266,10 @@ def _one_sided_iter(
 
     Always uses the best $u$ for the current $v$, and maximizes $‖Av‖$ over a subspace:
 
-    $$ v⁺ ∈ \operatorname{span}\{v, Aᵀu, v⁻\} \qquad u = Av/‖Av‖ $$
+    $$ v⁺ ∈ \op{span}\{v, Aᵀu, v⁻\} \qquad u = Av/‖Av‖ $$
 
     where $v⁻$ is the previous iterate. The first search space is
-    $\operatorname{span}\{v₀, Aᵀu₀\}$, so both starting vectors are used. This is LOBPCG
+    $\op{span}\{v₀, Aᵀu₀\}$, so both starting vectors are used. This is LOBPCG
     with block size 1 and no preconditioner, applied to $AᵀA$. Like a power iteration, a
     step needs two matrix-vector products, but far fewer steps are needed if the largest
     singular values are close.

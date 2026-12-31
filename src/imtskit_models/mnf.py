@@ -39,7 +39,6 @@ __all__ = [
     "inverse_softplus",
 ]
 
-
 import math
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from typing import TYPE_CHECKING, Final, NamedTuple, overload
@@ -1371,7 +1370,7 @@ class MarginalizableNormalizingFlow(nn.Module):
         self.register_buffer("log_probs_per_head", torch.empty(0), persistent=False)
 
         # NOTE: splines should be local, so instead of mapping fixed [left, right] -> [bottom, top]
-        #  we should perform an offset accoring to the mean of each gaussian.
+        #  we should perform an offset according to the mean of each gaussian.
 
         # submodules
         self.flow = SplineFlow(
