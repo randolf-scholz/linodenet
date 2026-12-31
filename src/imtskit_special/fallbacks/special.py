@@ -1,4 +1,4 @@
-r"""Implementations of the hard bend activation function."""
+r"""Implementations of special nonlinear functions."""
 
 __all__ = [
     "hard_bend",
@@ -27,9 +27,9 @@ def hard_bend(
 
     $$
     f(x, a, c, m) = \begin{cases}
-        m̃x+|c| & (a-m̃)x > |c|   \\
-        ax     & |(a-m̃)x| ≤ |c| \\
-        m̃x-|c| & (a-m̃)x < -|c|
+        m̃x+|c| &  (a-m̃)x  >  |c|   \\
+        ax     & |(a-m̃)x| ≤  |c|   \\
+        m̃x-|c| &  (a-m̃)x  < -|c|
     \end{cases}
     $$
 
@@ -76,13 +76,13 @@ def hard_expand(x: Tensor, a: Tensor | float = 1.0, c: Tensor | float = 1.0) -> 
 
     $$
     f(x, a, c) = \begin{cases}
-        x+c  & x > x⁎   \\
-        ax   & |x| ≤ x⁎ \\
-        x-c  & x < -x⁎
+        x+c  &  (a-1)x  >  c   \\
+        ax   & |(a-1)x| ≤  c   \\
+        x-c  &  (a-1)x  < -c
     \end{cases}
     $$
 
-    For $a > 1$, the transition occurs at $x⁎ = ±c/(a-1)$.
+    For $a > 1$, the transitions occur at $x⁎ = ±c/(a-1)$.
     When $a = 1$, the function is the identity.
 
     Args:
@@ -91,6 +91,7 @@ def hard_expand(x: Tensor, a: Tensor | float = 1.0, c: Tensor | float = 1.0) -> 
         c: The offset of the parallel lines. Must satisfy $c > 0$.
 
     Note:
+        For $a ≥ 1$ and $c > 0$, this is the special case `hard_bend(x, a, c, 1)`.
         `hard_expand(x, a, c)` is the inverse of `hard_contract(x, 1/a, c)`.
         `hard_expand` is a piecewise linear approximation of `gaussian_to_bimodal`.
     """
@@ -103,13 +104,13 @@ def hard_contract(x: Tensor, a: Tensor | float = 1, c: Tensor | float = 1) -> Te
 
     $$
     f(x, a, c) = \begin{cases}
-        x-c &   x > x⁎   \\
-        ax  & |x| ≤ x⁎   \\
-        x+c &   x < -x⁎
+        x-c &   (1-a)x  >  c   \\
+        ax  &  |(1-a)x| ≤  c   \\
+        x+c &   (1-a)x  < -c
     \end{cases}
     $$
 
-    For $0 < a < 1$, the transition occurs at $x⁎ = ±c/(1-a)$.
+    For $0 < a < 1$, the transitions occur at $x⁎ = ±c/(1-a)$.
     When $a = 1$, the function is the identity.
 
     Args:
@@ -118,6 +119,7 @@ def hard_contract(x: Tensor, a: Tensor | float = 1, c: Tensor | float = 1) -> Te
         c: The offset of the parallel lines. Must satisfy $c > 0$.
 
     Note:
+        For $0 < a ≤ 1$ and $c > 0$, this is the special case `hard_bend(x, a, c, 1)`.
         `hard_contract(x, a, c)` is the inverse of `hard_expand(x, 1/a, c)`.
         `hard_contract` is a piecewise linear approximation of `bimodal_to_gaussian`.
     """
