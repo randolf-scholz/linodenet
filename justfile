@@ -101,6 +101,18 @@ tach *args:
 mypy *args:
     {{ mypy }} "$@"
 
+[doc("Run clang-tidy on the C++ extension. Accepts run-clang-tidy options and file regexes.")]
+[group("quality")]
+clang-tidy *args:
+    uv run --no-sync cmake \
+        -S {{ quote(SOURCE_DIR / "imtskit_special") }} \
+        -B {{ quote(BUILD_DIR / "clang-tidy") }} \
+        -G Ninja \
+        -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
+    # run-clang-tidy pipes the output of clang-tidy, which disables its terminal detection.
+    if [ -t 1 ]; then set -- -use-color=true "$@"; fi; \
+        uv run --no-sync run-clang-tidy.py -quiet -p {{ quote(BUILD_DIR / "clang-tidy") }} "$@"
+
 [doc("Run ty.")]
 [group("quality")]
 ty *args:
