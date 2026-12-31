@@ -191,6 +191,12 @@ window.MathJax = {
         ],
         inlineMath: [["\\(", "\\)"]],
         displayMath: [["\\[", "\\]"]],
+        active: {
+            "√": "\\sqrt",  // U+221A Square Root
+            "∛": "\\sqrt[3]",  // U+221B Cube Root
+            "∜": "\\sqrt[4]",  // U+221C Fourth Root
+            "⁄": "\\over",  // U+2044 Fraction Slash
+        },
         macros: {
             // operators
             Cov: "\\operatorname{Cov}",  // covariance
