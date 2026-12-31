@@ -332,8 +332,8 @@ def singular_triplet(
     u0: Tensor | None = None,
     v0: Tensor | None = None,
     maxiter: int | None = None,
-    atol: float = 1e-6,
-    rtol: float = 1e-6,
+    atol: float = 1e-8,
+    rtol: float = 1e-5,
     algorithm: str = "power",
 ) -> SingularTripletResult:
     r"""Return the leading singular triplet (σ, u, v).

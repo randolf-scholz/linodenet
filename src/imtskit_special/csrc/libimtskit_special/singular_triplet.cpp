@@ -627,8 +627,8 @@ TORCH_LIBRARY_FRAGMENT(imtskit_special, m) {
         "Tensor? u0=None,"
         "Tensor? v0=None,"
         "int maxiter=2048,"
-        "float atol=1e-6,"
-        "float rtol=1e-6,"
+        "float atol=1e-8,"
+        "float rtol=1e-5,"
         "str algorithm='power'"
         ") -> (Tensor, Tensor, Tensor)" // comma
     );

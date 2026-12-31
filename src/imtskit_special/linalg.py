@@ -96,8 +96,8 @@ def spectral_norm(
     u0: Tensor | None = None,
     v0: Tensor | None = None,
     maxiter: int | None = None,
-    atol: float = 1e-6,
-    rtol: float = 1e-6,
+    atol: float = 1e-8,
+    rtol: float = 1e-5,
     algorithm: str = "power",
 ) -> Tensor:
     r"""Compute the spectral norm of a matrix, which is its largest singular value.

@@ -201,8 +201,8 @@ class SingularTriplet(Protocol):
             v0: The initial guess for the right singular vector (shape: N).
             maxiter: Maximum number of iterations.
                 If omitted, the implementation selects its default iteration budget.
-            atol: The absolute tolerance. (Default: 1e-6)
-            rtol: The relative tolerance. (Default: 1e-6)
+            atol: The absolute tolerance. (Default: 1e-8)
+            rtol: The relative tolerance. (Default: 1e-5)
             algorithm: Either `"power"` or `"one_sided"`. (Default: `"power"`)
 
         Returns:

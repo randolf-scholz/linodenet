@@ -16,8 +16,8 @@ auto singular_triplet(
     const optional<Tensor> &u0 = std::nullopt,
     const optional<Tensor> &v0 = std::nullopt,
     int64_t maxiter = 2048,              // NOLINT(*-avoid-magic-numbers)
-    double atol = 1e-6,                  // NOLINT(*-avoid-magic-numbers)
-    double rtol = 1e-6,                  // NOLINT(*-avoid-magic-numbers)
+    double atol = 1e-8,                  // NOLINT(*-avoid-magic-numbers)
+    double rtol = 1e-5,                  // NOLINT(*-avoid-magic-numbers)
     std::string_view algorithm = "power" // comma
 ) -> std::tuple<Tensor, Tensor, Tensor>;
 } // namespace imtskit_special

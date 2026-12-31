@@ -550,8 +550,8 @@ def singular_triplet(
     u0: Tensor | None = None,
     v0: Tensor | None = None,
     maxiter: int | None = None,
-    atol: float = 1e-6,
-    rtol: float = 1e-6,
+    atol: float = 1e-8,
+    rtol: float = 1e-5,
     algorithm: str = "power",
 ) -> SingularTripletResult:
     r"""Compute the dominant singular triplet of a matrix iteratively.
@@ -591,6 +591,23 @@ def singular_triplet(
     Note:
         The vectors are only unique up to a common sign, since $(σ, -u, -v)$ is a singular
         triplet as well. Loss functions should be invariant under this change of sign.
+
+    Note:
+        For `algorithm="one_sided"`, `maxiter` can be chosen based on $n$, the smaller
+        dimension of $A$, and the relative tolerance $ρ$. Let $δ = 1 - σᵢ/σ₁$ be the
+        relative gap between the largest singular value $σ₁$ and any strictly smaller one
+        $σᵢ < σ₁$. Repetitions of $σ₁$ do not count: if $σ₁ = σ₂ > σ₃$, then the smallest
+        gap is $1 - σ₃/σ₁$.
+
+        For a random start, the error in the direction of the singular vector of $σᵢ$ is
+        about $\sqrt{4n}⋅ℯ^{-k\sqrt{8δ}}$ after $k$ iterations, and contributes $2δ$ times
+        as much to the relative residual. The number of iterations until this is below $ρ$
+        is largest for $δ = ¼ℯ²ρ/√n$, which gives an estimate that does not depend
+        on the actual singular values:
+
+        $$ k ≈ \sqrt{\frac{2√n}{ℯ²ρ}} $$
+
+        This is a heuristic for the worst case. Most matrices need far fewer iterations.
 
     Note:
         The power iteration converges slowly if the two largest singular values are close. If they
