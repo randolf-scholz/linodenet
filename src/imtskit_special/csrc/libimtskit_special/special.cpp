@@ -11,10 +11,10 @@ namespace {
         const Tensor &c,
         const Tensor &m // trailing comma
     ) -> Tensor {
-        TORCH_CHECK_TYPE(x.is_floating_point(), "hard_bend: x must be a floating point tensor.");
-        TORCH_CHECK_TYPE(a.is_floating_point(), "hard_bend: a must be a floating point tensor.");
-        TORCH_CHECK_TYPE(c.is_floating_point(), "hard_bend: c must be a floating point tensor.");
-        TORCH_CHECK_TYPE(m.is_floating_point(), "hard_bend: m must be a floating point tensor.");
+        TORCH_CHECK_TYPE(x.is_floating_point(), "hard_bend: x must be a float tensor.");
+        TORCH_CHECK_TYPE(a.is_floating_point(), "hard_bend: a must be a float tensor.");
+        TORCH_CHECK_TYPE(c.is_floating_point(), "hard_bend: c must be a float tensor.");
+        TORCH_CHECK_TYPE(m.is_floating_point(), "hard_bend: m must be a float tensor.");
 
         const auto broadcasted = at::broadcast_tensors({x, a, c, m});
         return torch::empty_like(broadcasted[0]);
@@ -38,7 +38,12 @@ namespace {
  *
  * Inversion formula: y = f(x, a, c, m) ⟺ x = f(y, 1/a, c/m, 1/m)
  */
-auto hard_bend(const Tensor &x, const Tensor &a, const Tensor &c, const Tensor &m) -> Tensor {
+auto hard_bend(
+    const Tensor &x,
+    const Tensor &a,
+    const Tensor &c,
+    const Tensor &m // trailing comma
+) -> Tensor {
     const Tensor c_abs = c.abs();
     const Tensor m_signed = at::copysign(m, a);
     const Tensor z = (a - m_signed) * x;
