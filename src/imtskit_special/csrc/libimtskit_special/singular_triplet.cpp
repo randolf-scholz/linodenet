@@ -35,7 +35,7 @@ namespace {
         const std::string_view algorithm // trailing comma
     ) {
         TORCH_CHECK_TYPE(A.dim() == 2, "Input must be a 2D matrix.");
-        TORCH_CHECK_TYPE(A.is_floating_point(), "Input must be a floating point tensor.");
+        TORCH_CHECK_TYPE(A.is_floating_point(), "Input must be a float tensor.");
         const auto M = A.sym_size(0);
         const auto N = A.sym_size(1);
         if (u0.has_value()) {
@@ -348,7 +348,7 @@ namespace {
             orthonormalize_(p, V_x);
             at::mm_out(AV_xp, V_xp, A_t);
             // convergence check: ‖Aᵀu - σv‖ < α + βσ
-            // NOTE: Av=σu holds by construction, so there is only one residual to check.
+            // NOTE: Av=σu holds by construction, so only one residual needs checking.
             sigma = linalg_vector_norm(Ax);
             at::div_out(u, Ax, sigma);
             at::mv_out(w, A_t, u);
