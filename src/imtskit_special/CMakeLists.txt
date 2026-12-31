@@ -36,6 +36,7 @@ set(imtskit_special_sources
         csrc/libimtskit_special/singular_triplet.cpp
         csrc/libimtskit_special/ndtri_exp.cpp
         csrc/libimtskit_special/special.cpp
+        csrc/libimtskit_special/linalg.cpp
         csrc/libimtskit_special/gaussian_transport.cpp
 )
 
