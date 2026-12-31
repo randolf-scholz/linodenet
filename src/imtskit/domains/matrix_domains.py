@@ -802,7 +802,7 @@ class MatrixDomains(MatrixDomain, PosetEnum):
         name="negative-diagonal-entries"
     )  # Aᵢᵢ < 0 for all i
     ZERO_DIAGONAL = Placeholder(name="zero-diagonal")  # Aᵢᵢ = 0 for all i
-    UNIDIAGONAL = Placeholder(name="unidagonal")  # Aᵢᵢ = 1 for all i
+    UNIT_DIAGONAL = Placeholder(name="unit-dagonal")  # Aᵢᵢ = 1 for all i
     TRACELESS = Traceless()  # ∑ᵢ Aᵢᵢ = 0
 
     HANKEL = Placeholder(name="hankel")  # constant along anti-diagonals
@@ -1149,7 +1149,7 @@ M.ALIASES = frozendict({
     "traceless"                  : M.TRACELESS,
     "triangular"                 : M.TRIANGULAR,
     "tridiagonal"                : M.TRIDIAGONAL,
-    "unidiagonal"                : M.UNIDIAGONAL,
+    "unit-diagonal"              : M.UNIT_DIAGONAL,
     "unimodular"                 : M.UNIMODULAR,
     "unit-determinant"           : M.UNIT_DETERMINANT,
     "upper-invertible"           : M.UPPER_INVERTIBLE,
