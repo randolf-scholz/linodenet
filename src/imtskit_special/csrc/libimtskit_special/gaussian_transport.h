@@ -12,41 +12,41 @@ using torch::Tensor;
 auto bimodal_to_gaussian(
     const Tensor &x,
     const Tensor &mu,
-    const Tensor &sigma // trailing comma
+    const Tensor &sigma // comma
 ) -> Tensor;
 
 auto bimodal_to_gaussian_value_and_grad(
     const Tensor &x,
     const Tensor &mu,
-    const Tensor &sigma // trailing comma
+    const Tensor &sigma // comma
 ) -> std::tuple<Tensor, Tensor>;
 
 auto mixture_to_gaussian(
     const Tensor &x,
     const Tensor &weights,
     const Tensor &mus,
-    const Tensor &sigmas // trailing comma
+    const Tensor &sigmas // comma
 ) -> Tensor;
 
 auto mixture_to_gaussian_value_and_grad(
     const Tensor &x,
     const Tensor &weights,
     const Tensor &mus,
-    const Tensor &sigmas // trailing comma
+    const Tensor &sigmas // comma
 ) -> std::tuple<Tensor, Tensor>;
 
 auto gaussian_to_bimodal(
     const Tensor &y,
     const Tensor &mu,
     const Tensor &sigma,
-    int64_t maxiter // trailing comma
+    int64_t maxiter // comma
 ) -> Tensor;
 
 auto gaussian_to_bimodal_value_and_grad(
     const Tensor &y,
     const Tensor &mu,
     const Tensor &sigma,
-    int64_t maxiter // trailing comma
+    int64_t maxiter // comma
 ) -> std::tuple<Tensor, Tensor>;
 
 auto gaussian_to_mixture(
@@ -54,7 +54,7 @@ auto gaussian_to_mixture(
     const Tensor &weights,
     const Tensor &mus,
     const Tensor &sigmas,
-    int64_t maxiter // trailing comma
+    int64_t maxiter // comma
 ) -> Tensor;
 
 auto gaussian_to_mixture_value_and_grad(
@@ -62,6 +62,6 @@ auto gaussian_to_mixture_value_and_grad(
     const Tensor &weights,
     const Tensor &mus,
     const Tensor &sigmas,
-    int64_t maxiter // trailing comma
+    int64_t maxiter // comma
 ) -> std::tuple<Tensor, Tensor>;
 } // namespace imtskit_special

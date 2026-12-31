@@ -14,22 +14,22 @@ namespace {
     void check_matrix_log_args(const Tensor &x) {
         TORCH_CHECK_TYPE(
             x.is_floating_point() || x.is_complex(),
-            "matrix_log: x must be a floating point or complex tensor." // trailing comma
+            "matrix_log: x must be a floating point or complex tensor." // comma
         );
         TORCH_CHECK_VALUE(
             x.dim() >= 2 && x.sym_size(-2) == x.sym_size(-1),
-            "matrix_log: x must have shape (..., d, d)." // trailing comma
+            "matrix_log: x must have shape (..., d, d)." // comma
         );
     }
 
     void check_principal_eigenvector3_args(const Tensor &A) {
         TORCH_CHECK_TYPE(
             A.is_floating_point(),
-            "principal_eigenvector3: A must be a floating point tensor." // trailing comma
+            "principal_eigenvector3: A must be a floating point tensor." // comma
         );
         TORCH_CHECK_VALUE(
             A.dim() >= 2 && A.sym_size(-2) == 3 && A.sym_size(-1) == 3,
-            "principal_eigenvector3: A must have shape (..., 3, 3)." // trailing comma
+            "principal_eigenvector3: A must have shape (..., 3, 3)." // comma
         );
     }
 

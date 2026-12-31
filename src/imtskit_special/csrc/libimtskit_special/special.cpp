@@ -9,7 +9,7 @@ namespace {
         const Tensor &x,
         const Tensor &a,
         const Tensor &c,
-        const Tensor &m // trailing comma
+        const Tensor &m // comma
     ) -> Tensor {
         TORCH_CHECK_TYPE(x.is_floating_point(), "hard_bend: x must be a float tensor.");
         TORCH_CHECK_TYPE(a.is_floating_point(), "hard_bend: a must be a float tensor.");
@@ -42,7 +42,7 @@ auto hard_bend(
     const Tensor &x,
     const Tensor &a,
     const Tensor &c,
-    const Tensor &m // trailing comma
+    const Tensor &m // comma
 ) -> Tensor {
     const Tensor c_abs = c.abs();
     const Tensor m_signed = at::copysign(m, a);
@@ -50,7 +50,7 @@ auto hard_bend(
     return torch::where(
         z.abs() <= c_abs,
         a * x,
-        at::addcmul(m_signed * x, z.sign(), c_abs) // trailing comma
+        at::addcmul(m_signed * x, z.sign(), c_abs) // comma
     );
 }
 

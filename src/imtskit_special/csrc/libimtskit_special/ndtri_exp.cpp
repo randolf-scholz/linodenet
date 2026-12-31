@@ -86,7 +86,7 @@ namespace {
     auto ndtri_exp_meta(const Tensor &log_p) -> Tensor {
         TORCH_CHECK_TYPE(
             log_p.is_floating_point(),
-            "ndtri_exp: log_p must be a floating point tensor." // trailing comma
+            "ndtri_exp: log_p must be a floating point tensor." // comma
         );
         return torch::empty_like(log_p);
     }
@@ -122,7 +122,7 @@ auto ndtri_exp(const Tensor &log_p) -> Tensor {
             where(
                 small_mask,
                 small,
-                where(medium_mask, medium, large) // trailing comma
+                where(medium_mask, medium, large) // comma
             )
         )
     );
