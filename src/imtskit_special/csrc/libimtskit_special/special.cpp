@@ -4,16 +4,21 @@
 
 namespace imtskit_special {
 namespace {
-// Standalone LibTorch lacks the Python Meta registration for aten::abs.out.
-auto hard_bend_meta(const Tensor &x, const Tensor &a, const Tensor &c, const Tensor &m) -> Tensor {
-    TORCH_CHECK_TYPE(x.is_floating_point(), "hard_bend: x must be a floating point tensor.");
-    TORCH_CHECK_TYPE(a.is_floating_point(), "hard_bend: a must be a floating point tensor.");
-    TORCH_CHECK_TYPE(c.is_floating_point(), "hard_bend: c must be a floating point tensor.");
-    TORCH_CHECK_TYPE(m.is_floating_point(), "hard_bend: m must be a floating point tensor.");
+    // Standalone LibTorch lacks the Python Meta registration for aten::abs.out.
+    auto hard_bend_meta(
+        const Tensor &x,
+        const Tensor &a,
+        const Tensor &c,
+        const Tensor &m // trailing comma
+    ) -> Tensor {
+        TORCH_CHECK_TYPE(x.is_floating_point(), "hard_bend: x must be a floating point tensor.");
+        TORCH_CHECK_TYPE(a.is_floating_point(), "hard_bend: a must be a floating point tensor.");
+        TORCH_CHECK_TYPE(c.is_floating_point(), "hard_bend: c must be a floating point tensor.");
+        TORCH_CHECK_TYPE(m.is_floating_point(), "hard_bend: m must be a floating point tensor.");
 
-    const auto broadcasted = at::broadcast_tensors({x, a, c, m});
-    return torch::empty_like(broadcasted[0]);
-}
+        const auto broadcasted = at::broadcast_tensors({x, a, c, m});
+        return torch::empty_like(broadcasted[0]);
+    }
 } // namespace
 
 /**
@@ -40,7 +45,7 @@ auto hard_bend(const Tensor &x, const Tensor &a, const Tensor &c, const Tensor &
     return torch::where(
         z.abs() <= c_abs,
         a * x,
-        at::addcmul(m_signed * x, z.sign(), c_abs)
+        at::addcmul(m_signed * x, z.sign(), c_abs) // trailing comma
     );
 }
 

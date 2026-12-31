@@ -9,7 +9,7 @@ auto hard_bend(
     const Tensor &x,
     const Tensor &a,
     const Tensor &c,
-    const Tensor &m
+    const Tensor &m // trailing comma
 ) -> Tensor;
 
 auto inverse_softplus(const Tensor &x) -> Tensor;
