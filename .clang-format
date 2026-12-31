@@ -7,7 +7,7 @@ ColumnLimit: 88
 IndentWidth: 4
 ContinuationIndentWidth: 4
 AccessModifierOffset: -4
-NamespaceIndentation: Inner
+NamespaceIndentation: None
 
 # Put the closing parenthesis on its own line, and either all arguments on one line or one per line.
 AlignAfterOpenBracket: BlockIndent
