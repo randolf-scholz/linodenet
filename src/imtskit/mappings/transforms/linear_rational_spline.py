@@ -36,26 +36,26 @@ DEFAULT_MIN_DERIVATIVE: Final[float] = 1e-3
 
 def _centered_cumulative_knots(widths: Tensor, center: Tensor, /) -> Tensor:
     r"""Convert positive increments to centered knot coordinates."""
-    cumwidths = torch.cat(
+    cum_widths = torch.cat(
         [
             widths.new_zeros(*widths.shape[:-1], 1),
             widths.cumsum(dim=-1),
         ],
         dim=-1,
     )
-    num_knots = cumwidths.shape[-1]
+    num_knots = cum_widths.shape[-1]
     if num_knots % 2 == 1:
         center_idx = num_knots // 2
-        center_offset = cumwidths[..., center_idx : center_idx + 1]
+        center_offset = cum_widths[..., center_idx : center_idx + 1]
     else:
         right_center_idx = num_knots // 2
         left_center_idx = right_center_idx - 1
         center_offset = 0.5 * (
-            cumwidths[..., left_center_idx : left_center_idx + 1]
-            + cumwidths[..., right_center_idx : right_center_idx + 1]
+            cum_widths[..., left_center_idx : left_center_idx + 1]
+            + cum_widths[..., right_center_idx : right_center_idx + 1]
         )
 
-    return cumwidths - center_offset + center.unsqueeze(-1)
+    return cum_widths - center_offset + center.unsqueeze(-1)
 
 
 class BinKnots(NamedTuple):
