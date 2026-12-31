@@ -9,55 +9,55 @@ namespace imtskit_special {
 using torch::cos, torch::sin, torch::acos, torch::atan2, torch::where;
 
 namespace {
-    const double SQRT6 = std::sqrt(6.0);
+const double SQRT6 = std::sqrt(6.0);
 
-    void check_matrix_log_args(const Tensor &x) {
-        TORCH_CHECK_TYPE(
-            x.is_floating_point() || x.is_complex(),
-            "matrix_log: x must be a floating point or complex tensor." // comma
-        );
-        TORCH_CHECK_VALUE(
-            x.dim() >= 2 && x.sym_size(-2) == x.sym_size(-1),
-            "matrix_log: x must have shape (..., d, d)." // comma
-        );
-    }
+void check_matrix_log_args(const Tensor &x) {
+    TORCH_CHECK_TYPE(
+        x.is_floating_point() || x.is_complex(),
+        "matrix_log: x must be a floating point or complex tensor." // comma
+    );
+    TORCH_CHECK_VALUE(
+        x.dim() >= 2 && x.sym_size(-2) == x.sym_size(-1),
+        "matrix_log: x must have shape (..., d, d)." // comma
+    );
+}
 
-    void check_principal_eigenvector3_args(const Tensor &A) {
-        TORCH_CHECK_TYPE(
-            A.is_floating_point(),
-            "principal_eigenvector3: A must be a floating point tensor." // comma
-        );
-        TORCH_CHECK_VALUE(
-            A.dim() >= 2 && A.sym_size(-2) == 3 && A.sym_size(-1) == 3,
-            "principal_eigenvector3: A must have shape (..., 3, 3)." // comma
-        );
-    }
+void check_principal_eigenvector3_args(const Tensor &A) {
+    TORCH_CHECK_TYPE(
+        A.is_floating_point(),
+        "principal_eigenvector3: A must be a floating point tensor." // comma
+    );
+    TORCH_CHECK_VALUE(
+        A.dim() >= 2 && A.sym_size(-2) == 3 && A.sym_size(-1) == 3,
+        "principal_eigenvector3: A must have shape (..., 3, 3)." // comma
+    );
+}
 
-    // Smallest positive normal number, the counterpart of torch.finfo(dtype).tiny.
-    auto smallest_normal(const at::ScalarType dtype) -> double {
-        return AT_DISPATCH_FLOATING_TYPES_AND2(
-            at::kHalf,
-            at::kBFloat16,
-            dtype,
-            "smallest_normal",
-            []() -> double {
-                return static_cast<double>(std::numeric_limits<scalar_t>::min());
-            });
-    }
+// Smallest positive normal number, the counterpart of torch.finfo(dtype).tiny.
+auto smallest_normal(const at::ScalarType dtype) -> double {
+    return AT_DISPATCH_FLOATING_TYPES_AND2(
+        at::kHalf,
+        at::kBFloat16,
+        dtype,
+        "smallest_normal",
+        []() -> double {
+            return static_cast<double>(std::numeric_limits<scalar_t>::min());
+        });
+}
 
-    // Standalone LibTorch lacks the Python Meta registrations
-    // for some of the used operators.
-    auto matrix_log_meta(const Tensor &x) -> Tensor {
-        check_matrix_log_args(x);
-        return torch::empty_like(
-            x,
-            x.options().dtype(c10::toComplexType(x.scalar_type())));
-    }
+// Standalone LibTorch lacks the Python Meta registrations
+// for some of the used operators.
+auto matrix_log_meta(const Tensor &x) -> Tensor {
+    check_matrix_log_args(x);
+    return torch::empty_like(
+        x,
+        x.options().dtype(c10::toComplexType(x.scalar_type())));
+}
 
-    auto principal_eigenvector3_meta(const Tensor &A) -> Tensor {
-        check_principal_eigenvector3_args(A);
-        return A.new_empty_symint(A.sym_sizes().slice(0, A.dim() - 1));
-    }
+auto principal_eigenvector3_meta(const Tensor &A) -> Tensor {
+    check_principal_eigenvector3_args(A);
+    return A.new_empty_symint(A.sym_sizes().slice(0, A.dim() - 1));
+}
 } // namespace
 
 /**
