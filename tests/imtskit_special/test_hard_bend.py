@@ -8,7 +8,7 @@ from matplotlib.axes import Axes
 from matplotlib.widgets import Slider
 from torch import Tensor
 
-from imtskit_special.fallbacks.hard_bend import hard_bend, hard_contract, hard_expand
+from imtskit_special.fallbacks import hard_bend, hard_contract, hard_expand
 from tests.testing import PROJECT, TestSuite
 
 from .fixtures import Inputs, Operator, TestOperatorRegistration

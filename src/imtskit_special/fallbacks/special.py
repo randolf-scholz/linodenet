@@ -1,9 +1,10 @@
 r"""Implementations of the hard bend activation function."""
 
 __all__ = [
+    "hard_bend",
     "hard_contract",
     "hard_expand",
-    "hard_bend",
+    "inverse_softplus",
 ]
 
 import math
@@ -111,3 +112,23 @@ def hard_contract(x: Tensor, a: Tensor | float = 1, c: Tensor | float = 1) -> Te
         `hard_contract` is a piecewise linear approximation of `bimodal_to_gaussian`.
     """
     return torch.where((1 - a) * x.abs() <= c, a * x, x - x.sign() * c)
+
+
+@signature("[(...)] -> (...)")
+def inverse_softplus(x: Tensor, /) -> Tensor:
+    r"""Compute the inverse of `torch.nn.functional.softplus`.
+
+    This uses the stable identity
+
+    $$ \softplus⁻¹(x) = x + \log(1 - e⁻ˣ) $$
+
+    which avoids the overflow in $\log(\op{expm1}(x))$ for large $x$.
+
+    Args:
+        x: Input tensor. Positive values are in the inverse's domain.
+
+    Returns:
+        Tensor with the same shape as `x`.
+        Zero yields $-∞$ as a limiting value, and negative inputs yield NaN.
+    """
+    return x + (-torch.expm1(-x)).log()

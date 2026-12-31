@@ -27,8 +27,8 @@ from torch.special import log_ndtr
 from imtskit_special.interfaces import NEWTON_MAXITER
 
 from ._export import _exportable
-from .hard_bend import hard_bend
 from .ndtri_exp import ndtri_exp
+from .special import hard_bend
 
 
 def _bimodal_value_and_stats(

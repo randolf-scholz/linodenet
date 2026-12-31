@@ -4,7 +4,7 @@ from pytest_benchmark.fixture import BenchmarkFixture
 from tests.testing import DEVICES
 from torch import Tensor
 
-from imtskit_special.linalg import principal_eigenvector3
+from imtskit_special.fallbacks import principal_eigenvector3
 
 
 def principal_eigenvector3_eigh(A: Tensor, /) -> Tensor:

@@ -4,43 +4,28 @@ Used as fallback when C++ extensions are not available.
 """
 
 __all__ = [
+    # modules
+    "fixpoint_solver",
+    "gaussian_transport",
+    "special",
     # classes
-    "FixpointSolver",
     # functions
-    "bimodal_to_gaussian",
-    "bimodal_to_gaussian_value_and_grad",
-    "gaussian_to_bimodal",
-    "gaussian_to_bimodal_value_and_grad",
-    "gaussian_to_mixture",
-    "gaussian_to_mixture_value_and_grad",
-    "fixpoint_solve",
-    "hard_bend",
-    "hard_contract",
-    "hard_expand",
-    "inverse_softplus",
     "matrix_log",
-    "mixture_to_gaussian",
-    "mixture_to_gaussian_value_and_grad",
     "ndtri_exp",
     "ndtri_exp_naive",
     "singular_triplet",
+    "principal_eigenvector3",
 ]
 
-from .fixpoint_solver import FixpointSolver, fixpoint_solve
-from .gaussian_transport import (
-    bimodal_to_gaussian,
-    bimodal_to_gaussian_value_and_grad,
-    gaussian_to_bimodal,
-    gaussian_to_bimodal_value_and_grad,
-    gaussian_to_mixture,
-    gaussian_to_mixture_value_and_grad,
-    mixture_to_gaussian,
-    mixture_to_gaussian_value_and_grad,
-)
-from .hard_bend import hard_bend, hard_contract, hard_expand
-from .inverse_softplus import inverse_softplus
+
+from . import fixpoint_solver, gaussian_transport, special
+from .fixpoint_solver import *  # ruff: ignore[F403]
+from .gaussian_transport import *  # ruff: ignore[F403]
 from .matrix_functions import matrix_log
 from .ndtri_exp import ndtri_exp, ndtri_exp_naive
-from .singular_triplet import (
-    singular_triplet,
-)
+from .singular_triplet import principal_eigenvector3, singular_triplet
+from .special import *  # ruff: ignore[F403]
+
+__all__ += gaussian_transport.__all__
+__all__ += fixpoint_solver.__all__
+__all__ += special.__all__
