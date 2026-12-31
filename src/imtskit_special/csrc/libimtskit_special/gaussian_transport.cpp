@@ -54,12 +54,12 @@ namespace {
 
     auto bimodal_value_and_stats(
         const Tensor &x,
-        const Tensor &mu,
-        const Tensor &sigma // trailing comma
+        const Tensor &μ, // means
+        const Tensor &σ  // sigmas
     ) -> std::tuple<Tensor, Tensor, Tensor> {
-        const Tensor mu_abs = mu.abs();
-        const Tensor z_plus = (x + mu_abs) / sigma;
-        const Tensor z_minus = (x - mu_abs) / sigma;
+        const Tensor μ_abs = μ.abs();
+        const Tensor z_plus = (x + μ_abs) / σ;
+        const Tensor z_minus = (x - μ_abs) / σ;
         const Tensor log_p =
             LOG_HALF + at::logaddexp(log_ndtr(z_plus), log_ndtr(z_minus));
         const Tensor log_q =
@@ -81,103 +81,100 @@ namespace {
      */
     auto bimodal_to_gaussian_derivatives(
         const Tensor &x,
-        const Tensor &mu,
-        const Tensor &sigma,
-        const Tensor &y // trailing comma
+        const Tensor &μ,  // means
+        const Tensor &σ,  // sigmas
+        const Tensor &y   // trailing comma
     ) -> std::tuple<Tensor, Tensor, Tensor> {
-        const Tensor mu_abs = mu.abs();
-        const Tensor z_plus = (x + mu_abs) / sigma;
-        const Tensor z_minus = (x - mu_abs) / sigma;
-        const Tensor log_sigma = sigma.log();
-        const Tensor mu_sign = mu.sign();
+        const Tensor μ_abs = μ.abs();
+        const Tensor z_plus = (x + μ_abs) / σ;
+        const Tensor z_minus = (x - μ_abs) / σ;
+        const Tensor log_σ = σ.log();
+        const Tensor μ_sign = μ.sign();
         const Tensor y2 = y.square();
         // Evaluate the two mode contributions in log space to avoid tail underflow.
-        const Tensor log_phi_plus = LOG_HALF + 0.5 * (y2 - z_plus.square()) - log_sigma;
-        const Tensor log_phi_minus =
-            LOG_HALF + 0.5 * (y2 - z_minus.square()) - log_sigma;
-        const Tensor hi = maximum(log_phi_plus, log_phi_minus);
-        const Tensor lo = minimum(log_phi_plus, log_phi_minus);
+        const Tensor log_ϕ_plus = LOG_HALF + 0.5 * (y2 - z_plus.square()) - log_σ;
+        const Tensor log_ϕ_minus = LOG_HALF + 0.5 * (y2 - z_minus.square()) - log_σ;
+        const Tensor hi = maximum(log_ϕ_plus, log_ϕ_minus);
+        const Tensor lo = minimum(log_ϕ_plus, log_ϕ_minus);
 
         // The analytic slope is in [exp(-½(m/σ)²)/σ, 1/σ]; clamp only to absorb drift.
-        const Tensor lower_bound = exp(-0.5 * (mu_abs / sigma).square()) / sigma;
-        const Tensor upper_bound = sigma.reciprocal();
+        const Tensor lower_bound = exp(-0.5 * (μ_abs / σ).square()) / σ;
+        const Tensor upper_bound = σ.reciprocal();
 
         const Tensor d_x =
-            exp(logaddexp(log_phi_plus, log_phi_minus))
-                .clamp_(lower_bound, upper_bound);
-        const Tensor d_mu_abs =
-            sign(log_phi_plus - log_phi_minus) * exp(hi + log1p(-exp(lo - hi)));
-        const Tensor d_mu = mu_sign * d_mu_abs.clamp_(-upper_bound, upper_bound);
-        const Tensor d_sigma = -(x * d_x + mu_abs * d_mu_abs) / sigma;
+            exp(logaddexp(log_ϕ_plus, log_ϕ_minus)).clamp_(lower_bound, upper_bound);
+        const Tensor d_μ_abs =
+            sign(log_ϕ_plus - log_ϕ_minus) * exp(hi + log1p(-exp(lo - hi)));
+        const Tensor d_μ = μ_sign * d_μ_abs.clamp_(-upper_bound, upper_bound);
+        const Tensor d_σ = -(x * d_x + μ_abs * d_μ_abs) / σ;
 
-        return {d_x, d_mu, d_sigma};
+        return {d_x, d_μ, d_σ};
     }
 
     auto bimodal_to_gaussian_derivatives2(
         const Tensor &x,
-        const Tensor &mu,
-        const Tensor &sigma,
-        const Tensor &y // trailing comma
+        const Tensor &μ,  // means
+        const Tensor &σ,  // sigmas
+        const Tensor &y   // trailing comma
     ) -> std::tuple<Tensor, Tensor, Tensor, Tensor, Tensor, Tensor> {
-        const Tensor mu_abs = mu.abs();
-        const Tensor z_plus = (x + mu_abs) / sigma;
-        const Tensor z_minus = (x - mu_abs) / sigma;
-        const Tensor log_sigma = sigma.log();
-        const Tensor mu_sign = mu.sign();
+        const Tensor μ_abs = μ.abs();
+        const Tensor z_plus = (x + μ_abs) / σ;
+        const Tensor z_minus = (x - μ_abs) / σ;
+        const Tensor log_σ = σ.log();
+        const Tensor μ_sign = μ.sign();
         const Tensor y2 = y.square();
-        const Tensor log_phi_plus = 0.5 * (y2 - z_plus.square()) - log_sigma + LOG_HALF;
-        const Tensor log_phi_minus =
-            0.5 * (y2 - z_minus.square()) - log_sigma + LOG_HALF;
-        const Tensor log_norm = at::logaddexp(log_phi_plus, log_phi_minus);
+        const Tensor log_ϕ_plus = 0.5 * (y2 - z_plus.square()) - log_σ + LOG_HALF;
+        const Tensor log_ϕ_minus = 0.5 * (y2 - z_minus.square()) - log_σ + LOG_HALF;
+        const Tensor log_norm = at::logaddexp(log_ϕ_plus, log_ϕ_minus);
 
         Tensor d_x = log_norm.exp();
-        const Tensor w_plus = (log_phi_plus - log_norm).exp();
-        const Tensor w_minus = (log_phi_minus - log_norm).exp();
-        const Tensor d_mu_abs = d_x * (w_plus - w_minus);
-        const Tensor d_sigma_exact =
-            -(0.5 * (z_plus + z_minus) * d_x + (mu_abs / sigma) * d_mu_abs);
+        const Tensor w_plus = (log_ϕ_plus - log_norm).exp();
+        const Tensor w_minus = (log_ϕ_minus - log_norm).exp();
+        const Tensor d_μ_abs = d_x * (w_plus - w_minus);
+        const Tensor d_σ_exact =
+            -(0.5 * (z_plus + z_minus) * d_x + (μ_abs / σ) * d_μ_abs);
 
-        const Tensor lower_bound = (-0.5 * (mu_abs / sigma).square()).exp() / sigma;
-        const Tensor upper_bound = sigma.reciprocal();
+        const Tensor lower_bound = (-0.5 * (μ_abs / σ).square()).exp() / σ;
+        const Tensor upper_bound = σ.reciprocal();
         // TODO: shouldn't this clamp be applied immediately?
         d_x = d_x.clamp_(lower_bound, upper_bound);
-        const Tensor d_mu = mu_sign * d_mu_abs.clamp_(-upper_bound, upper_bound);
+        const Tensor d_μ = μ_sign * d_μ_abs.clamp_(-upper_bound, upper_bound);
 
         // Reuse d_x as the common scale so only the normalized two-mode weights
         // need to be carried into the second-derivative terms.
         const Tensor z_avg = z_plus * w_plus + z_minus * w_minus;
         const Tensor z_diff = z_plus * w_plus - z_minus * w_minus;
         const Tensor z2_avg = z_plus.square() * w_plus + z_minus.square() * w_minus;
-        const Tensor z_term_sum = d_x * z_avg / sigma;
-        const Tensor z_term_diff = d_x * z_diff / sigma;
-        const Tensor z2_term_sum = d_x * z2_avg / sigma;
+        const Tensor z_term_sum = d_x * z_avg / σ;
+        const Tensor z_term_diff = d_x * z_diff / σ;
+        const Tensor z2_term_sum = d_x * z2_avg / σ;
 
         const Tensor d2_x = y * d_x.square() - z_term_sum;
-        const Tensor d2_mu = mu_sign * (y * d_x * d_mu_abs - z_term_diff);
-        const Tensor d2_sigma = y * d_x * d_sigma_exact - d_x / sigma + z2_term_sum;
+        const Tensor d2_μ = μ_sign * (y * d_x * d_μ_abs - z_term_diff);
+        const Tensor d2_σ = y * d_x * d_σ_exact - d_x / σ + z2_term_sum;
 
-        return {d_x, d_mu, d_sigma_exact, d2_x, d2_mu, d2_sigma};
+        return {d_x, d_μ, d_σ_exact, d2_x, d2_μ, d2_σ};
     }
 
     auto gaussian_to_bimodal_guess(
         const Tensor &x,
-        const Tensor &mu,
-        const Tensor &sigma // trailing comma
+        const Tensor &μ,
+        const Tensor &σ // trailing comma
     ) -> Tensor {
         // Match the slope at the origin with the hard-bend surrogate to get a cheap
         // initial guess for the safeguarded Newton iteration.
-        const Tensor lambda = exp(-0.5 * (mu / sigma).square()) / sigma;
-        return hard_bend(x, lambda, mu, sigma.reciprocal());
+        const Tensor λ = exp(-0.5 * (μ / σ).square()) / σ;
+        return hard_bend(x, λ, μ, σ.reciprocal());
     }
 
     auto mixture_value_and_stats(
         const Tensor &x,
-        const Tensor &weights,
-        const Tensor &mus,
-        const Tensor &sigmas // trailing comma
+        const Tensor &ω,  // weights
+        const Tensor &μ,  // means
+        const Tensor &σ   // sigmas
     ) -> std::tuple<Tensor, Tensor, Tensor> {
-        const Tensor z = (x.unsqueeze(-1) - mus) / sigmas;
-        const Tensor log_w = weights.log();
+        const Tensor z = (x.unsqueeze(-1) - μ) / σ;
+        const Tensor log_w = ω.log();
         const Tensor log_p = logsumexp(log_w + log_ndtr(z), -1);
         const Tensor log_q = logsumexp(log_w + log_ndtr(-z), -1);
         const Tensor lower = std::get<0>(z.min(-1));
@@ -201,98 +198,94 @@ namespace {
      */
     auto mixture_to_gaussian_derivatives(
         const Tensor &x,
-        const Tensor &weights,
-        const Tensor &mus,
-        const Tensor &sigmas,
-        const Tensor &y // trailing comma
+        const Tensor &ω,  // weights
+        const Tensor &μ,  // means
+        const Tensor &σ,  // sigmas
+        const Tensor &y   // trailing comma
     ) -> std::tuple<Tensor, Tensor, Tensor, Tensor> {
-        const Tensor z = (x.unsqueeze(-1) - mus) / sigmas;
-        const Tensor log_w = weights.log();
-        const Tensor log_sigmas = sigmas.log();
+        const Tensor z = (x.unsqueeze(-1) - μ) / σ;
+        const Tensor log_ω = ω.log();
+        const Tensor log_σ = σ.log();
         const Tensor y2 = y.square();
         // exp(½(y² - zₖ²)) = φ(zₖ) / φ(y)
         const Tensor log_ratio = 0.5 * (y2.unsqueeze(-1) - z.square());
         // (ωₖ / σₖ) exp(½(y² - zₖ²)) appears in ∂y/∂x, ∂y/∂μₖ, and ∂y/∂σₖ.
-        const Tensor scaled_ratio = exp(log_ratio + log_w - log_sigmas);
+        const Tensor scaled_ratio = exp(log_ratio + log_ω - log_σ);
 
         const Tensor d_x = scaled_ratio.sum(-1);
-        const Tensor d_mus = -scaled_ratio;
-        const Tensor d_sigmas = z * -scaled_ratio;
+        const Tensor d_μ = -scaled_ratio;
+        const Tensor d_σ = z * -scaled_ratio;
 
         // ∂y/∂ωₖ = √(2π) ℯ^{½y²}⋅(Φ(zₖ) - (1/n)∑ⱼΦ(zⱼ)).
         // Factor max(log Φ(±zₖ)) to keep the centered CDF difference in a stable range.
         const Tensor log_pdf_u = (-0.5 * (LOG_2PI + y2)).unsqueeze(-1);
         // When y≥0, use Φ(z) = 1 - Φ(-z) to avoid cancellation between CDFs close to 1.
         const Tensor sign = where(y < 0, 1.0, -1.0).to(y.dtype()).unsqueeze(-1);
-        const Tensor log_phi = log_ndtr(sign * z);
-        const Tensor log_phi_max = std::get<0>(log_phi.max(-1, true));
-        const Tensor scaled_phi = exp(log_phi - log_phi_max);
-        const Tensor centered_scaled_phi = scaled_phi - scaled_phi.mean(-1, true);
-        const Tensor d_weights =
-            sign * exp(log_phi_max - log_pdf_u) * centered_scaled_phi;
+        const Tensor log_ϕ = log_ndtr(sign * z);
+        const Tensor log_ϕ_max = std::get<0>(log_ϕ.max(-1, true));
+        const Tensor ϕ_scaled = exp(log_ϕ - log_ϕ_max);
+        const Tensor ϕ_centered = ϕ_scaled - ϕ_scaled.mean(-1, true);
+        const Tensor d_ω = sign * exp(log_ϕ_max - log_pdf_u) * ϕ_centered;
 
-        return {d_x, d_weights, d_mus, d_sigmas};
+        return {d_x, d_ω, d_μ, d_σ};
     }
 
     auto mixture_to_gaussian_derivatives2(
         const Tensor &x,
-        const Tensor &weights,
-        const Tensor &mus,
-        const Tensor &sigmas,
-        const Tensor &y // trailing comma
+        const Tensor &ω,  // weights
+        const Tensor &μ,  // means
+        const Tensor &σ,  // sigmas
+        const Tensor &y   // trailing comma
     ) -> std::tuple<Tensor, Tensor, Tensor, Tensor, Tensor, Tensor, Tensor, Tensor> {
-        const Tensor z = (x.unsqueeze(-1) - mus) / sigmas;
-        const Tensor log_w = weights.log();
-        const Tensor log_sigmas = sigmas.log();
+        const Tensor z = (x.unsqueeze(-1) - μ) / σ;
+        const Tensor log_w = ω.log();
+        const Tensor log_σ = σ.log();
         const Tensor y2 = y.square();
         const Tensor log_ratio = 0.5 * (y2.unsqueeze(-1) - z.square());
-        const Tensor scaled_ratio = (log_ratio + log_w - log_sigmas).exp();
+        const Tensor scaled_ratio = (log_ratio + log_w - log_σ).exp();
 
         const Tensor d_x = scaled_ratio.sum(-1);
-        const Tensor d_mus = -scaled_ratio;
-        const Tensor d_sigmas = -z * scaled_ratio;
+        const Tensor d_μ = -scaled_ratio;
+        const Tensor d_σ = -z * scaled_ratio;
 
         const Tensor log_pdf_u = (-0.5 * (LOG_2PI + y2)).unsqueeze(-1);
         // When y≥0, use Φ(z) = 1 - Φ(-z) to avoid cancellation between CDFs close to 1.
         const Tensor sign = where(y < 0, 1.0, -1.0).to(y.dtype()).unsqueeze(-1);
-        const Tensor log_phi = log_ndtr(sign * z);
-        const Tensor log_phi_max = std::get<0>(log_phi.max(-1, true));
-        const Tensor scaled_phi = (log_phi - log_phi_max).exp();
-        const Tensor centered_scaled_phi = scaled_phi - scaled_phi.mean(-1, true);
-        const Tensor d_weights =
-            sign * (log_phi_max - log_pdf_u).exp() * centered_scaled_phi;
+        const Tensor log_ϕ = log_ndtr(sign * z);
+        const Tensor log_ϕ_max = std::get<0>(log_ϕ.max(-1, true));
+        const Tensor ϕ_scaled = (log_ϕ - log_ϕ_max).exp();
+        const Tensor ϕ_centered = ϕ_scaled - ϕ_scaled.mean(-1, true);
+        const Tensor d_ω = sign * (log_ϕ_max - log_pdf_u).exp() * ϕ_centered;
 
         // Eₖ / σₖ reappears in multiple mixed second derivatives, so keep that
         // common factor grouped before forming the final Jacobian entries.
-        const Tensor e_over_sigma = (log_ratio - log_sigmas).exp();
-        const Tensor d2_x = y * d_x.square() + (d_sigmas / sigmas).sum(-1);
-        const Tensor d2_weights =                           // <br>
-            y.unsqueeze(-1) * d_x.unsqueeze(-1) * d_weights // <br>
-            + e_over_sigma                                  // <br>
-            - e_over_sigma.mean(-1, true);
-        const Tensor d2_mus =
-            y.unsqueeze(-1) * d_x.unsqueeze(-1) * d_mus - d_sigmas / sigmas;
-        const Tensor d2_sigmas = y.unsqueeze(-1) * d_x.unsqueeze(-1) * d_sigmas
-            + (z.square() - 1) * scaled_ratio / sigmas;
+        const Tensor e_over_σ = (log_ratio - log_σ).exp();
+        const Tensor d2_x = y * d_x.square() + (d_σ / σ).sum(-1);
+        const Tensor d2_ω =                           // <br>
+            y.unsqueeze(-1) * d_x.unsqueeze(-1) * d_ω // <br>
+            + e_over_σ                                // <br>
+            - e_over_σ.mean(-1, true);
+        const Tensor d2_μ = y.unsqueeze(-1) * d_x.unsqueeze(-1) * d_μ - d_σ / σ;
+        const Tensor d2_σ = y.unsqueeze(-1) * d_x.unsqueeze(-1) * d_σ
+            + (z.square() - 1) * scaled_ratio / σ;
 
-        return {d_x, d_weights, d_mus, d_sigmas, d2_x, d2_weights, d2_mus, d2_sigmas};
+        return {d_x, d_ω, d_μ, d_σ, d2_x, d2_ω, d2_μ, d2_σ};
     }
 
     auto bimodal_to_gaussian_with_grad_impl(
         const Tensor &x,
-        const Tensor &mu,
-        const Tensor &sigma // trailing comma
+        const Tensor &μ,
+        const Tensor &σ // trailing comma
     ) -> std::tuple<Tensor, Tensor> {
-        const auto [fx, z_plus, z_minus] = bimodal_value_and_stats(x, mu, sigma);
-        const Tensor log_sigma = sigma.log();
-        const Tensor lower_bound = exp(-0.5 * (mu / sigma).square()) / sigma;
-        const Tensor upper_bound = sigma.reciprocal();
+        const auto [fx, z_plus, z_minus] = bimodal_value_and_stats(x, μ, σ);
+        const Tensor log_σ = σ.log();
+        const Tensor lower_bound = exp(-0.5 * (μ / σ).square()) / σ;
+        const Tensor upper_bound = σ.reciprocal();
         const Tensor y2 = fx.square();
-        const Tensor log_phi_plus = 0.5 * (y2 - z_plus.square()) - log_sigma + LOG_HALF;
-        const Tensor log_phi_minus =
-            0.5 * (y2 - z_minus.square()) - log_sigma + LOG_HALF;
-        const Tensor d_fx =                             // <br>
-            exp(logaddexp(log_phi_plus, log_phi_minus)) // <br>
+        const Tensor log_ϕ_plus = 0.5 * (y2 - z_plus.square()) - log_σ + LOG_HALF;
+        const Tensor log_ϕ_minus = 0.5 * (y2 - z_minus.square()) - log_σ + LOG_HALF;
+        const Tensor d_fx =                         // <br>
+            exp(logaddexp(log_ϕ_plus, log_ϕ_minus)) // <br>
                 .clamp_(lower_bound, upper_bound);
 
         return {fx, d_fx};
@@ -300,16 +293,16 @@ namespace {
 
     auto gaussian_to_bimodal_with_grad_impl(
         const Tensor &y,
-        const Tensor &mu,
-        const Tensor &sigma,
+        const Tensor &μ,
+        const Tensor &σ,
         const int64_t maxiter // trailing comma
     ) -> std::tuple<Tensor, Tensor> {
-        const Tensor m = mu.abs();
-        Tensor lower = sigma * y - m;
-        Tensor upper = sigma * y + m;
-        Tensor x = gaussian_to_bimodal_guess(y, mu, sigma);
+        const Tensor μ_abs = μ.abs();
+        Tensor lower = σ * y - μ_abs;
+        Tensor upper = σ * y + μ_abs;
+        Tensor x = gaussian_to_bimodal_guess(y, μ, σ);
         x = x.clamp_(lower, upper);
-        auto [fx, d_fx] = bimodal_to_gaussian_with_grad_impl(x, mu, sigma);
+        auto [fx, d_fx] = bimodal_to_gaussian_with_grad_impl(x, μ, σ);
         Tensor residual = fx - y;
 
         for (int64_t i = 0; i < maxiter; ++i) {
@@ -324,7 +317,7 @@ namespace {
                 x_newton,
                 x_bisect // trailing comma
             ).clamp_(lower, upper);
-            std::tie(fx, d_fx) = bimodal_to_gaussian_with_grad_impl(x, mu, sigma);
+            std::tie(fx, d_fx) = bimodal_to_gaussian_with_grad_impl(x, μ, σ);
             residual = fx - y;
         }
 
@@ -333,34 +326,34 @@ namespace {
 
     auto mixture_to_gaussian_with_grad_impl(
         const Tensor &x,
-        const Tensor &weights,
-        const Tensor &mus,
-        const Tensor &sigmas // trailing comma
+        const Tensor &ω,  // weights
+        const Tensor &μ,  // means
+        const Tensor &σ   // sigmas
     ) -> std::tuple<Tensor, Tensor> {
-        const auto [fx, z, log_w] = mixture_value_and_stats(x, weights, mus, sigmas);
-        const Tensor log_sigmas = sigmas.log();
+        const auto [fx, z, log_ω] = mixture_value_and_stats(x, ω, μ, σ);
+        const Tensor log_σ = σ.log();
         const Tensor log_ratio = 0.5 * (fx.square().unsqueeze(-1) - z.square());
-        const Tensor d_fx = exp(log_ratio + log_w - log_sigmas).sum(-1);
+        const Tensor d_fx = exp(log_ratio + log_ω - log_σ).sum(-1);
         return {fx, d_fx};
     }
 
     auto gaussian_to_mixture_with_grad_impl(
         const Tensor &y,
-        const Tensor &weights,
-        const Tensor &mus,
-        const Tensor &sigmas,
+        const Tensor &ω,  // weights
+        const Tensor &μ,  // means
+        const Tensor &σ,  // sigmas
         const int64_t maxiter // trailing comma
     ) -> std::tuple<Tensor, Tensor> {
         // Each component alone would invert y to xₖ = μₖ + σₖy. The mixture inverse
         // must lie between the smallest and largest of these affine tail candidates,
         // so we use their pointwise min/max as a safe bracket and their weighted mean
         // as a cheap initial guess for the safeguarded Newton iteration.
-        const Tensor lines = mus + sigmas * y.unsqueeze(-1);
+        const Tensor lines = μ + σ * y.unsqueeze(-1);
         Tensor lower = std::get<0>(lines.min(-1));
         Tensor upper = std::get<0>(lines.max(-1));
-        Tensor x = at::linalg_vecdot(weights, lines, -1);
+        Tensor x = at::linalg_vecdot(ω, lines, -1);
         x = x.clamp_(lower, upper);
-        auto [fx, d_fx] = mixture_to_gaussian_with_grad_impl(x, weights, mus, sigmas);
+        auto [fx, d_fx] = mixture_to_gaussian_with_grad_impl(x, ω, μ, σ);
         Tensor residual = fx - y;
 
         for (int64_t i = 0; i < maxiter; ++i) {
@@ -375,8 +368,7 @@ namespace {
                 x_newton,
                 x_bisect // trailing comma
             ).clamp_(lower, upper);
-            std::tie(fx, d_fx) =
-                mixture_to_gaussian_with_grad_impl(x, weights, mus, sigmas);
+            std::tie(fx, d_fx) = mixture_to_gaussian_with_grad_impl(x, ω, μ, σ);
             residual = fx - y;
         }
 
@@ -385,39 +377,38 @@ namespace {
 
     auto bimodal_to_gaussian_impl(
         const Tensor &x,
-        const Tensor &mu,
-        const Tensor &sigma // trailing comma
+        const Tensor &μ,
+        const Tensor &σ // trailing comma
     ) -> Tensor {
-        return std::get<0>(bimodal_value_and_stats(x, mu, sigma));
+        return std::get<0>(bimodal_value_and_stats(x, μ, σ));
     }
 
     auto gaussian_to_bimodal_impl(
         const Tensor &y,
-        const Tensor &mu,
-        const Tensor &sigma,
+        const Tensor &μ,
+        const Tensor &σ,
         const int64_t maxiter // trailing comma
     ) -> Tensor {
-        return std::get<0>(gaussian_to_bimodal_with_grad_impl(y, mu, sigma, maxiter));
+        return std::get<0>(gaussian_to_bimodal_with_grad_impl(y, μ, σ, maxiter));
     }
 
     auto mixture_to_gaussian_impl(
         const Tensor &x,
-        const Tensor &weights,
-        const Tensor &mus,
-        const Tensor &sigmas // trailing comma
+        const Tensor &ω,  // weights
+        const Tensor &μ,  // means
+        const Tensor &σ   // sigmas
     ) -> Tensor {
-        return std::get<0>(mixture_value_and_stats(x, weights, mus, sigmas));
+        return std::get<0>(mixture_value_and_stats(x, ω, μ, σ));
     }
 
     auto gaussian_to_mixture_impl(
         const Tensor &y,
-        const Tensor &weights,
-        const Tensor &mus,
-        const Tensor &sigmas,
+        const Tensor &ω,  // weights
+        const Tensor &μ,  // means
+        const Tensor &σ,  // sigmas
         const int64_t maxiter // trailing comma
     ) -> Tensor {
-        return std::get<0>(
-            gaussian_to_mixture_with_grad_impl(y, weights, mus, sigmas, maxiter));
+        return std::get<0>(gaussian_to_mixture_with_grad_impl(y, ω, μ, σ, maxiter));
     }
 
     struct BimodalToGaussian : Function<BimodalToGaussian> {
@@ -426,11 +417,11 @@ namespace {
         [[maybe_unused]] static auto forward(
             AutogradContext *ctx,
             const Tensor &x,
-            const Tensor &mu,
-            const Tensor &sigma // trailing comma
+            const Tensor &μ,
+            const Tensor &σ // trailing comma
         ) -> Tensor {
-            const Tensor y = bimodal_to_gaussian_impl(x, mu, sigma);
-            ctx->save_for_backward({x, mu, sigma, y});
+            const Tensor y = bimodal_to_gaussian_impl(x, μ, σ);
+            ctx->save_for_backward({x, μ, σ, y});
             return y;
         }
 
@@ -440,19 +431,14 @@ namespace {
         ) -> variable_list {
             const auto saved = ctx->get_saved_variables();
             const Tensor &x = saved[0];
-            const Tensor &mu = saved[1];
-            const Tensor &sigma = saved[2];
+            const Tensor &μ = saved[1];
+            const Tensor &σ = saved[2];
             const Tensor &y = saved[3];
 
             const Tensor &g = grad_output[0];
-            const auto [d_x, d_mu, d_sigma] =
-                bimodal_to_gaussian_derivatives(x, mu, sigma, y);
+            const auto [d_x, d_μ, d_σ] = bimodal_to_gaussian_derivatives(x, μ, σ, y);
 
-            return {
-                g * d_x,
-                g * d_mu,
-                g * d_sigma,
-            };
+            return {g * d_x, g * d_μ, g * d_σ};
         }
     };
 
@@ -462,11 +448,11 @@ namespace {
         [[maybe_unused]] static auto forward(
             AutogradContext *ctx,
             const Tensor &x,
-            const Tensor &mu,
-            const Tensor &sigma // trailing comma
+            const Tensor &μ,
+            const Tensor &σ // trailing comma
         ) -> variable_list {
-            const auto [y, d_x] = bimodal_to_gaussian_with_grad_impl(x, mu, sigma);
-            ctx->save_for_backward({x, mu, sigma, y});
+            const auto [y, d_x] = bimodal_to_gaussian_with_grad_impl(x, μ, σ);
+            ctx->save_for_backward({x, μ, σ, y});
             return {y, d_x};
         }
 
@@ -476,8 +462,8 @@ namespace {
         ) -> variable_list {
             const auto saved = ctx->get_saved_variables();
             const Tensor &x = saved[0];
-            const Tensor &mu = saved[1];
-            const Tensor &sigma = saved[2];
+            const Tensor &μ = saved[1];
+            const Tensor &σ = saved[2];
             const Tensor &y = saved[3];
 
             const Tensor &grad_y = grad_output[0];
@@ -485,16 +471,16 @@ namespace {
 
             // clang-format off
             const auto [
-                d_x, d_mu, d_sigma,
-                d2_x, d2_mu, d2_sigma
-            ] = bimodal_to_gaussian_derivatives2(x, mu, sigma, y);
+                d_x, d_μ, d_σ,
+                d2_x, d2_μ, d2_σ
+            ] = bimodal_to_gaussian_derivatives2(x, μ, σ, y);
             // clang-format on
 
             return {
                 // clang-format off
-                grad_y * d_x     + grad_dy * d2_x    ,
-                grad_y * d_mu    + grad_dy * d2_mu   ,
-                grad_y * d_sigma + grad_dy * d2_sigma,
+                grad_y * d_x + grad_dy * d2_x,
+                grad_y * d_μ + grad_dy * d2_μ,
+                grad_y * d_σ + grad_dy * d2_σ,
                 // clang-format on
             };
         }
@@ -506,12 +492,12 @@ namespace {
         [[maybe_unused]] static auto forward(
             AutogradContext *ctx,
             const Tensor &y,
-            const Tensor &mu,
-            const Tensor &sigma,
+            const Tensor &μ,
+            const Tensor &σ,
             const int64_t maxiter // trailing comma
         ) -> Tensor {
-            const Tensor x = gaussian_to_bimodal_impl(y, mu, sigma, maxiter);
-            ctx->save_for_backward({x, mu, sigma, y});
+            const Tensor x = gaussian_to_bimodal_impl(y, μ, σ, maxiter);
+            ctx->save_for_backward({x, μ, σ, y});
             return x;
         }
 
@@ -521,26 +507,20 @@ namespace {
         ) -> variable_list {
             const auto saved = ctx->get_saved_variables();
             const Tensor &x = saved[0];
-            const Tensor &mu = saved[1];
-            const Tensor &sigma = saved[2];
+            const Tensor &μ = saved[1];
+            const Tensor &σ = saved[2];
             const Tensor &y = saved[3];
             const Tensor &g = grad_output[0];
 
-            const auto [d_x, d_mu, d_sigma] =
-                bimodal_to_gaussian_derivatives(x, mu, sigma, y);
+            const auto [d_x, d_μ, d_σ] = bimodal_to_gaussian_derivatives(x, μ, σ, y);
 
-            const Tensor upper_bound = sigma * exp(0.5 * (mu / sigma).square());
+            const Tensor upper_bound = σ * exp(0.5 * (μ / σ).square());
 
-            const Tensor grad_y = clamp(d_x.reciprocal(), sigma, upper_bound);
-            const Tensor grad_mu = clamp(-d_mu * grad_y, -1, +1);
-            const Tensor grad_sigma = -d_sigma * grad_y;
+            const Tensor grad_y = clamp(d_x.reciprocal(), σ, upper_bound);
+            const Tensor grad_μ = clamp(-d_μ * grad_y, -1, +1);
+            const Tensor grad_σ = -d_σ * grad_y;
 
-            return {
-                g * grad_y,
-                g * grad_mu,
-                g * grad_sigma,
-                Tensor(),
-            };
+            return {g * grad_y, g * grad_μ, g * grad_σ, Tensor()};
         }
     };
 
@@ -550,13 +530,12 @@ namespace {
         [[maybe_unused]] static auto forward(
             AutogradContext *ctx,
             const Tensor &y,
-            const Tensor &mu,
-            const Tensor &sigma,
+            const Tensor &μ,
+            const Tensor &σ,
             const int64_t maxiter // trailing comma
         ) -> variable_list {
-            const auto [x, d_fx] =
-                gaussian_to_bimodal_with_grad_impl(y, mu, sigma, maxiter);
-            ctx->save_for_backward({x, mu, sigma, y});
+            const auto [x, d_fx] = gaussian_to_bimodal_with_grad_impl(y, μ, σ, maxiter);
+            ctx->save_for_backward({x, μ, σ, y});
             return {x, d_fx};
         }
 
@@ -566,8 +545,8 @@ namespace {
         ) -> variable_list {
             const auto saved = ctx->get_saved_variables();
             const Tensor &x = saved[0];
-            const Tensor &mu = saved[1];
-            const Tensor &sigma = saved[2];
+            const Tensor &μ = saved[1];
+            const Tensor &σ = saved[2];
             const Tensor &fx = saved[3];
 
             const Tensor &grad_x = grad_output[0];
@@ -575,29 +554,29 @@ namespace {
 
             // clang-format off
             const auto [
-                d_x, d_mu, d_sigma,
-                d2_x, d2_mu, d2_sigma
-            ] = bimodal_to_gaussian_derivatives2(x, mu, sigma, fx);
+                d_x, d_μ, d_σ,
+                d2_x, d2_μ, d2_σ
+            ] = bimodal_to_gaussian_derivatives2(x, μ, σ, fx);
             // clang-format on
             const Tensor dx_inv = d_x.reciprocal();
 
-            const Tensor upper_bound = sigma * (0.5 * (mu / sigma).square()).exp();
-            const Tensor d_y = clamp(dx_inv, sigma, upper_bound);
-            const Tensor d_mu_inv = clamp(-d_mu * dx_inv, -1, +1);
-            const Tensor d_sigma_inv = -d_sigma * dx_inv;
+            const Tensor upper_bound = σ * (0.5 * (μ / σ).square()).exp();
+            const Tensor d_y = clamp(dx_inv, σ, upper_bound);
+            const Tensor d_μ_inv = clamp(-d_μ * dx_inv, -1, +1);
+            const Tensor d_σ_inv = -d_σ * dx_inv;
 
             // j = ∂x/∂y = (∂T/∂x)⁻¹, so differentiating the inverse map once more
             // introduces the cubic power of dx_inv in these Jacobian-output terms.
             const Tensor dx_inv3 = dx_inv.pow(3);
             const Tensor j_y = -d2_x * dx_inv3;
-            const Tensor j_mu = (d2_x * d_mu - d2_mu * d_x) * dx_inv3;
-            const Tensor j_sigma = (d2_x * d_sigma - d2_sigma * d_x) * dx_inv3;
+            const Tensor j_μ = (d2_x * d_μ - d2_μ * d_x) * dx_inv3;
+            const Tensor j_σ = (d2_x * d_σ - d2_σ * d_x) * dx_inv3;
 
             return {
                 // clang-format off
-                grad_x * d_y         + grad_dx * j_y    ,
-                grad_x * d_mu_inv    + grad_dx * j_mu   ,
-                grad_x * d_sigma_inv + grad_dx * j_sigma,
+                grad_x * d_y     + grad_dx * j_y,
+                grad_x * d_μ_inv + grad_dx * j_μ,
+                grad_x * d_σ_inv + grad_dx * j_σ,
                 Tensor()
                 // clang-format on
             };
@@ -610,12 +589,12 @@ namespace {
         [[maybe_unused]] static auto forward(
             AutogradContext *ctx,
             const Tensor &x,
-            const Tensor &weights,
-            const Tensor &mus,
-            const Tensor &sigmas // trailing comma
+            const Tensor &ω,  // weights
+            const Tensor &μ,  // means
+            const Tensor &σ   // sigmas
         ) -> Tensor {
-            const Tensor y = mixture_to_gaussian_impl(x, weights, mus, sigmas);
-            ctx->save_for_backward({x, weights, mus, sigmas, y});
+            const Tensor y = mixture_to_gaussian_impl(x, ω, μ, σ);
+            ctx->save_for_backward({x, ω, μ, σ, y});
             return y;
         }
 
@@ -625,21 +604,21 @@ namespace {
         ) -> variable_list {
             const auto saved = ctx->get_saved_variables();
             const Tensor &x = saved[0];
-            const Tensor &weights = saved[1];
-            const Tensor &mus = saved[2];
-            const Tensor &sigmas = saved[3];
+            const Tensor &ω = saved[1];
+            const Tensor &μ = saved[2];
+            const Tensor &σ = saved[3];
             const Tensor &y = saved[4];
 
             const Tensor &g = grad_output[0];
 
-            const auto [d_values, d_weights, d_mus, d_sigmas] =
-                mixture_to_gaussian_derivatives(x, weights, mus, sigmas, y);
+            const auto [d_x, d_ω, d_μ, d_σ] =
+                mixture_to_gaussian_derivatives(x, ω, μ, σ, y);
             return {
                 // clang-format off
-                g               * d_values  ,
-                g.unsqueeze(-1) * d_weights ,
-                g.unsqueeze(-1) * d_mus     ,
-                g.unsqueeze(-1) * d_sigmas  ,
+                g               * d_x,
+                g.unsqueeze(-1) * d_ω,
+                g.unsqueeze(-1) * d_μ,
+                g.unsqueeze(-1) * d_σ,
                 // clang-format on
             };
         }
@@ -651,13 +630,12 @@ namespace {
         [[maybe_unused]] static auto forward(
             AutogradContext *ctx,
             const Tensor &x,
-            const Tensor &weights,
-            const Tensor &mus,
-            const Tensor &sigmas // trailing comma
+            const Tensor &ω,
+            const Tensor &μ,
+            const Tensor &σ // trailing comma
         ) -> variable_list {
-            const auto [y, d_x] =
-                mixture_to_gaussian_with_grad_impl(x, weights, mus, sigmas);
-            ctx->save_for_backward({x, weights, mus, sigmas, y});
+            const auto [y, d_x] = mixture_to_gaussian_with_grad_impl(x, ω, μ, σ);
+            ctx->save_for_backward({x, ω, μ, σ, y});
             return {y, d_x};
         }
 
@@ -667,9 +645,9 @@ namespace {
         ) -> variable_list {
             const auto saved = ctx->get_saved_variables();
             const Tensor &x = saved[0];
-            const Tensor &weights = saved[1];
-            const Tensor &mus = saved[2];
-            const Tensor &sigmas = saved[3];
+            const Tensor &ω = saved[1];
+            const Tensor &μ = saved[2];
+            const Tensor &σ = saved[3];
             const Tensor &y = saved[4];
 
             const Tensor &grad_y = grad_output[0];
@@ -677,17 +655,17 @@ namespace {
 
             // clang-format off
             const auto [
-                d_x, d_weights, d_mus, d_sigmas,
-                d2_x, d2_weights, d2_mus, d2_sigmas
-            ] = mixture_to_gaussian_derivatives2(x, weights, mus, sigmas, y);
+                d_x, d_ω, d_μ, d_σ,
+                d2_x, d2_ω, d2_μ, d2_σ
+            ] = mixture_to_gaussian_derivatives2(x, ω, μ, σ, y);
             // clang-format on
 
             return {
                 // clang-format off
-                grad_y               * d_x       + grad_dy               * d2_x,
-                grad_y.unsqueeze(-1) * d_weights + grad_dy.unsqueeze(-1) * d2_weights,
-                grad_y.unsqueeze(-1) * d_mus     + grad_dy.unsqueeze(-1) * d2_mus,
-                grad_y.unsqueeze(-1) * d_sigmas  + grad_dy.unsqueeze(-1) * d2_sigmas,
+                grad_y               * d_x + grad_dy               * d2_x,
+                grad_y.unsqueeze(-1) * d_ω + grad_dy.unsqueeze(-1) * d2_ω,
+                grad_y.unsqueeze(-1) * d_μ + grad_dy.unsqueeze(-1) * d2_μ,
+                grad_y.unsqueeze(-1) * d_σ + grad_dy.unsqueeze(-1) * d2_σ,
                 // clang-format on
             };
         }
@@ -700,9 +678,9 @@ namespace {
     // rounding errors, causing eager and compiled gradients to disagree.
     auto redispatch_gaussian_to_mixture_value_and_grad(
         const Tensor &y,
-        const Tensor &weights,
-        const Tensor &mus,
-        const Tensor &sigmas,
+        const Tensor &ω,
+        const Tensor &μ,
+        const Tensor &σ,
         const int64_t maxiter // trailing comma
     ) -> std::tuple<Tensor, Tensor> {
         static const auto op =
@@ -712,7 +690,7 @@ namespace {
                     "")
                 .typed<decltype(gaussian_to_mixture_with_grad_impl)>();
         const at::AutoDispatchBelowAutograd guard;
-        return op.call(y, weights, mus, sigmas, maxiter);
+        return op.call(y, ω, μ, σ, maxiter);
     }
 
     struct GaussianToMixture : Function<GaussianToMixture> {
@@ -721,18 +699,14 @@ namespace {
         [[maybe_unused]] static auto forward(
             AutogradContext *ctx,
             const Tensor &y,
-            const Tensor &weights,
-            const Tensor &mus,
-            const Tensor &sigmas,
+            const Tensor &ω,
+            const Tensor &μ,
+            const Tensor &σ,
             const int64_t maxiter // trailing comma
         ) -> Tensor {
-            const auto [x, _] = redispatch_gaussian_to_mixture_value_and_grad(
-                y,
-                weights,
-                mus,
-                sigmas,
-                maxiter);
-            ctx->save_for_backward({x, weights, mus, sigmas, y});
+            const auto [x, _] =
+                redispatch_gaussian_to_mixture_value_and_grad(y, ω, μ, σ, maxiter);
+            ctx->save_for_backward({x, ω, μ, σ, y});
             return x;
         }
 
@@ -742,15 +716,15 @@ namespace {
         ) -> variable_list {
             const auto saved = ctx->get_saved_variables();
             const Tensor &x = saved[0];
-            const Tensor &weights = saved[1];
-            const Tensor &mus = saved[2];
-            const Tensor &sigmas = saved[3];
+            const Tensor &ω = saved[1];
+            const Tensor &μ = saved[2];
+            const Tensor &σ = saved[3];
             const Tensor &y = saved[4];
 
             const Tensor &g = grad_output[0];
 
-            const auto [d_x, d_weights, d_mus, d_sigmas] =
-                mixture_to_gaussian_derivatives(x, weights, mus, sigmas, y);
+            const auto [d_x, d_ω, d_μ, d_σ] =
+                mixture_to_gaussian_derivatives(x, ω, μ, σ, y);
 
             const Tensor grad_y = g * d_x.reciprocal();
             const Tensor outer_grad = -grad_y.unsqueeze(-1);
@@ -758,9 +732,9 @@ namespace {
             return {
                 // clang-format off
                 grad_y,
-                outer_grad * d_weights,
-                outer_grad * d_mus    ,
-                outer_grad * d_sigmas ,
+                outer_grad * d_ω,
+                outer_grad * d_μ,
+                outer_grad * d_σ,
                 Tensor()
                 // clang-format on
             };
@@ -773,18 +747,14 @@ namespace {
         [[maybe_unused]] static auto forward(
             AutogradContext *ctx,
             const Tensor &y,
-            const Tensor &weights,
-            const Tensor &mus,
-            const Tensor &sigmas,
+            const Tensor &ω,
+            const Tensor &μ,
+            const Tensor &σ,
             const int64_t maxiter // trailing comma
         ) -> variable_list {
-            const auto [x, d_fx] = redispatch_gaussian_to_mixture_value_and_grad(
-                y,
-                weights,
-                mus,
-                sigmas,
-                maxiter);
-            ctx->save_for_backward({x, weights, mus, sigmas});
+            const auto [x, d_fx] =
+                redispatch_gaussian_to_mixture_value_and_grad(y, ω, μ, σ, maxiter);
+            ctx->save_for_backward({x, ω, μ, σ});
             return {x, d_fx};
         }
 
@@ -794,20 +764,20 @@ namespace {
         ) -> variable_list {
             const auto saved = ctx->get_saved_variables();
             const Tensor &x = saved[0];
-            const Tensor &weights = saved[1];
-            const Tensor &mus = saved[2];
-            const Tensor &sigmas = saved[3];
+            const Tensor &ω = saved[1];
+            const Tensor &μ = saved[2];
+            const Tensor &σ = saved[3];
             // The derivative formulas assume y = T(x). The solver only satisfies this
             // approximately, so differentiate at the y that x maps to exactly.
-            const Tensor y = mixture_to_gaussian_impl(x, weights, mus, sigmas);
+            const Tensor y = mixture_to_gaussian_impl(x, ω, μ, σ);
 
             const Tensor &grad_x = grad_output[0];
             const Tensor &grad_dx = grad_output[1];
             // clang-format off
             const auto [
-                d_x, d_weights, d_mus, d_sigmas,
-                d2_x, d2_weights, d2_mus, d2_sigmas
-            ] = mixture_to_gaussian_derivatives2(x, weights, mus, sigmas, y);
+                d_x, d_ω, d_μ, d_σ,
+                d2_x, d2_ω, d2_μ, d2_σ
+            ] = mixture_to_gaussian_derivatives2(x, ω, μ, σ, y);
             // clang-format on
             const Tensor dx_inv = d_x.reciprocal();
             // Every inverse-map parameter derivative is -(∂T/∂θ)/(∂T/∂x), and the
@@ -815,24 +785,23 @@ namespace {
             const Tensor dx_inv3 = dx_inv.pow(3);
 
             const Tensor &d_y = dx_inv;
-            const Tensor d_weights_inv = -d_weights * dx_inv.unsqueeze(-1);
-            const Tensor d_mus_inv = -d_mus * dx_inv.unsqueeze(-1);
-            const Tensor d_sigmas_inv = -d_sigmas * dx_inv.unsqueeze(-1);
+            const Tensor d_ω_inv = -d_ω * dx_inv.unsqueeze(-1);
+            const Tensor d_μ_inv = -d_μ * dx_inv.unsqueeze(-1);
+            const Tensor d_σ_inv = -d_σ * dx_inv.unsqueeze(-1);
 
             const Tensor j_y = -d2_x * dx_inv3;
-            const Tensor j_weights =
-                (d2_x.unsqueeze(-1) * d_weights - d2_weights * d_x.unsqueeze(-1))
-                * dx_inv3.unsqueeze(-1);
-            const Tensor j_mus = dx_inv3.unsqueeze(-1)
-                * (d2_x.unsqueeze(-1) * d_mus - d2_mus * d_x.unsqueeze(-1));
-            const Tensor j_sigmas = dx_inv3.unsqueeze(-1)
-                * (d2_x.unsqueeze(-1) * d_sigmas - d2_sigmas * d_x.unsqueeze(-1));
+            const Tensor j_ω = dx_inv3.unsqueeze(-1)
+                * (d2_x.unsqueeze(-1) * d_ω - d2_ω * d_x.unsqueeze(-1));
+            const Tensor j_μ = dx_inv3.unsqueeze(-1)
+                * (d2_x.unsqueeze(-1) * d_μ - d2_μ * d_x.unsqueeze(-1));
+            const Tensor j_σ = dx_inv3.unsqueeze(-1)
+                * (d2_x.unsqueeze(-1) * d_σ - d2_σ * d_x.unsqueeze(-1));
             return {
                 // clang-format off
-                grad_x               * d_y           + grad_dx               * j_y      ,
-                grad_x.unsqueeze(-1) * d_weights_inv + grad_dx.unsqueeze(-1) * j_weights,
-                grad_x.unsqueeze(-1) * d_mus_inv     + grad_dx.unsqueeze(-1) * j_mus    ,
-                grad_x.unsqueeze(-1) * d_sigmas_inv  + grad_dx.unsqueeze(-1) * j_sigmas ,
+                grad_x               * d_y     + grad_dx               * j_y,
+                grad_x.unsqueeze(-1) * d_ω_inv + grad_dx.unsqueeze(-1) * j_ω,
+                grad_x.unsqueeze(-1) * d_μ_inv + grad_dx.unsqueeze(-1) * j_μ,
+                grad_x.unsqueeze(-1) * d_σ_inv + grad_dx.unsqueeze(-1) * j_σ,
                 Tensor()
                 // clang-format on
             };
