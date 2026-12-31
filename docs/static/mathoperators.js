@@ -40,12 +40,15 @@
         Re: [Macro, "\\operatorname{Re}"],  // real part
         abs: [Macro, "\\left\\lvert #1\\right\\rvert", 1],  // |x|
         ceil: [Macro, "\\left\\lceil #1 \\right\\rceil", 1],  // ⌈x⌉
+        dyad: [Macro, "\\left\\lvert #1 \\middle\\rangle\\middle\\langle #2 \\right\\rvert", 2],  // |x⟩⟨y| dyadic product
         eval: [Macro, "\\left.#1\\right\\rvert", 1],  // evaluate at, e.g. \\eval{f}_{x=0}
         floor: [Macro, "\\left\\lfloor #1 \\right\\rfloor", 1], // ⌊x⌋
         gen: [Macro, "\\left\\langle #1 \\right\\rangle", 1],  // ⟨x⟩ inner product, generated group, …
+        innerp: [Macro, "\\left\\langle #1 \\middle\\vert #2 \\right\\rangle", 2],  // ⟨x|y⟩ inner product
         iverson: [Macro, "\\left⟦ #1 \\right⟧", 1],  // ⟦x⟧ Iverson bracket
         norm: [Macro, "\\left\\lVert #1\\right\\rVert", 1], // ‖x‖
         op: [Macro, "\\operatorname{#1}", 1],  // ad-hoc operator name
+        outerp: [Macro, "\\left\\lvert #1 \\middle\\rangle\\middle\\langle #2 \\right\\rvert", 2],  // |x⟩⟨y| outer product
         qq: [Macro, "\\quad\\text{#1}\\quad", 1],  // text with surrounding space
         set: [Macro, "\\left\\{ #1 \\right\\}", 1],  // {x}
         seq: [Macro, "\\left( #1 \\right)", 1],  // (x)
