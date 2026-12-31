@@ -11,12 +11,12 @@ from torch import Tensor, nn
 from torch._dynamo.exc import Unsupported
 from torch.nn import functional as F
 
-from imtskit_special.fallbacks import fixpoint_solve
-from imtskit_special.fallbacks.fixpoint_solver import (
+from imtskit_special.fixpoint_solver import (
     FixpointSolution,
     FixpointSolver,
     _iterate,
     _iterate_python,
+    fixpoint_solve,
 )
 from tests.testing import TestSuite
 

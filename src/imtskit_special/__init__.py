@@ -7,19 +7,16 @@ __all__ = [
     "fallbacks",
     "interfaces",
     # Special
-    "FixpointSolver",
-    "fixpoint_solve",
     "inverse_softplus",
     "matrix_log",
 ]
 
-from . import fallbacks, interfaces, kernels, linalg
+from . import fallbacks, fixpoint_solver, interfaces, kernels, linalg
 from .fallbacks import (
-    FixpointSolver,
-    fixpoint_solve,
     inverse_softplus,
     matrix_log,
 )
+from .fixpoint_solver import *
 from .interfaces import *
 from .kernels import *
 from .linalg import *
@@ -28,3 +25,4 @@ __all__ += kernels.__all__
 __all__ += interfaces.__all__
 # __all__ += fallbacks.__all__
 __all__ += linalg.__all__
+__all__ += fixpoint_solver.__all__

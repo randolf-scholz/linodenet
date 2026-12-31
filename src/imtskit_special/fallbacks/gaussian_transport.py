@@ -24,9 +24,9 @@ from torch import Tensor
 from torch.linalg import vecdot
 from torch.special import log_ndtr
 
+from imtskit_special._export import _exportable
 from imtskit_special.interfaces import NEWTON_MAXITER
 
-from ._export import _exportable
 from .ndtri_exp import ndtri_exp
 from .special import hard_bend
 

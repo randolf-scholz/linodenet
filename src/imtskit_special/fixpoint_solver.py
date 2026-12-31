@@ -9,9 +9,8 @@ from typing import Any, Concatenate, Final, NamedTuple
 import torch
 from torch import Tensor, nn
 
-from imtskit_special.batched import Lambda, make_vjp
-
 from ._export import _exportable
+from .batched import Lambda, make_vjp
 
 type Operator = Callable[Concatenate[Tensor, ...], Tensor]
 

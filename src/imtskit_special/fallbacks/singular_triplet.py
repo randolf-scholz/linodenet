@@ -17,9 +17,8 @@ import torch
 from torch import Tensor
 from torch.linalg import cross, vecdot, vector_norm
 
+from imtskit_special._export import _exportable
 from imtskit_special.interfaces import POWER_MAXITER, SingularTripletResult
-
-from ._export import _exportable
 
 INNER_LOOP_COUNT: Final[int] = 8
 r"""The number of iterations between two convergence checks."""

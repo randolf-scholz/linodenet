@@ -13,8 +13,8 @@ from torch._dynamo.compiled_autograd import _enable as enable_compiled_autograd
 from torch._dynamo.exc import UncapturedHigherOrderOpError
 from torch.nn import functional as F
 
-from imtskit_special.fallbacks._export import _register
-from imtskit_special.fallbacks.fixpoint_solver import FixpointSolver, _solve_meta
+from imtskit_special._export import _register
+from imtskit_special.fixpoint_solver import FixpointSolver, _solve_meta
 from tests.testing import DEVICES, TestSuite
 
 from .fixtures import SOLVER_BACKENDS, Inputs, Operator, TestOperatorRegistration
