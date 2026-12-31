@@ -7,22 +7,22 @@ __all__ = [
     # modules
     "gaussian_transport",
     "special",
+    "linalg",
     # classes
     # functions
-    "matrix_log",
     "ndtri_exp",
     "ndtri_exp_naive",
     "singular_triplet",
-    "principal_eigenvector3",
 ]
 
 
-from . import gaussian_transport, special
+from . import gaussian_transport, linalg, special
 from .gaussian_transport import *  # ruff: ignore[F403]
-from .matrix_functions import matrix_log
+from .linalg import *  # ruff: ignore[F403]
 from .ndtri_exp import ndtri_exp, ndtri_exp_naive
-from .singular_triplet import principal_eigenvector3, singular_triplet
+from .singular_triplet import singular_triplet
 from .special import *  # ruff: ignore[F403]
 
 __all__ += gaussian_transport.__all__
+__all__ += linalg.__all__
 __all__ += special.__all__
