@@ -63,97 +63,95 @@
         seq: [Macro, "\\left( #1 \\right)", 1],  // (x)
         tuple: [Macro, "\\left( #1 \\right)", 1],  // (x)
 
+        // --- other operators ---
+        "?": [Macro, "\\mathrel{\\texttt{?}}"],  // where operator shorthand
+        argdot: [Macro, "{}\\cdot{}"],  // argument placeholder, e.g. f(⋅)
+        defiff: [Macro, "\\mathrel{\\overset{\\mathclap{\\scriptscriptstyle\\mathsf{def}}}{\\iff}}"],  // definition iff
+        ternary: [Macro, "⟦#1 \\? #2 : #3⟧", 3],  // ⟦p ? x : y⟧ ternary operator
+
         // --- constants ---
-        FALSE: [Macro, "\\mathord{\\mathtt{FALSE}}"],
-        NA: [Macro, "\\mathord{\\mathtt{NA}}"],  // not available / missing value
-        NEGINF: [Macro, "\\mathord{\\mathtt{-INF}}"],  // negative infinity
-        NULL: [Macro, "\\mathord{\\mathtt{NULL}}"],  // null pointer
+        EOF: [Macro, "\\mathord{\\mathtt{EOF}}"],  // end of file
+        Eps: [Macro, "\\mathord{\\mathtt{Eps}}"],  // machine epsilon
+        False: [Macro, "\\mathord{\\mathtt{False}}"],
+        Inf: [Macro, "\\mathord{\\mathtt{Inf}}"],  // infinity
+        NA: [Macro, "\\mathord{\\mathtt{NA}}"],  // not available
         NaN: [Macro, "\\mathord{\\mathtt{NaN}}"],  // not a number
-        POSINF: [Macro, "\\mathord{\\mathtt{INF}}"],  // positive infinity
-        TRUE: [Macro, "\\mathord{\\mathtt{TRUE}}"],
+        NaT: [Macro, "\\mathord{\\mathtt{NaT}}"],  // not a time
+        Null: [Macro, "\\mathord{\\mathtt{Null}}"],  // null value / pointer
+        OOM: [Macro, "\\mathord{\\mathtt{OOM}}"],  // out of memory
+        RNG: [Macro, "\\mathord{\\mathtt{RNG}}"],  // random number generator
+        True: [Macro, "\\mathord{\\mathtt{True}}"],
         ULP: [Macro, "\\mathord{\\mathtt{ULP}}"],  // unit in the last place
-        false: [Macro, "\\mathord{\\mathtt{false}}"],
-        nan: [Macro, "\\mathord{\\mathtt{NaN}}"],  // alias of \\NaN
-        true: [Macro, "\\mathord{\\mathtt{true}}"],
+        // aliases
+        false: [Macro, "\\False"],
+        nan: [Macro, "\\NaN"],
+        nat: [Macro, "\\NaT"],
+        true: [Macro, "\\True"],
 
         // --- linear algebra ---
         Span: [Macro, "\\operatorname{span}"],  // linear span; \\span is a TeX primitive
         adj: [Macro, "\\operatorname{adj}"],  // adjugate matrix
+        asym: [Macro, "\\operatorname{skew}"],  // skew-symmetric part (\\skew is already defined by MathJax)
         chol: [Macro, "\\operatorname{chol}"],  // cholesky decomposition
-        diag: [Macro, "\\operatorname{diag}"],
-        im: [Macro, "\\operatorname{im}"],  // image
-        orth: [Macro, "\\operatorname{orth}"],  // orthogonal projection / QR decom
+        diag: [Macro, "\\operatorname{diag}"],  // diagonal of matrix or vector
+        eig: [Macro, "\\operatorname{eig}"],  // eigendecomposition
+        im: [Macro, "\\operatorname{im}"],  // image (not to be confused with \\Im, the imaginary part)
+        // ker: [Macro, "\\operatorname{ker}"],  // kernel (already defined by MathJax)
+        nullity: [Macro, "\\operatorname{nullity}"],  // dimension of the kernel
+        orth: [Macro, "\\operatorname{orth}"],  // orthonormal basis of the column space
         proj: [Macro, "\\operatorname{proj}"],  // projection operator
+        qr: [Macro, "\\operatorname{qr}"],  // QR decomposition
         rank: [Macro, "\\operatorname{rank}"],
+        schur: [Macro, "\\operatorname{schur}"],  // Schur decomposition
         spec: [Macro, "\\operatorname{spec}"],  // spectrum
+        svd: [Macro, "\\operatorname{svd}"],  // singular value decomposition
         sym: [Macro, "\\operatorname{sym}"],  // symmetric part
         tr: [Macro, "\\operatorname{tr}"],  // trace
         trace: [Macro, "\\operatorname{trace}"],  // trace (spelled out)
         tril: [Macro, "\\operatorname{tril}"],  // lower triangular
         triu: [Macro, "\\operatorname{triu}"],  // upper triangular
 
-        // --- matrices ---
-        // NOTE: The optional argument sets the column alignment, e.g. \\bmat[r]{…}.
-        amat: [Macro, "\\left\\langle\\begin{matrix*}[#1] #2 \\end{matrix*}\\right\\rangle", 2, "c"],  // ⟨A⟩ (angle)
-        bmat: [Macro, "\\begin{bmatrix*}[#1] #2 \\end{bmatrix*}", 2, "c"],  // [A] (bracket)
-        cmat: [Macro, "\\begin{Bmatrix*}[#1] #2 \\end{Bmatrix*}", 2, "c"],  // {A} (curly)
-        mat: [Macro, "\\begin{matrix*}[#1] #2 \\end{matrix*}", 2, "c"],  // A (blank)
-        nmat: [Macro, "\\begin{Vmatrix*}[#1] #2 \\end{Vmatrix*}", 2, "c"],  // ‖A‖ (norm)
-        pmat: [Macro, "\\begin{pmatrix*}[#1] #2 \\end{pmatrix*}", 2, "c"],  // (A) (parentheses)
-        vmat: [Macro, "\\begin{vmatrix*}[#1] #2 \\end{vmatrix*}", 2, "c"],  // |A| (vertical)
-        // small variants for inline math
-        asmat: [Macro, "\\left\\langle\\begin{smallmatrix*}[#1] #2 \\end{smallmatrix*}\\right\\rangle", 2, "c"],  // ⟨A⟩ (angle)
-        bsmat: [Macro, "\\begin{bsmallmatrix*}[#1] #2 \\end{bsmallmatrix*}", 2, "c"],  // [A] (bracket)
-        csmat: [Macro, "\\begin{Bsmallmatrix*}[#1] #2 \\end{Bsmallmatrix*}", 2, "c"],  // {A} (curly)
-        nsmat: [Macro, "\\begin{Vsmallmatrix*}[#1] #2 \\end{Vsmallmatrix*}", 2, "c"],  // ‖A‖ (norm)
-        psmat: [Macro, "\\begin{psmallmatrix*}[#1] #2 \\end{psmallmatrix*}", 2, "c"],  // (A) (parentheses)
-        smat: [Macro, "\\begin{smallmatrix*}[#1] #2 \\end{smallmatrix*}", 2, "c"],  // A (blank)
-        vsmat: [Macro, "\\begin{vsmallmatrix*}[#1] #2 \\end{vsmallmatrix*}", 2, "c"],  // |A| (vertical)
-
         // --- functions and sets ---
         aff: [Macro, "\\operatorname{aff}"],  // affine hull
+        card: [Macro, "\\operatorname{card}"],  // cardinality
+        charK: [Macro, "\\operatorname{char}"],  // field characteristic
         codom: [Macro, "\\operatorname{codom}"],  // codomain
         cone: [Macro, "\\operatorname{cone}"],  // conical hull
         conv: [Macro, "\\operatorname{conv}"],  // convex hull
+        dist: [Macro, "\\operatorname{dist}"],  // distance metric
         dom: [Macro, "\\operatorname{dom}"],  // domain
+        len: [Macro, "\\operatorname{len}"],  // length of a sequence
         supp: [Macro, "\\operatorname{supp}"],  // support
         vol: [Macro, "\\operatorname{vol}"],  // volume
+        where: [Macro, "\\operatorname{where}"],  // where operator
 
         // --- spaces ---
+        Alt: [Macro, "\\operatorname{Alt}"],  // alternating group
+        Aut: [Macro, "\\operatorname{Aut}"],  // automorphism group
+        End: [Macro, "\\operatorname{End}"],  // endomorphism space
         Fun: [Macro, "\\operatorname{Fun}"],  // space of functions
         GL: [Macro, "\\operatorname{GL}"],  // general linear group
+        Gal: [Macro, "\\operatorname{Gal}"],  // Galois group
+        Hom: [Macro, "\\operatorname{Hom}"],  // homomorphisms
         Lin: [Macro, "\\operatorname{Lin}"],  // space of linear functions
         Lip: [Macro, "\\operatorname{Lip}"],  // space of Lipschitz functions
         Mat: [Macro, "\\operatorname{Mat}"],  // space of matrices
         Orth: [Macro, "\\operatorname{O}"],  // orthogonal group
         SL: [Macro, "\\operatorname{SL}"],  // special linear group
         SO: [Macro, "\\operatorname{SO}"],  // special orthogonal group
+        SU: [Macro, "\\operatorname{SU}"],  // special unitary group
         Seq: [Macro, "\\operatorname{Seq}"],  // sequence space
         Skew: [Macro, "\\operatorname{Skew}"],  // space of skew-symmetric matrices
         Sym: [Macro, "\\operatorname{Sym}"],  // space of symmetric matrices
-
-        // --- calculus ---
-        D: [Macro, "\\mathord{\\mathbf{D}}"],  // total derivative
-        Hess: [Macro, "\\mathord{\\mathbf{H}}"],  // Hessian
-        Jac: [Macro, "\\mathord{\\mathbf{J}}"],  // Jacobian
-        curl: [Macro, "\\operatorname{curl}"],
-        dd: [Macro, "\\mathop{}\\!\\mathrm{d}"],  // differential
-        divg: [Macro, "\\operatorname{div}"],  // divergence
-        dv: [parseDerivative, "\\dd"],  // derivative
-        fdv: [parseDerivative, "\\delta"],  // functional derivative
-        grad: [Macro, "\\operatorname{grad}"],  // gradient
-        hvp: [Macro, "\\operatorname{hvp}"],  // Hessian-vector product
-        jvp: [Macro, "\\operatorname{jvp}"],  // Jacobian-vector product
-        pdv: [parseDerivative, "\\partial"],  // partial derivative
-        vjp: [Macro, "\\operatorname{vjp}"],  // vector-Jacobian product
+        Unit: [Macro, "\\operatorname{U}"],  // unitary group
 
         // --- optimization ---
         argmax: [Macro, "\\operatorname*{arg\\,max}"],
         argmin: [Macro, "\\operatorname*{arg\\,min}"],
-        essinf: [Macro, "\\operatorname*{ess\\,inf}"],  // essential infimum
-        esssup: [Macro, "\\operatorname*{ess\\,sup}"],  // essential supremum
+        clip: [Macro, "\\operatorname{clip}"],  // clipping operator
         maximize: [Macro, "\\operatorname*{maximize}"],
         minimize: [Macro, "\\operatorname*{minimize}"],
+        prox: [Macro, "\\operatorname{prox}"],  // proximal operator
 
         // --- trigonometry ---
         // NOTE: MathJax already defines \\sin, \\cos, \\tan, \\csc, \\sec, \\cot,
@@ -184,39 +182,110 @@
         sign: [Macro, "\\operatorname{sign}"],  // signum
         sinc: [Macro, "\\operatorname{sinc}"],  // sinus cardinalis function
 
-        // --- probability theory ---
+        // --- probability and measure ---
         Cov: [Macro, "\\operatorname{Cov}"],  // covariance
         E: [Macro, "\\operatorname{\\mathbf{E}}"],  // expected value
-        KL: [Macro, "\\operatorname{KL}"],  // kullback-leibler divergence
+        IQR: [Macro, "\\operatorname{IQR}"],  // interquartile range
+        JS: [Macro, "\\operatorname{D_{\\mathrm{JS}}}"],  // Jensen–Shannon divergence
+        KL: [Macro, "\\operatorname*{D_{\\mathrm{KL}}}"],  // kullback-leibler divergence
         Law: [Macro, "\\operatorname{Law}"],  // distribution of a random variable
-        Median: [Macro, "\\operatorname{Median}"],
-        Var: [Macro, "\\operatorname{\\mathbf{Var}}"],  // variance
+        MAD: [Macro, "\\operatorname{MAD}"],  // median absolute deviation
+        TV: [Macro, "\\operatorname{d_{\\mathrm{TV}}}"],  // total variation distance
+        Var: [Macro, "\\operatorname{Var}"],  // variance
         corr: [Macro, "\\operatorname{corr}"],  // correlation
+        essinf: [Macro, "\\operatorname*{ess\\,inf}"],  // essential infimum
+        esssup: [Macro, "\\operatorname*{ess\\,sup}"],  // essential supremum
         given: [Macro, "\\mid"],  // conditional probability
         iidsim: [Macro, "\\mathrel{\\overset{\\mathclap{\\scriptscriptstyle\\mathsf{iid}}}{\\sim}}"],  // independent and identically distributed
         indep: [Macro, "\\mathrel{\\perp\\!\\!\\!\\perp}"],  // independence
+        median: [Macro, "\\operatorname{median}"],
         std: [Macro, "\\operatorname{std}"],  // standard deviation
+        // distributions
+        Ber: [Macro, "\\operatorname{Ber}"],  // Bernoulli distribution
+        BetaDist: [Macro, "\\operatorname{Beta}"],  // beta distribution
+        Bin: [Macro, "\\operatorname{Bin}"],  // binomial distribution
+        Cat: [Macro, "\\operatorname{Cat}"],  // categorical distribution
+        Cauchy: [Macro, "\\operatorname{Cauchy}"],  // Cauchy distribution
+        Dir: [Macro, "\\operatorname{Dir}"],  // Dirichlet distribution
+        Exp: [Macro, "\\operatorname{Exp}"],  // exponential distribution
+        Gam: [Macro, "\\operatorname{Gamma}"],  // gamma distribution
+        Geom: [Macro, "\\operatorname{Geom}"],  // geometric distribution
+        Lap: [Macro, "\\operatorname{Lap}"],  // Laplace distribution
+        LogNormal: [Macro, "\\operatorname{LogNormal}"],  // log-normal distribution
+        Mult: [Macro, "\\operatorname{Mult}"],  // multinomial distribution
+        Normal: [Macro, "\\operatorname{Normal}"],  // normal distribution
+        Pois: [Macro, "\\operatorname{Pois}"],  // Poisson distribution
+        Unif: [Macro, "\\operatorname{Unif}"],  // uniform distribution
+        Weibull: [Macro, "\\operatorname{Weibull}"],  // Weibull distribution
+        Wishart: [Macro, "\\operatorname{Wishart}"],  // Wishart distribution
 
         // --- machine learning ---
+        AUC: [Macro, "\\operatorname*{AUC}"],  // area under curve
+        BCE: [Macro, "\\operatorname*{BCE}"],  // binary crossentropy
+        BRIER: [Macro, "\\operatorname*{BS}"],  // Brier score
         CRPS: [Macro, "\\operatorname*{CRPS}"],  // continuous ranked probability score
+        ELBO: [Macro, "\\operatorname*{ELBO}"],  // evidence lower bound
+        MAE: [Macro, "\\operatorname*{MAE}"],  // mean absolute error
+        MAPE: [Macro, "\\operatorname*{MAPE}"],  // mean absolute percentage error
+        MASE: [Macro, "\\operatorname*{MASE}"],  // mean absolute scaled error
+        MSE: [Macro, "\\operatorname*{MSE}"],  // mean squared error
+        ND: [Macro, "\\operatorname*{ND}"],  // normalized deviation
         NLL: [Macro, "\\operatorname*{NLL}"],  // negative log-likelihood
-        clip: [Macro, "\\operatorname{clip}"],  // clipping operator
+        NRMSE: [Macro, "\\operatorname*{NRMSE}"],  // normalized root mean squared error
+        QL: [Macro, "\\operatorname*{QL}"],  // quantile loss
+        RMAE: [Macro, "\\operatorname*{RMAE}"],  // relative mean absolute error
+        RMSE: [Macro, "\\operatorname*{RMSE}"],  // root mean squared error
+        elu: [Macro, "\\operatorname{ELU}"],  // exponential linear unit
+        gelu: [Macro, "\\operatorname{GELU}"],  // Gaussian error linear unit
+        hardshrink: [Macro, "\\operatorname{hardshrink}"],  // hard shrinkage
+        hardtanh: [Macro, "\\operatorname{hardtanh}"],  // piecewise linear approximation of tanh
+        leakyrelu: [Macro, "\\operatorname{LeakyReLU}"],  // leaky rectified linear unit
         logit: [Macro, "\\operatorname{logit}"],  // log-odds
+        logsoftmax: [Macro, "\\operatorname{logsoftmax}"],  // logarithm of softmax
         logsumexp: [Macro, "\\operatorname{logsumexp}"],  // logarithm of the sum of exponentials
-        mae: [Macro, "\\operatorname{\\mathbf{MAE}}"],  // mean absolute error
-        mse: [Macro, "\\operatorname{\\mathbf{MSE}}"],  // mean squared error
-        nd: [Macro, "\\operatorname{\\mathbf{ND}}"],  // normalized deviation
-        nrmse: [Macro, "\\operatorname{\\mathbf{NRMSE}}"],  // normalized root mean squared error
-        prox: [Macro, "\\operatorname{prox}"],  // proximal operator
+        mish: [Macro, "\\operatorname{Mish}"],  // x⋅tanh(softplus(x))
+        probit: [Macro, "\\operatorname{probit}"],  // inverse of the standard normal CDF
         relu: [Macro, "\\operatorname{ReLU}"],  // rectified linear unit
-        rmse: [Macro, "\\operatorname{\\mathbf{RMSE}}"],  // root mean squared error
+        selu: [Macro, "\\operatorname{SELU}"],  // scaled exponential linear unit
         sigmoid: [Macro, "\\operatorname{sigmoid}"],  // logistic function
+        silu: [Macro, "\\operatorname{SiLU}"],  // sigmoid linear unit, also known as Swish
         softmax: [Macro, "\\operatorname{softmax}"],  // normalized exponential
         softplus: [Macro, "\\operatorname{softplus}"],  // smooth approximation of ReLU
+        softshrink: [Macro, "\\operatorname{softshrink}"],  // soft shrinkage
+        softsign: [Macro, "\\operatorname{softsign}"],  // x/(1+|x|)
 
-        // --- other operators ---
-        dist: [Macro, "\\operatorname{dist}"],
-        where: [Macro, "\\operatorname{where}"],
+        // --- calculus ---
+        D: [Macro, "\\mathord{\\mathbf{D}}"],  // total derivative
+        Hess: [Macro, "\\mathord{\\mathbf{H}}"],  // Hessian
+        Jac: [Macro, "\\mathord{\\mathbf{J}}"],  // Jacobian
+        curl: [Macro, "\\operatorname{curl}"],
+        dd: [Macro, "\\mathop{}\\!\\mathrm{d}"],  // differential
+        divg: [Macro, "\\operatorname{div}"],  // divergence
+        dv: [parseDerivative, "\\dd"],  // derivative
+        fdv: [parseDerivative, "\\delta"],  // functional derivative
+        grad: [Macro, "\\operatorname{grad}"],  // gradient
+        hvp: [Macro, "\\operatorname{hvp}"],  // Hessian-vector product
+        jvp: [Macro, "\\operatorname{jvp}"],  // Jacobian-vector product
+        pdv: [parseDerivative, "\\partial"],  // partial derivative
+        vjp: [Macro, "\\operatorname{vjp}"],  // vector-Jacobian product
+
+        // --- matrices ---
+        // NOTE: The optional argument sets the column alignment, e.g. \\bmat[r]{…}.
+        amat: [Macro, "\\left\\langle\\begin{matrix*}[#1] #2 \\end{matrix*}\\right\\rangle", 2, "c"],  // ⟨A⟩ (angle)
+        bmat: [Macro, "\\begin{bmatrix*}[#1] #2 \\end{bmatrix*}", 2, "c"],  // [A] (bracket)
+        cmat: [Macro, "\\begin{Bmatrix*}[#1] #2 \\end{Bmatrix*}", 2, "c"],  // {A} (curly)
+        mat: [Macro, "\\begin{matrix*}[#1] #2 \\end{matrix*}", 2, "c"],  // A (blank)
+        nmat: [Macro, "\\begin{Vmatrix*}[#1] #2 \\end{Vmatrix*}", 2, "c"],  // ‖A‖ (norm)
+        pmat: [Macro, "\\begin{pmatrix*}[#1] #2 \\end{pmatrix*}", 2, "c"],  // (A) (parentheses)
+        vmat: [Macro, "\\begin{vmatrix*}[#1] #2 \\end{vmatrix*}", 2, "c"],  // |A| (vertical)
+        // small variants for inline math
+        asmat: [Macro, "\\left\\langle\\begin{smallmatrix*}[#1] #2 \\end{smallmatrix*}\\right\\rangle", 2, "c"],  // ⟨A⟩ (angle)
+        bsmat: [Macro, "\\begin{bsmallmatrix*}[#1] #2 \\end{bsmallmatrix*}", 2, "c"],  // [A] (bracket)
+        csmat: [Macro, "\\begin{Bsmallmatrix*}[#1] #2 \\end{Bsmallmatrix*}", 2, "c"],  // {A} (curly)
+        nsmat: [Macro, "\\begin{Vsmallmatrix*}[#1] #2 \\end{Vsmallmatrix*}", 2, "c"],  // ‖A‖ (norm)
+        psmat: [Macro, "\\begin{psmallmatrix*}[#1] #2 \\end{psmallmatrix*}", 2, "c"],  // (A) (parentheses)
+        smat: [Macro, "\\begin{smallmatrix*}[#1] #2 \\end{smallmatrix*}", 2, "c"],  // A (blank)
+        vsmat: [Macro, "\\begin{vsmallmatrix*}[#1] #2 \\end{vsmallmatrix*}", 2, "c"],  // |A| (vertical)
     });
 
     // Let \\left and \\right accept these characters, which MathJax does not support by default.

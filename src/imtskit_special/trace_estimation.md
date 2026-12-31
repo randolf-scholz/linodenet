@@ -30,7 +30,7 @@ Algorithm:
 
 $$ \begin{aligned}
     V &= [v₁, ..., vₘ] ∈ ℝ^{n×m}
-\\  Q, R &= \orth(AV)   \qquad\text{economical QR, so $Q$ has $m$ columns}
+\\  Q, R &= \qr(AV)   \qquad\text{economical QR, so $Q$ has $m$ columns}
 \\  G &= (𝕀 - QQᴴ)ᴴA(𝕀 - QQᴴ)
 \\  \tr &≈ \tr(QᴴAQ) + hutchinson(G, m) \qquad\text{using independent samples}
 \end{aligned} $$

@@ -14,7 +14,7 @@ def entlu(x: Tensor) -> Tensor:
 class EntLU(nn.Module):
     r"""Map tensor entries via the entropic linear unit.
 
-    $$ ϕ(x)=⟦x>0 ? x+1 : \exp(H(1-x))⟧ $$
+    $$ ϕ(x)=⟦x>0 \? x+1 : \exp(H(1-x))⟧ $$
 
     Here $H(t)=-t\log(t)$ is the entropy primitive for $t>0$.
     The map preserves tensor shape and has strictly positive outputs.

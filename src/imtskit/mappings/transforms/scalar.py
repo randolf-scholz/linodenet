@@ -242,11 +242,11 @@ class Softplus(nn.Module, Transform):
 
 
 class ELU(nn.Module, Transform):
-    r"""Maps tensor elementwise via $x ↦ ⟦x > 0 ? x : α(eˣ -1)⟧$.
+    r"""Maps tensor elementwise via $x ↦ ⟦x > 0 \? x : α(eˣ -1)⟧$.
 
-    The inverse is $y ↦ ⟦y > 0 ? y : \log(1 + y/α)⟧$ for $y>-α$.
+    The inverse is $y ↦ ⟦y > 0 \? y : \log(1 + y/α)⟧$ for $y>-α$.
 
-    The derivative away from zero is $⟦x > 0 ? 1 : αeˣ⟧$.
+    The derivative away from zero is $⟦x > 0 \? 1 : αeˣ⟧$.
     For $α≠1$, the map is not differentiable at zero.
     """
 
@@ -282,11 +282,11 @@ class ELU(nn.Module, Transform):
 
 
 class CELU(nn.Module, Transform):
-    r"""Maps tensor elementwise via $x ↦ ⟦x > 0 ? x : α(\exp(x/α) -1)⟧$.
+    r"""Maps tensor elementwise via $x ↦ ⟦x > 0 \? x : α(\exp(x/α) -1)⟧$.
 
-    The inverse is: $y ↦ ⟦y > 0 ? y : α \log(1 + y/α)⟧$.
+    The inverse is: $y ↦ ⟦y > 0 \? y : α \log(1 + y/α)⟧$.
 
-    The derivative is $⟦x > 0 ? 1 : \exp(x/α)⟧$.
+    The derivative is $⟦x > 0 \? 1 : \exp(x/α)⟧$.
     The inverse requires $y>-α$.
     """
 
@@ -322,13 +322,13 @@ class CELU(nn.Module, Transform):
 
 
 class EntLU(nn.Module, Transform):
-    r"""Maps tensor elementwise via $x ↦ ⟦x>0 ? x + 1 : eᴴ⁽¹⁻ˣ⁾⟧$.
+    r"""Maps tensor elementwise via $x ↦ ⟦x>0 \? x + 1 : eᴴ⁽¹⁻ˣ⁾⟧$.
 
     For $0<y<1$, the inverse is $y ↦ 1-\log(1/y)/W(\log(1/y))$,
     where $W$ is the principal Lambert W function. At $y=1$ the inverse is
     zero, and for $y>1$ it is $y-1$.
 
-    The derivative is $⟦x > 0 ? 1 : eᴴ⁽¹⁻ˣ⁾ (1 + \log(1-x))⟧$.
+    The derivative is $⟦x > 0 \? 1 : eᴴ⁽¹⁻ˣ⁾ (1 + \log(1-x))⟧$.
 
     Here $H(t)=-t\log(t)$ is PyTorch's entropy primitive. EntLU stands for
     entropic linear unit. The inverse methods are not implemented.
