@@ -25,8 +25,19 @@ def hard_bend(
 ) -> Tensor:
     r"""Apply a continuous piecewise linear activation with three regions.
 
-    The middle region has slope $a$. The outer regions have slope $|m|$
-    with the sign of $a$, and offsets $±|c|$.
+    $$
+    f(x, a, c, m) = \begin{cases}
+        m̃x+|c| & (a-m̃)x > |c|   \\
+        ax     & |(a-m̃)x| ≤ |c| \\
+        m̃x-|c| & (a-m̃)x < -|c|
+    \end{cases}
+    $$
+
+    Here, $m̃$ is $|m|$ with the sign of $a$. The middle region has slope $a$,
+    and the outer regions have slope $m̃$ and offsets $±|c|$.
+
+    For $a ≠ m̃$, the transitions occur at $x⁎ = ±c/(a-m̃)$.
+    When $a = m̃$, the function is the linear map $x ↦ ax$.
 
     Args:
         x: The input tensor to be activated.
@@ -48,7 +59,8 @@ def hard_bend(
     """
     a = torch.as_tensor(a, dtype=x.dtype, device=x.device)
     m = torch.as_tensor(m, dtype=x.dtype, device=x.device)
-    c_abs = torch.as_tensor(c, dtype=x.dtype, device=x.device).abs()
+    c = torch.as_tensor(c, dtype=x.dtype, device=x.device)
+    c_abs = c.abs()
     m = torch.copysign(m, a)
     z = (a - m) * x
     return torch.where(
@@ -62,13 +74,6 @@ def hard_bend(
 def hard_expand(x: Tensor, a: Tensor | float = 1.0, c: Tensor | float = 1.0) -> Tensor:
     r"""Apply the hard expand activation function.
 
-    Args:
-        x: The input tensor to be activated.
-        a: The slope of the middle region. Must satisfy $a ≥ 1$.
-        c: The offset of the parallel lines. Must satisfy $c > 0$.
-
-    For $a > 1$, the transition occurs at $x⁎ = c/(a-1)$:
-
     $$
     f(x, a, c) = \begin{cases}
         x+c  & x > x⁎   \\
@@ -77,7 +82,13 @@ def hard_expand(x: Tensor, a: Tensor | float = 1.0, c: Tensor | float = 1.0) -> 
     \end{cases}
     $$
 
+    For $a > 1$, the transition occurs at $x⁎ = ±c/(a-1)$.
     When $a = 1$, the function is the identity.
+
+    Args:
+        x: The input tensor to be activated.
+        a: The slope of the middle region. Must satisfy $a ≥ 1$.
+        c: The offset of the parallel lines. Must satisfy $c > 0$.
 
     Note:
         `hard_expand(x, a, c)` is the inverse of `hard_contract(x, 1/a, c)`.
@@ -90,13 +101,6 @@ def hard_expand(x: Tensor, a: Tensor | float = 1.0, c: Tensor | float = 1.0) -> 
 def hard_contract(x: Tensor, a: Tensor | float = 1, c: Tensor | float = 1) -> Tensor:
     r"""Apply the hard contract activation, the inverse of hard expand.
 
-    Args:
-        x: The input tensor to be activated.
-        a: The slope of the middle region. Must satisfy $0 < a ≤ 1$ for invertibility.
-        c: The offset of the parallel lines. Must satisfy $c > 0$.
-
-    For $0 < a < 1$, the transition occurs at $x⁎ = c/(1-a)$:
-
     $$
     f(x, a, c) = \begin{cases}
         x-c &   x > x⁎   \\
@@ -105,7 +109,13 @@ def hard_contract(x: Tensor, a: Tensor | float = 1, c: Tensor | float = 1) -> Te
     \end{cases}
     $$
 
+    For $0 < a < 1$, the transition occurs at $x⁎ = ±c/(1-a)$.
     When $a = 1$, the function is the identity.
+
+    Args:
+        x: The input tensor to be activated.
+        a: The slope of the middle region. Must satisfy $0 < a ≤ 1$ for invertibility.
+        c: The offset of the parallel lines. Must satisfy $c > 0$.
 
     Note:
         `hard_contract(x, a, c)` is the inverse of `hard_expand(x, 1/a, c)`.
