@@ -2,8 +2,6 @@ r"""Implementations of special nonlinear functions."""
 
 __all__ = [
     "hard_bend",
-    "hard_contract",
-    "hard_expand",
     "inverse_softplus",
 ]
 
@@ -68,62 +66,6 @@ def hard_bend(
         a * x,
         (m * x + z.sign() * c_abs),
     )
-
-
-@signature("[(...), (), ()] -> (...)")
-def hard_expand(x: Tensor, a: Tensor | float = 1.0, c: Tensor | float = 1.0) -> Tensor:
-    r"""Apply the hard expand activation function.
-
-    $$
-    f(x, a, c) = \begin{cases}
-        x+c  &  (a-1)x  >  c   \\
-        ax   & |(a-1)x| ≤  c   \\
-        x-c  &  (a-1)x  < -c
-    \end{cases}
-    $$
-
-    For $a > 1$, the transitions occur at $x⁎ = ±c/(a-1)$.
-    When $a = 1$, the function is the identity.
-
-    Args:
-        x: The input tensor to be activated.
-        a: The slope of the middle region. Must satisfy $a ≥ 1$.
-        c: The offset of the parallel lines. Must satisfy $c > 0$.
-
-    Note:
-        For $a ≥ 1$ and $c > 0$, this is the special case `hard_bend(x, a, c, 1)`.
-        `hard_expand(x, a, c)` is the inverse of `hard_contract(x, 1/a, c)`.
-        `hard_expand` is a piecewise linear approximation of `gaussian_to_bimodal`.
-    """
-    return torch.where((a - 1) * x.abs() <= c, a * x, x + x.sign() * c)
-
-
-@signature("[(...), (), ()] -> (...)")
-def hard_contract(x: Tensor, a: Tensor | float = 1, c: Tensor | float = 1) -> Tensor:
-    r"""Apply the hard contract activation, the inverse of hard expand.
-
-    $$
-    f(x, a, c) = \begin{cases}
-        x-c &   (1-a)x  >  c   \\
-        ax  &  |(1-a)x| ≤  c   \\
-        x+c &   (1-a)x  < -c
-    \end{cases}
-    $$
-
-    For $0 < a < 1$, the transitions occur at $x⁎ = ±c/(1-a)$.
-    When $a = 1$, the function is the identity.
-
-    Args:
-        x: The input tensor to be activated.
-        a: The slope of the middle region. Must satisfy $0 < a ≤ 1$ for invertibility.
-        c: The offset of the parallel lines. Must satisfy $c > 0$.
-
-    Note:
-        For $0 < a ≤ 1$ and $c > 0$, this is the special case `hard_bend(x, a, c, 1)`.
-        `hard_contract(x, a, c)` is the inverse of `hard_expand(x, 1/a, c)`.
-        `hard_contract` is a piecewise linear approximation of `bimodal_to_gaussian`.
-    """
-    return torch.where((1 - a) * x.abs() <= c, a * x, x - x.sign() * c)
 
 
 @signature("[(...)] -> (...)")
