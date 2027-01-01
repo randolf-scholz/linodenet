@@ -71,7 +71,6 @@
         defiff: [Macro, "\\mathrel{\\overset{\\mathclap{\\scriptscriptstyle\\mathsf{def}}}{\\iff}}"],  // definition iff
         opn: [Macro, "\\operatorname{#1}", 1],  // ad-hoc operator name
         qq: [Macro, "\\quad\\text{#1}\\quad", 1],  // text with surrounding space
-        where: [Macro, "\\operatorname{where}"],  // where operator
 
         // --- constants ---
         EOF: [Macro, "\\mathord{\\mathtt{EOF}}"],  // end of file
@@ -115,6 +114,20 @@
         tril: [Macro, "\\operatorname{tril}"],  // lower triangular
         triu: [Macro, "\\operatorname{triu}"],  // upper triangular
 
+        // --- arrays ---
+        argsort: [Macro, "\\operatorname{argsort}"],  // indices that sort an array
+        concat: [Macro, "\\operatorname{concat}"],  // concatenation of arrays
+        cumsum: [Macro, "\\operatorname{cumsum}"],  // cumulative sum
+        diff: [Macro, "\\operatorname{diff}"],  // differences of consecutive elements
+        flatten: [Macro, "\\operatorname{flatten}"],  // flatten to a one-dimensional array
+        len: [Macro, "\\operatorname{len}"],  // length of a sequence
+        onehot: [Macro, "\\operatorname{onehot}"],  // one-hot encoding, onehot(k)ᵢ = ⟦i=k⟧
+        pad: [Macro, "\\operatorname{pad}"],  // padding
+        sort: [Macro, "\\operatorname{sort}"],  // sorted array
+        stack: [Macro, "\\operatorname{stack}"],  // join arrays along a new axis
+        unique: [Macro, "\\operatorname{unique}"],  // unique elements
+        where: [Macro, "\\operatorname{where}"],  // elementwise selection, where(p, x, y)ᵢ = ⟦pᵢ ? xᵢ : yᵢ⟧
+
         // --- maps ---
         aff: [Macro, "\\operatorname{aff}"],  // affine hull
         card: [Macro, "\\operatorname{card}"],  // cardinality
@@ -125,7 +138,6 @@
         dist: [Macro, "\\operatorname{dist}"],  // distance metric
         dom: [Macro, "\\operatorname{dom}"],  // domain
         id: [Macro, "\\operatorname{id}"],  // identity function
-        len: [Macro, "\\operatorname{len}"],  // length of a sequence
         range: [Macro, "\\operatorname{range}"],  // range (synonym for image)
         supp: [Macro, "\\operatorname{supp}"],  // support
         vol: [Macro, "\\operatorname{vol}"],  // volume
@@ -190,6 +202,7 @@
         erfc: [Macro, "\\operatorname{erfc}"],  // complementary error function
         erfcx: [Macro, "\\operatorname{erfcx}"],  // scaled complementary error function
         erfi: [Macro, "\\operatorname{erfi}"],  // imaginary error function
+        lcm: [Macro, "\\operatorname{lcm}"],  // least common multiple (\\gcd is already defined by MathJax)
         rect: [Macro, "\\operatorname{rect}"],  // rect function (also known as boxcar)
         round: [Macro, "\\operatorname{round}"],  // rounding to nearest integer
         sign: [Macro, "\\operatorname{sign}"],  // signum
@@ -215,6 +228,7 @@
         iidsim: [Macro, "\\mathrel{\\overset{\\mathclap{\\scriptscriptstyle\\mathsf{iid}}}{\\sim}}"],  // independent and identically distributed
         indep: [Macro, "\\mathrel{\\perp\\!\\!\\!\\perp}"],  // independence
         median: [Macro, "\\operatorname{median}"],  // median (sample or distribution)
+        sample: [Macro, "\\operatorname{sample}"],  // draw a sample, e.g. x ← sample(p)
         std: [Macro, "\\operatorname{std}"],  // sample standard deviation
         // distributions
         Ber: [Macro, "\\operatorname{Ber}"],  // Bernoulli distribution
@@ -280,6 +294,12 @@
         GRUCell: [Macro, "\\operatorname{GRUCell}"],  // gated recurrent unit cell
         LSTMCell: [Macro, "\\operatorname{LSTMCell}"],  // long short-term memory cell
         RNNCell: [Macro, "\\operatorname{RNNCell}"],  // recurrent neural network cell
+        // layers
+        Attention: [Macro, "\\operatorname{Attention}"],  // attention mechanism
+        Attn: [Macro, "\\operatorname{Attn}"],  // attention mechanism (short form)
+        BatchNorm: [Macro, "\\operatorname{BatchNorm}"],  // batch normalization
+        Dropout: [Macro, "\\operatorname{Dropout}"],  // dropout
+        LayerNorm: [Macro, "\\operatorname{LayerNorm}"],  // layer normalization
         // loss functions
         AUC: [Macro, "\\operatorname{AUC}"],  // area under curve
         BCE: [Macro, "\\operatorname{BCE}"],  // binary crossentropy
