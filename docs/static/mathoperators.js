@@ -35,10 +35,12 @@
     };
 
     new CommandMap("mathoperators", {
-        // --- general notation ---
-        Im: [Macro, "\\operatorname{Im}"],  // imaginary part
-        Re: [Macro, "\\operatorname{Re}"],  // real part
+        // --- delimiters ---
+        "?": [Macro, "\\mathrel{\\texttt{?}}"],  // where operator shorthand
+        Middle: [Macro, "\\mathrel{}\\middle#1\\mathrel{}", 1],  // middle delimiter for relations
         abs: [Macro, "\\left\\lvert #1\\right\\rvert", 1],  // |x|
+        bra: [Macro, "\\left\\langle #1 \\right\\rvert", 1],  // ⟨x| bra vector
+        braket: [Macro, "\\left\\langle #1 \\middle\\vert #2 \\right\\rangle", 2],  // ⟨x|y⟩ braket
         ceil: [Macro, "\\left\\lceil #1 \\right\\rceil", 1],  // ⌈x⌉
         dyad: [Macro, "\\left\\lvert #1 \\middle\\rangle\\middle\\langle #2 \\right\\rvert", 2],  // |x⟩⟨y| dyadic product
         eval: [Macro, "\\left.#1\\right\\rvert", 1],  // evaluate at, e.g. \\eval{f}_{x=0}
@@ -46,19 +48,30 @@
         gen: [Macro, "\\left\\langle #1 \\right\\rangle", 1],  // ⟨x⟩ inner product, generated group, …
         innerp: [Macro, "\\left\\langle #1 \\middle\\vert #2 \\right\\rangle", 2],  // ⟨x|y⟩ inner product
         iverson: [Macro, "\\left⟦ #1 \\right⟧", 1],  // ⟦x⟧ Iverson bracket
+        ket: [Macro, "\\left\\lvert #1 \\right\\rangle", 1],  // |x⟩ ket vector
+        ketbra: [Macro, "\\left\\lvert #1 \\middle\\rangle\\middle\\langle #2 \\right\\rvert", 2],  // |x⟩⟨y| ketbra
         norm: [Macro, "\\left\\lVert #1\\right\\rVert", 1], // ‖x‖
-        op: [Macro, "\\operatorname{#1}", 1],  // ad-hoc operator name
         outerp: [Macro, "\\left\\lvert #1 \\middle\\rangle\\middle\\langle #2 \\right\\rvert", 2],  // |x⟩⟨y| outer product
-        qq: [Macro, "\\quad\\text{#1}\\quad", 1],  // text with surrounding space
+        pfrac: [Macro, "\\left(\\frac{#1}{#2}\\right)", 2],  // parenthesised fraction
+        ptfrac: [Macro, "\\left(\\tfrac{#1}{#2}\\right)", 2],  // parenthesised fraction (text style)
         set: [Macro, "\\left\\{ #1 \\right\\}", 1],  // {x}
         seq: [Macro, "\\left( #1 \\right)", 1],  // (x)
+        ternary: [Macro, "\\left⟦ #1 \\? #2 : #3 \\right⟧", 3],  // ⟦p ? x : y⟧ ternary operator
         tuple: [Macro, "\\left( #1 \\right)", 1],  // (x)
 
-        // --- other operators ---
-        "?": [Macro, "\\mathrel{\\texttt{?}}"],  // where operator shorthand
+        // --- embellishments ---
+        Bar: [Macro, "\\overline{#1}", 1],
+        Hat: [Macro, "\\widehat{#1}", 1],
+        Tilde: [Macro, "\\widetilde{#1}", 1],
+        Vec: [Macro, "\\overrightarrow{#1}", 1],
+
+        // --- misc operators ---
         argdot: [Macro, "{}\\cdot{}"],  // argument placeholder, e.g. f(⋅)
+        by: [Macro, "\\tag*{$\\triangleright$ #1}", 1],  // annotate an equation line, e.g. \\by{Fubini}
         defiff: [Macro, "\\mathrel{\\overset{\\mathclap{\\scriptscriptstyle\\mathsf{def}}}{\\iff}}"],  // definition iff
-        ternary: [Macro, "⟦#1 \\? #2 : #3⟧", 3],  // ⟦p ? x : y⟧ ternary operator
+        opn: [Macro, "\\operatorname{#1}", 1],  // ad-hoc operator name
+        qq: [Macro, "\\quad\\text{#1}\\quad", 1],  // text with surrounding space
+        where: [Macro, "\\operatorname{where}"],  // where operator
 
         // --- constants ---
         EOF: [Macro, "\\mathord{\\mathtt{EOF}}"],  // end of file
@@ -102,7 +115,7 @@
         tril: [Macro, "\\operatorname{tril}"],  // lower triangular
         triu: [Macro, "\\operatorname{triu}"],  // upper triangular
 
-        // --- functions and sets ---
+        // --- maps ---
         aff: [Macro, "\\operatorname{aff}"],  // affine hull
         card: [Macro, "\\operatorname{card}"],  // cardinality
         charK: [Macro, "\\operatorname{char}"],  // field characteristic
@@ -111,10 +124,11 @@
         conv: [Macro, "\\operatorname{conv}"],  // convex hull
         dist: [Macro, "\\operatorname{dist}"],  // distance metric
         dom: [Macro, "\\operatorname{dom}"],  // domain
+        id: [Macro, "\\operatorname{id}"],  // identity function
         len: [Macro, "\\operatorname{len}"],  // length of a sequence
+        range: [Macro, "\\operatorname{range}"],  // range (synonym for image)
         supp: [Macro, "\\operatorname{supp}"],  // support
         vol: [Macro, "\\operatorname{vol}"],  // volume
-        where: [Macro, "\\operatorname{where}"],  // where operator
 
         // --- spaces ---
         Alt: [Macro, "\\operatorname{Alt}"],  // alternating group
@@ -136,15 +150,27 @@
         Sym: [Macro, "\\operatorname{Sym}"],  // space of symmetric matrices
         Unit: [Macro, "\\operatorname{U}"],  // unitary group
 
+        // --- category theory ---
+        Mor: [Macro, "\\operatorname{Mor}"],  // morphisms
+        Nat: [Macro, "\\operatorname{Nat}"],  // natural transformations
+        Ob: [Macro, "\\operatorname{Ob}"],  // objects
+        cat: [Macro, "\\mathord{\\mathbfsf{#1}}", 1],  // named category, e.g. \\cat{Set}
+        coim: [Macro, "\\operatorname{coim}"],  // coimage
+        coker: [Macro, "\\operatorname{coker}"],  // cokernel
+        colim: [Macro, "\\operatorname*{colim}"],  // colimit
+        op: [Macro, "{\\mathsf{op}}"],  // opposite category, e.g. C^\\op
+
         // --- optimization ---
         argmax: [Macro, "\\operatorname*{arg\\,max}"],
         argmin: [Macro, "\\operatorname*{arg\\,min}"],
         clip: [Macro, "\\operatorname{clip}"],  // clipping operator
         essinf: [Macro, "\\operatorname*{ess\\,inf}"],  // essential infimum
         esssup: [Macro, "\\operatorname*{ess\\,sup}"],  // essential supremum
+        hard: [Macro, "\\operatorname{hard}"],  // hard thresholding operator
         maximize: [Macro, "\\operatorname*{maximize}"],
         minimize: [Macro, "\\operatorname*{minimize}"],
         prox: [Macro, "\\operatorname{prox}"],  // proximal operator
+        soft: [Macro, "\\operatorname{soft}"],  // soft thresholding operator
 
         // --- trigonometry ---
         // NOTE: MathJax already defines \\sin, \\cos, \\tan, \\csc, \\sec, \\cot,
@@ -158,11 +184,12 @@
         atantwo: [Macro, "\\operatorname{atan2}"],  // two-argument inverse tangent
 
         // --- special functions ---
+        Im: [Macro, "\\operatorname{Im}"],  // imaginary part
+        Re: [Macro, "\\operatorname{Re}"],  // real part
         erf: [Macro, "\\operatorname{erf}"],  // error function
         erfc: [Macro, "\\operatorname{erfc}"],  // complementary error function
         erfcx: [Macro, "\\operatorname{erfcx}"],  // scaled complementary error function
         erfi: [Macro, "\\operatorname{erfi}"],  // imaginary error function
-        id: [Macro, "\\operatorname{id}"],  // identity function
         rect: [Macro, "\\operatorname{rect}"],  // rect function (also known as boxcar)
         round: [Macro, "\\operatorname{round}"],  // rounding to nearest integer
         sign: [Macro, "\\operatorname{sign}"],  // signum
@@ -176,13 +203,15 @@
         Var: [Macro, "\\operatorname{Var}"],  // variance
 
         IQR: [Macro, "\\operatorname{IQR}"],  // interquartile range
-        JS: [Macro, "\\operatorname{D_{\\mathrm{JS}}}"],  // Jensen–Shannon divergence
-        KL: [Macro, "\\operatorname{D_{\\mathrm{KL}}}"],  // kullback-leibler divergence
+        JS: [Macro, "\\operatorname{D_{\\scriptscriptstyle\\mathsf{JS}}}"],  // Jensen–Shannon divergence
+        KL: [Macro, "\\operatorname{D_{\\scriptscriptstyle\\mathsf{KL}}}"],  // kullback-leibler divergence
         Law: [Macro, "\\operatorname{Law}"],  // distribution of a random variable
-        TV: [Macro, "\\operatorname{d_{\\mathrm{TV}}}"],  // total variation distance
+        // Pr: [Macro, "\\operatorname*{Pr}"],  // probability (already defined by MathJax)
+        TV: [Macro, "\\operatorname{d_{\\scriptscriptstyle\\mathsf{TV}}}"],  // total variation distance
         avg: [Macro, "\\operatorname{avg}"],  // arithmetic sample mean
         bias: [Macro, "\\operatorname{bias}"],  // bias of an estimator
         given: [Macro, "\\mid"],  // conditional probability
+        iid: [Macro, "\\mathord{\\mathsf{iid}}"],  // independent and identically distributed
         iidsim: [Macro, "\\mathrel{\\overset{\\mathclap{\\scriptscriptstyle\\mathsf{iid}}}{\\sim}}"],  // independent and identically distributed
         indep: [Macro, "\\mathrel{\\perp\\!\\!\\!\\perp}"],  // independence
         median: [Macro, "\\operatorname{median}"],  // median (sample or distribution)
@@ -271,6 +300,7 @@
 
         // --- calculus ---
         D: [Macro, "\\mathord{\\mathbf{D}}"],  // total derivative
+        F: [Macro, "\\mathord{\\mathcal{F}}"],  // Fourier transform
         Hess: [Macro, "\\mathord{\\mathbf{H}}"],  // Hessian
         Jac: [Macro, "\\mathord{\\mathbf{J}}"],  // Jacobian
         curl: [Macro, "\\operatorname{curl}"],
@@ -301,6 +331,8 @@
         psmat: [Macro, "\\begin{psmallmatrix*}[#1] #2 \\end{psmallmatrix*}", 2, "c"],  // (A) (parentheses)
         smat: [Macro, "\\begin{smallmatrix*}[#1] #2 \\end{smallmatrix*}", 2, "c"],  // A (blank)
         vsmat: [Macro, "\\begin{vsmallmatrix*}[#1] #2 \\end{vsmallmatrix*}", 2, "c"],  // |A| (vertical)
+
+        // NOTE: The beamer-aware macros (\\underbrace<overlay>{…}, …) of the LaTeX package are not included.
     });
 
     // Let \\left and \\right accept these characters, which MathJax does not support by default.
