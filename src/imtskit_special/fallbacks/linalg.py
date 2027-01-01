@@ -33,8 +33,8 @@ def principal_eigenvector3(A: Tensor, /) -> Tensor:  # [..., 3, 3] -> [..., 3]
 
     Note: Derivation
         **Normalization.** Shifting and scaling $A$ does not change its eigenvectors. With
-        $q = \operatorname{tr}(A)/3$ and $p = ‖A - q𝕀‖_F/√6$, the matrix $B = (A - q𝕀)/p$
-        satisfies $\operatorname{tr}(B) = 0$ and $\operatorname{tr}(B²) = 6$. Therefore, its
+        $q = \tr(A)/3$ and $p = ‖A - q𝕀‖_F/√6$, the matrix $B = (A - q𝕀)/p$
+        satisfies $\tr(B) = 0$ and $\tr(B²) = 6$. Therefore, its
         characteristic polynomial only depends on $\det(B)$:
 
         $$ \det(x𝕀 - B) = x³ - 3x - \det(B) $$
@@ -66,7 +66,7 @@ def principal_eigenvector3(A: Tensor, /) -> Tensor:  # [..., 3, 3] -> [..., 3]
 
         $$ \bmat{ a & b \\ b & λ - a } \qq{with} a = uᵀBu, \quad b = vᵀBu $$
 
-        Its dominant eigenvector is $(\cos θ, \sin θ)$ with $θ = \op{atan2}(2b, 2a - λ)/2$,
+        Its dominant eigenvector is $(\cos θ, \sin θ)$ with $θ = \opn{atan2}(2b, 2a - λ)/2$,
         so the result is $\cos(θ)u + \sin(θ)v$. This is well-defined even if the two largest
         eigenvalues are equal, when any unit vector in the span of $u$ and $v$ is a solution.
 

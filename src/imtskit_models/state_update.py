@@ -15,7 +15,6 @@ __all__ = [
     "CholeskyFactor",
 ]
 
-
 from functools import partial
 from typing import Protocol
 
@@ -366,7 +365,7 @@ class AttentionGain(nn.Module):
 
     For context vector $x$, the gain entries are computed as
 
-    $$ Kᵢⱼ(x) = \operatorname{softmax}ⱼ(\frac{qᵢ(x)ᵀkⱼ(x)}{\sqrt{dₐ}}) $$
+    $$ Kᵢⱼ(x) = \softmaxⱼ(\frac{qᵢ(x)ᵀkⱼ(x)}{\sqrt{dₐ}}) $$
 
     where $qᵢ(x)$ and $kⱼ(x)$ are row- and column-specific query/key vectors,
     and $dₐ$ is the shared attention feature size.
@@ -652,7 +651,7 @@ class AttentionCovarianceFactor(nn.Module):
     $$\begin{aligned}
         Lᵢⱼ(x) &= \begin{cases}
             \frac{ϕᵢ(x)ᵀϕⱼ(x)}{\sqrt{dₐ}}, & i > j \\
-            \operatorname{softplus}(dᵢ(x)) + ε, & i = j \\
+            \softplus(dᵢ(x)) + ε, & i = j \\
             0, & i < j
         \end{cases}
     \end{aligned}$$

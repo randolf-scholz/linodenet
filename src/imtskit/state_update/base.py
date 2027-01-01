@@ -228,7 +228,7 @@ class ResidualCell[C: VectorStateUpdate](nn.Module, VectorStateUpdate):
 class MissingValueCell[F: VectorStateUpdate](nn.Module, SparseVectorStateUpdate):
     r"""Impute missing observations before passing them to a state updater.
 
-    $$ u = \op{impute}(y, x; m), \qquad x' = F(u, x) $$
+    $$ u = \opn{impute}(y, x; m), \qquad x' = F(u, x) $$
 
     This wrapper uses true mask entries for values to impute. This is the opposite
     of the observation-mask convention in `SparseVectorStateUpdate`.
@@ -246,7 +246,7 @@ class MissingValueCell[F: VectorStateUpdate](nn.Module, SparseVectorStateUpdate)
     When `concat_mask=True` (the default), the updater receives the imputed vector
     followed by the missing-value mask:
 
-    $$ u' = \op{concat}(u, m) $$
+    $$ u' = \concat(u, m) $$
 
     The wrapped updater must then have twice the observation input size. Without
     mask concatenation, its input size must match the observation size.

@@ -242,7 +242,7 @@ class FunctionalMixin(Fn, Protocol):
         ```
 
         $$\begin{aligned}
-            \op{meet}(f₁,…,fₙ): X₁∩…∩Xₙ &→ Y₁×…×Yₙ \\
+            \opn{meet}(f₁,…,fₙ): X₁∩…∩Xₙ &→ Y₁×…×Yₙ \\
             x &↦ (f₁(x),…,fₙ(x))
         \end{aligned}$$
 
@@ -251,7 +251,7 @@ class FunctionalMixin(Fn, Protocol):
 
         $$\begin{aligned}
             \Fun(X₁,Y₁)×…×\Fun(Xₙ,Yₙ) &→ \Fun(X₁∩…∩Xₙ,Y₁×…×Yₙ) \\
-            (f₁,…,fₙ) &↦ \op{meet}(f₁,…,fₙ)
+            (f₁,…,fₙ) &↦ \opn{meet}(f₁,…,fₙ)
         \end{aligned}$$
 
         The input must be valid for every module.
@@ -269,7 +269,7 @@ class FunctionalMixin(Fn, Protocol):
         ```
 
         $$\begin{aligned}
-            \op{meet}(f₁,…,fₙ): X₁∩…∩Xₙ &→ Y₁×…×Yₙ \\
+            \opn{meet}(f₁,…,fₙ): X₁∩…∩Xₙ &→ Y₁×…×Yₙ \\
             x &↦ (f₁(x),…,fₙ(x))
         \end{aligned}$$
 
@@ -278,7 +278,7 @@ class FunctionalMixin(Fn, Protocol):
 
         $$\begin{aligned}
             \Fun(X₁,Y₁)×…×\Fun(Xₙ,Yₙ) &→ \Fun(X₁∩…∩Xₙ,Y₁×…×Yₙ) \\
-            (f₁,…,fₙ) &↦ \op{meet}(f₁,…,fₙ)
+            (f₁,…,fₙ) &↦ \opn{meet}(f₁,…,fₙ)
         \end{aligned}$$
         """
         return fork(other, self)
@@ -308,7 +308,7 @@ class FunctionalMixin(Fn, Protocol):
         ```
 
         $$\begin{aligned}
-            \op{join}(f₁,…,fₙ): X₁∪…∪Xₙ &→ Y₁′×…×Yₙ′ \\
+            \opn{join}(f₁,…,fₙ): X₁∪…∪Xₙ &→ Y₁′×…×Yₙ′ \\
             x &↦ (f₁′(x),…,fₙ′(x))
         \end{aligned}$$
 
@@ -318,7 +318,7 @@ class FunctionalMixin(Fn, Protocol):
 
         $$\begin{aligned}
             \Fun(X₁,Y₁)×…×\Fun(Xₙ,Yₙ) &→ \Fun(X₁∪…∪Xₙ,Y₁′×…×Yₙ′) \\
-            (f₁,…,fₙ) &↦ \op{join}(f₁,…,fₙ)
+            (f₁,…,fₙ) &↦ \opn{join}(f₁,…,fₙ)
         \end{aligned}$$
 
         Note:
@@ -339,7 +339,7 @@ class FunctionalMixin(Fn, Protocol):
         ```
 
         $$\begin{aligned}
-            \op{join}(f₁,…,fₙ): X₁∪…∪Xₙ &→ Y₁′×…×Yₙ′ \\
+            \opn{join}(f₁,…,fₙ): X₁∪…∪Xₙ &→ Y₁′×…×Yₙ′ \\
             x &↦ (f₁′(x),…,fₙ′(x))
         \end{aligned}$$
 
@@ -350,7 +350,7 @@ class FunctionalMixin(Fn, Protocol):
 
         $$\begin{aligned}
             \Fun(X₁,Y₁)×…×\Fun(Xₙ,Yₙ) &→ \Fun(X₁∪…∪Xₙ,Y₁′×…×Yₙ′) \\
-            (f₁,…,fₙ) &↦ \op{join}(f₁,…,fₙ)
+            (f₁,…,fₙ) &↦ \opn{join}(f₁,…,fₙ)
         \end{aligned}$$
 
         Note:
@@ -401,7 +401,7 @@ class Series[M: Fn](FnSequence[M]):
     ```
 
     $$\begin{aligned}
-        \op{series}(f₁,…,fₙ): X₁ &→ Yₙ \\
+        \opn{series}(f₁,…,fₙ): X₁ &→ Yₙ \\
         x &↦ fₙ(fₙ₋₁(…f₁(x)…))
     \end{aligned}$$
 
@@ -434,7 +434,7 @@ def series[M: Fn, N: Fn](x: M | Sequence[M], y: N | Sequence[N], /) -> Series[M 
     ```
 
     $$\begin{aligned}
-        \op{series}(f₁,…,fₙ): X₁ &→ Yₙ \\
+        \opn{series}(f₁,…,fₙ): X₁ &→ Yₙ \\
         x &↦ fₙ(fₙ₋₁(…f₁(x)…))
     \end{aligned}$$
 
@@ -500,7 +500,7 @@ class Parallel[M: Fn](FnSequence[M]):
     ```
 
     $$\begin{aligned}
-        \op{parallel}(f₁,…,fₙ): X₁×…×Xₙ &→ Y₁×…×Yₙ \\
+        \opn{parallel}(f₁,…,fₙ): X₁×…×Xₙ &→ Y₁×…×Yₙ \\
         (x₁,…,xₙ) &↦ (f₁(x₁),…,fₙ(xₙ))
     \end{aligned}$$
 
@@ -536,7 +536,7 @@ def parallel[M: Fn, N: Fn](x: M | Sequence[M], y: N | Sequence[N], /) -> Paralle
     ```
 
     $$\begin{aligned}
-        \op{parallel}(f₁,…,fₙ): X₁×…×Xₙ &→ Y₁×…×Yₙ \\
+        \opn{parallel}(f₁,…,fₙ): X₁×…×Xₙ &→ Y₁×…×Yₙ \\
         (x₁,…,xₙ) &↦ (f₁(x₁),…,fₙ(xₙ))
     \end{aligned}$$
 
@@ -567,7 +567,7 @@ class Replicate[M: Fn](Fn):
     ```
 
     $$\begin{aligned}
-        \op{replicate}(f,n): X×…×X &→ Y×…×Y \\
+        \opn{replicate}(f,n): X×…×X &→ Y×…×Y \\
         (x₁,…,xₙ) &↦ (f(x₁),…,f(xₙ))
     \end{aligned}$$
 
@@ -598,7 +598,7 @@ def replicate[M: Fn](module: M, num: int, /) -> Replicate[M]:
     ```
 
     $$\begin{aligned}
-        \op{replicate}(f,n): X×…×X &→ Y×…×Y \\
+        \opn{replicate}(f,n): X×…×X &→ Y×…×Y \\
         (x₁,…,xₙ) &↦ (f(x₁),…,f(xₙ))
     \end{aligned}$$
 
@@ -628,7 +628,7 @@ class Fork[M: Fn](FnSequence[M]):
     ```
 
     $$\begin{aligned}
-        \op{fork}(f₁,…,fₙ): X₁∩…∩Xₙ &→ Y₁×…×Yₙ \\
+        \opn{fork}(f₁,…,fₙ): X₁∩…∩Xₙ &→ Y₁×…×Yₙ \\
         x &↦ (f₁(x),…,fₙ(x))
     \end{aligned}$$
 
@@ -664,7 +664,7 @@ def fork[M: Fn, N: Fn](x: M | Sequence[M], y: N | Sequence[N], /) -> Fork[M | N]
     ```
 
     $$\begin{aligned}
-        \op{fork}(f₁,…,fₙ): X₁∩…∩Xₙ &→ Y₁×…×Yₙ \\
+        \opn{fork}(f₁,…,fₙ): X₁∩…∩Xₙ &→ Y₁×…×Yₙ \\
         x &↦ (f₁(x),…,fₙ(x))
     \end{aligned}$$
 
@@ -691,7 +691,7 @@ class Duplicate[M: Fn](Fn):
     ```
 
     $$\begin{aligned}
-        \op{duplicate}(f,n): X &→ Y×…×Y \\
+        \opn{duplicate}(f,n): X &→ Y×…×Y \\
         x &↦ (f(x),…,f(x))
     \end{aligned}$$
     """
@@ -715,7 +715,7 @@ def duplicate[M: Fn](module: M, num: int, /) -> Duplicate[M]:
     ```
 
     $$\begin{aligned}
-        \op{duplicate}(f,n): X &→ Y×…×Y \\
+        \opn{duplicate}(f,n): X &→ Y×…×Y \\
         x &↦ (f(x),…,f(x))
     \end{aligned}$$
 
@@ -735,7 +735,7 @@ class Diagonal(Duplicate[Identity]):
     ```
 
     $$\begin{aligned}
-        \op{diagonal}(n): X &→ X×…×X \\
+        \opn{diagonal}(n): X &→ X×…×X \\
         x &↦ (x,…,x)
     \end{aligned}$$
 
@@ -763,7 +763,7 @@ def diagonal(num: int, /) -> Diagonal:
     ```
 
     $$\begin{aligned}
-        \op{diagonal}(n): X &→ X×…×X \\
+        \opn{diagonal}(n): X &→ X×…×X \\
         x &↦ (x,…,x)
     \end{aligned}$$
 

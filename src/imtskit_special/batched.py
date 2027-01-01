@@ -75,7 +75,6 @@ __all__ = [
     "make_batched_op",
 ]
 
-
 from collections.abc import Callable, Sequence
 from contextlib import AbstractContextManager, nullcontext
 from typing import Any, Literal, NamedTuple, Protocol, overload
@@ -189,7 +188,7 @@ class EventSpec(NamedTuple):
 class _SplitTrace(NamedTuple):
     r"""A traced action split into a preparation and an application part.
 
-    $$ (y, S(x)) = \op{setup}(θ, x), \qquad \op{action}(U) = \op{apply}(S(x), U) $$
+    $$ (y, S(x)) = \opn{setup}(θ, x), \qquad \opn{action}(U) = \opn{apply}(S(x), U) $$
 
     Attributes:
         setup_graph: Maps the tensors of the state followed by those of the
@@ -230,7 +229,7 @@ class _SplitTrace(NamedTuple):
         independent of the directions $U$ but needed for the action. The output $y$
         is also independent of $U$, so preparation computes it as well:
 
-        $$ (y, S(x)) = \op{setup}(θ, x), \qquad \op{action}(U) = \op{apply}(S(x), U) $$
+        $$ (y, S(x)) = \opn{setup}(θ, x), \qquad \opn{action}(U) = \opn{apply}(S(x), U) $$
         """
         graph = traced.graph
 

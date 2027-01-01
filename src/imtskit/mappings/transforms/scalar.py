@@ -121,7 +121,7 @@ class Sigmoid(nn.Module, Transform):
 class Tanh(nn.Module, Transform):
     r"""Maps tensor elementwise via $x ↦ \tanh(x)$.
 
-    The inverse is $y ↦ \operatorname{atanh}(y) = ½\log((1+y)/(1-y))$.
+    The inverse is $y ↦ \atanh(y) = ½\log((1+y)/(1-y))$.
 
     The derivative is: $\frac{d}{dx}\tanh(x) = 1-\tanh²(x)$.
     """

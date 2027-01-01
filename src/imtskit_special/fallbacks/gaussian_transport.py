@@ -166,7 +166,7 @@ def _gaussian_to_bimodal_guess(x: Tensor, mu: Tensor, sigma: Tensor, /) -> Tenso
 
     Using
 
-    $$ y = \op{hard\_bend}(x, 1/λ, μ, σ) ⟺ x = \op{hard\_bend}(y, λ, μ/σ, 1/σ) $$
+    $$ y = \opn{hard\_bend}(x, 1/λ, μ, σ) ⟺ x = \opn{hard\_bend}(y, λ, μ/σ, 1/σ) $$
 
     we obtain a cheap initial guess for the safeguarded Newton solve.
     """
@@ -900,11 +900,9 @@ _gaussian_to_bimodal_value_and_grad_dispatch = _exportable(
     _GaussianToBimodalValueAndGrad, _gaussian_to_bimodal_value_and_grad_meta
 )
 
-
 _mixture_to_gaussian_dispatch = _exportable(
     _MixtureToGaussian, _mixture_to_gaussian_meta
 )
-
 
 _mixture_to_gaussian_value_and_grad_dispatch = _exportable(
     _MixtureToGaussianValueAndGrad, _mixture_to_gaussian_value_and_grad_meta
@@ -913,7 +911,6 @@ _mixture_to_gaussian_value_and_grad_dispatch = _exportable(
 _gaussian_to_mixture_dispatch = _exportable(
     _GaussianToMixture, _gaussian_to_mixture_meta
 )
-
 
 _gaussian_to_mixture_value_and_grad_dispatch = _exportable(
     _GaussianToMixtureValueAndGrad, _gaussian_to_mixture_value_and_grad_meta

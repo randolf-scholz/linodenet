@@ -4,10 +4,10 @@ Let $X$ have shape $(m, n)$ with independent, identically distributed entries.
 As $n → ∞$ with $m/n → γ > 0$:
 
 - For entries $𝓝(0, σ²/n)$, the empirical eigenvalue distribution of $XXᵀ$
-    converges to $\operatorname{MP}(γ, σ²)$.
+    converges to $\opn{MP}(γ, σ²)$.
 - For entries $𝓝(0, σ²)$, the empirical eigenvalue distribution of $XXᵀ/n$
     has the same limit. The unnormalized spectrum is scaled by $n$, corresponding
-    to the asymptotic approximation $\operatorname{MP}(γ, σ²n)$.
+    to the asymptotic approximation $\opn{MP}(γ, σ²n)$.
 
 Zero eigenvalues are included when $m > n$.
 

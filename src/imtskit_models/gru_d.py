@@ -68,7 +68,7 @@ class GRU_D(nn.Module):
         γₓ &= \exp(-\max(0, Wₓδ+bₓ)) \\
         γₕ &= \exp(-\max(0, Wₕδ+bₕ)) \\
         x̂ &= m⊙x + (1-m)⊙(γₓ⊙x' + (1-γₓ)⊙x̃) \\
-        h₊ &= \operatorname{GRU}(x̂, γₕ⊙h₋, m)
+        h₊ &= \GRU(x̂, γₕ⊙h₋, m)
     \end{aligned}$$
 
     Here $Wₓ$ is diagonal, $x'$ is the last observed value, $x̃$ is the

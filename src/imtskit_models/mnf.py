@@ -1575,8 +1575,8 @@ class MultiHeadAttention(nn.Module):
     r"""Computes residual multi-head attention.
 
     $$\begin{aligned}
-        hᵢ &= \operatorname{Attn}(QWᵢᵠ, KWᵢᵏ, VWᵢᵛ)    \\
-        y &= Q + \operatorname{concat}(h₁, …, h_{H})Wᵒ
+        hᵢ &= \Attn(QWᵢᵠ, KWᵢᵏ, VWᵢᵛ)    \\
+        y &= Q + \concat(h₁, …, h_{H})Wᵒ
     \end{aligned}$$
     """
 
@@ -1842,13 +1842,12 @@ class SeparableEncoder(nn.Module):
     r"""Encode context observations and query positions with attention.
 
     $$
-    \def\onehot{\operatorname{one\_hot}}
-    \def\posembed{\operatorname{pos\_embed}}
+    \def\posembed{\opn{pos\_embed}}
     \begin{aligned}
         𝐱 &= [\posembed(t), \onehot(c), v] \\
         𝐪 &= [\posembed(t), \onehot(c)] \\
-        𝐡ᵒᵇˢ &= \operatorname{MHA}(Wˣ𝐱, Wˣ𝐱, Wˣ𝐱) \\
-        𝐡 &= Wʰ\operatorname{MHA}(Wᵠ𝐪, 𝐡ᵒᵇˢ, 𝐡ᵒᵇˢ)
+        𝐡ᵒᵇˢ &= \opn{MHA}(Wˣ𝐱, Wˣ𝐱, Wˣ𝐱) \\
+        𝐡 &= Wʰ\opn{MHA}(Wᵠ𝐪, 𝐡ᵒᵇˢ, 𝐡ᵒᵇˢ)
     \end{aligned}$$
     """
 

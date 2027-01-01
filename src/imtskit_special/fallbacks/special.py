@@ -76,7 +76,7 @@ def inverse_softplus(x: Tensor, /) -> Tensor:
 
     $$ \softplus⁻¹(x) = x + \log(1 - e⁻ˣ) $$
 
-    which avoids the overflow in $\log(\op{expm1}(x))$ for large $x$.
+    which avoids the overflow in $\log(\opn{expm1}(x))$ for large $x$.
 
     Args:
         x: Input tensor. Positive values are in the inverse's domain.

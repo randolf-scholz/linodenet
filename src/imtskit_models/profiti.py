@@ -220,7 +220,7 @@ class TriangularAttention(nn.Module):
 class ProFITiBlock(nn.Module, ConditionalTransform):
     r"""Apply a ProFITi flow block (Equation 15).
 
-    $$ \operatorname{shiesh}(\operatorname{el}(\operatorname{sita}(y, x), x)) $$
+    $$ \opn{shiesh}(\opn{el}(\opn{sita}(y, x), x)) $$
 
     The block composes triangular attention, a context-conditioned elementwise
     affine transformation, and the invertible Shiesh activation.

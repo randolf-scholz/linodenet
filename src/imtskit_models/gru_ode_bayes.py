@@ -312,11 +312,11 @@ class GRU_Bayes(nn.Module):
     r"""Bayesian jump update network for partially observed Gaussian data.
 
     $$\begin{aligned}
-        (μ, \log(σ²)) &= \operatorname{Decoder}(h₋) \\
+        (μ, \log(σ²)) &= \opn{Decoder}(h₋) \\
         s &= (y - μ)/σ \\
         q &= [y, μ, σ, s] \\
-        f &= m⊙\operatorname{relu}(Wq) \\
-        h₊ &= \operatorname{GRU}(f, h₋)
+        f &= m⊙\relu(Wq) \\
+        h₊ &= \GRU(f, h₋)
     \end{aligned}$$
 
     The decoder provides `(mean, logvar)`. This module only computes the
@@ -930,9 +930,9 @@ def gaussian_kl_logvar(
     mu_1, logvar_1 = left
     mu_2, logvar_2 = right
     return 0.5 * (
-            logvar_2
-            - logvar_1
-            + torch.exp(logvar_1 - logvar_2)
-            + torch.exp(-logvar_2) * (mu_1 - mu_2) ** 2
-            - 1
+        logvar_2
+        - logvar_1
+        + torch.exp(logvar_1 - logvar_2)
+        + torch.exp(-logvar_2) * (mu_1 - mu_2) ** 2
+        - 1
     )  # fmt: skip
